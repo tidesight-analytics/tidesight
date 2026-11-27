@@ -472,6 +472,128 @@ class App:
         return _json(start_response, "200 OK", {"signed_out": True},
                      [("Set-Cookie", self._cookie_header(environ, "", 0))])
 
+    def sso(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
+        """Signed single-use SSO handoff (POST /dashboard/sso with form field `t`): verifies an HMAC-SHA256
+        token signed with `[dashboard] sso_secret`, provisions/updates the user in users.json, sets the
+        SameSite=Strict session cookie and redirects to /dashboard/ via a same-origin meta-refresh page."""
+        import base64
+        import hashlib
+        import secrets
+
+        from . import users
+        from .auth import hash_password
+        from .webdb import WebDB
+
+        secret = str(cfg.dashboard.get("sso_secret") or "")
+        if not secret or cfg.dashboard["demo"]:
+            return _respond(start_response, "404 Not Found", [("Content-Type", "text/plain")], b"not found\n")
+        if environ.get("REQUEST_METHOD", "GET").upper() != "POST":
+            return _respond(start_response, "405 Method Not Allowed",
+                            [("Content-Type", "text/plain"), ("Allow", "POST")], b"POST required\n")
+        if not self._safe_for_passwords(cfg, environ):
+            return _respond(start_response, "403 Forbidden", [("Content-Type", "text/plain")],
+                            b"SSO requires HTTPS.\n")
+        client = "sso:" + self._client(cfg, environ)
+        throttle = self.shared_throttle(cfg)
+        if not throttle.reserve(client):
+            return _respond(start_response, "429 Too Many Requests",
+                            [("Content-Type", "text/plain"), ("Retry-After", "60")], b"Too many attempts.\n")
+        try:
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            length = -1
+        if length <= 0 or length > 4096:
+            return _respond(start_response, "400 Bad Request", [("Content-Type", "text/plain")], b"Invalid SSO request.\n")
+        raw = environ["wsgi.input"].read(length).decode("utf-8", "replace")
+        ctype = (environ.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
+        token = ""
+        if ctype == "application/json":
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and isinstance(parsed.get("t"), str):
+                    token = parsed["t"]
+            except ValueError:
+                pass
+        else:
+            token = parse_qs(raw, keep_blank_values=False).get("t", [""])[0]
+        if "." not in token or len(token) > 2048:
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Invalid SSO token.\n")
+        payload_b64, sig_b64 = token.split(".", 1)
+        expected = base64.urlsafe_b64encode(
+            hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii", "replace"), hashlib.sha256).digest()
+        ).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(sig_b64.rstrip("="), expected):
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Invalid SSO signature.\n")
+        try:
+            pad = "=" * (-len(payload_b64) % 4)
+            claims = json.loads(base64.urlsafe_b64decode(payload_b64 + pad).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Invalid SSO payload.\n")
+        if not isinstance(claims, dict):
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Invalid SSO payload.\n")
+        name = claims.get("u")
+        role = claims.get("r", "viewer")
+        exp = claims.get("exp")
+        jti = claims.get("jti")
+        now = time.time()
+        if (not isinstance(name, str) or not users.NAME_RE.match(name)
+                or role not in ("admin", "viewer")
+                or not isinstance(exp, (int, float)) or exp <= now or exp > now + 120
+                or not isinstance(jti, str) or not 8 <= len(jti) <= 128):
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Expired or invalid SSO claims.\n")
+        web = WebDB(cfg.data_dir)
+        if not web.consume_sso_nonce(jti, int(exp * 1000)):
+            return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"SSO token already used.\n")
+        throttle.forgive(client)
+        cfg = self.holder.fresh_users()
+        if name not in cfg.file_users:
+            existing = cfg.dashboard["users"].get(name)
+            cur_role = cfg.role(name) if existing is not None else None
+            if existing is None or cur_role != role:
+                new_hash = existing or hash_password(secrets.token_urlsafe(32))
+
+                def upsert(table: Dict[str, Dict[str, Any]]) -> bool:
+                    entry = dict(table.get(name) or {})
+                    if "hash" not in entry:
+                        entry["hash"] = new_hash
+                        entry["created_at"] = int(time.time() * 1000)
+                    entry["role"] = role
+                    table[name] = entry
+                    return True
+
+                try:
+                    users.update(cfg.data_dir, upsert)
+                    users.remove_setup_code(cfg.data_dir)
+                except (users.UsersError, TimeoutError, OSError) as exc:
+                    log.error("SSO user update failed: %s", exc)
+                    return _respond(start_response, "503 Service Unavailable",
+                                    [("Content-Type", "text/plain")], b"Could not sign in.\n")
+                cfg = self.holder.reload()
+        encoded = cfg.dashboard["users"].get(name)
+        if encoded is None:
+            return _respond(start_response, "503 Service Unavailable",
+                            [("Content-Type", "text/plain")], b"Could not sign in.\n")
+        days = max(1, int(cfg.dashboard.get("session_days") or 30))
+        session_token = web.create_session(name, password_tag(encoded), days)
+        cookie = self._cookie_header(environ, session_token, int(days * 86400))
+        dest = _dashboard_path(environ)
+        page = (
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta http-equiv="refresh" content="0;url=%s">'
+            '<title>Signing in…</title></head>'
+            '<body><p>Signing in… <a href="%s">Continue to dashboard</a></p></body></html>\n'
+        ) % (dest, dest)
+        headers = [
+            ("Content-Type", "text/html; charset=utf-8"),
+            ("Cache-Control", "no-store"),
+            ("Referrer-Policy", "no-referrer"),
+            ("Content-Security-Policy", "default-src 'none'; base-uri 'self'"),
+            ("Set-Cookie", cookie),
+        ] + [h for h in SECURITY_HEADERS if h[0] != "Referrer-Policy"]
+        if _https(environ):
+            headers.append(("Strict-Transport-Security", "max-age=31536000"))
+        return _respond(start_response, "200 OK", headers, page.encode("utf-8"))
+
     @staticmethod
     def _write_problem(cfg: Config, environ: Dict[str, Any]) -> Optional[str]:
         """Why a request that changes something is refused (forged from another site), or None."""
@@ -509,6 +631,8 @@ class App:
                                 b"The dashboard without sign-in only answers on localhost.\n")
         if path == "/dashboard":
             return _respond(start_response, "301 Moved Permanently", [("Location", "dashboard/")])
+        if path == "/dashboard/sso":
+            return self.sso(cfg, environ, start_response)
         if path.startswith("/dashboard/api/"):
             return self.dashboard_api(cfg, environ, start_response, path[len("/dashboard/api/"):])
         # The page and its scripts hold no data: they load signed out too (the sign-in form, or the first account's

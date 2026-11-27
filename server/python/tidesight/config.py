@@ -119,6 +119,8 @@ DASHBOARD_DEFAULTS: Dict[str, Any] = {
     # A public, read-only demonstration (the data of tools/demo.py): anyone may open every page of the dashboard
     # without signing in, and nothing can be changed. Never with real data.
     "demo": False,
+    # Optional shared secret for signed single-use SSO handoffs (POST /dashboard/sso). Empty disables SSO.
+    "sso_secret": "",
 }
 
 # Site-level settings (everything except features and per-feature options).

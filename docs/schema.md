@@ -148,6 +148,7 @@ The dashboard's own state, apart from the analytics data (only the Python app re
 | `calls(client, minute, n)` | *(migration 3)* Public share-page API calls per client (keyed hash) in the current minute, when each request is its own process (CGI); older minutes are deleted as they pass. |
 | `password_links(token_hash, user, kind, created_by, created_at, expires)` | *(migration 4)* One-time links to choose a password: `invite` or `reset`. Only the SHA-256 of the token; one link per user (a new one replaces it); deleted when used. |
 | `sign_ins(user, at)` | *(migration 4)* Each user's last sign-in, shown on the Users page. |
+| `sso_nonces(jti_hash, expires)` | *(migration 5)* SHA-256 hashes of spent `POST /dashboard/sso` token nonces (`jti`) until their expiry, so each signed SSO token is single-use; expired rows are pruned on insert. |
 
 The search engine accounts connected in the dashboard are in `data_dir/search-engines.json` (`{"format": "tidesight-search-engines/1", "engines": {"google": {client_email, private_key, private_key_id, project_id, added_at, added_by}, "bing": {api_key, added_at, added_by}}}`, mode 600, written atomically under a lock).
 

@@ -73,6 +73,7 @@ internal_ips = []                        # CIDRs flagged as internal traffic (e.
 users = {}                               # e.g. { admin = "pbkdf2_sha256$600000$...$..." }
 admins = []                              # always admins, whatever their role on the Users page
 session_days = 30                        # how long "Keep me signed in" lasts
+# sso_secret = ""                        # optional: shared secret for signed single-use SSO (POST /dashboard/sso); empty disables it
 
 # Settings applied to every site. Any key below can be overridden per site.
 [defaults]

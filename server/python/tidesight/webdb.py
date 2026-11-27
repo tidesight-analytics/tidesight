@@ -82,6 +82,14 @@ MIGRATIONS = [
             at   INTEGER NOT NULL
         )""",
     ]),
+    (5, [
+        # Single-use nonces for signed SSO handoffs (/dashboard/sso), pruned on use.
+        """CREATE TABLE IF NOT EXISTS sso_nonces (
+            jti_hash TEXT PRIMARY KEY,
+            expires  INTEGER NOT NULL
+        )""",
+        "CREATE INDEX IF NOT EXISTS sso_nonces_expires ON sso_nonces(expires)",
+    ]),
 ]
 
 
@@ -218,6 +226,26 @@ class WebDB:
         conn = self._conn()
         try:
             conn.execute("DELETE FROM sessions WHERE user = ?", (user,))
+        finally:
+            conn.close()
+
+    def consume_sso_nonce(self, jti: str, expires_ms: int) -> bool:
+        """Record a single-use SSO nonce atomically; returns False if it was already used."""
+        if not jti or len(jti) > 200:
+            return False
+        now = _now()
+        h = _hash(jti)
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM sso_nonces WHERE expires < ?", (now,))
+            cur = conn.execute("INSERT OR IGNORE INTO sso_nonces(jti_hash, expires) VALUES (?, ?)", (h, expires_ms))
+            conn.execute("COMMIT")
+            return cur.rowcount == 1
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
         finally:
             conn.close()
 
