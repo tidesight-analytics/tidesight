@@ -71,8 +71,9 @@ export async function render(root, ctx) {
   const show = (m) => !ctx.public || allowed.includes(m);
   if (show('sources')) {
     root.appendChild(breakdownCard(ctx, { title: 'Acquisition', span: 6, tabs: [
-      { dim: 'channel', label: 'Channels' }, { dim: 'source', label: 'Sources' }, { dim: 'referrer', label: 'Referrers' },
-      { dim: 'campaign', label: 'Campaigns' }], info: 'Where visits come from. Click a row to filter every report by it.' }));
+      { dim: 'channel', label: 'Channels' }, { dim: 'source', label: 'Sources' }, { dim: 'referrer', label: 'Referrers', drill: 'referrer_url' },
+      { dim: 'campaign', label: 'Campaigns' }], info: 'Where visits come from. Click a row to filter every report by it; '
+      + 'a referrer’s row then lists the exact pages that linked to the site.' }));
   }
   if (show('pages')) {
     root.appendChild(breakdownCard(ctx, { title: 'Content', span: 6, tabs: [

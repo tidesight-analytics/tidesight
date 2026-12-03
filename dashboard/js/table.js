@@ -12,7 +12,8 @@ import { closePopover, copyText, debounce, downloadUrl, menu, popover, toDelimit
 
 export const PLOT_COLORS = ['--s1', '--s2', '--s3', '--s4', '--s5'];
 
-// opts: {dim, dim2, sort, dir, q, limit, offset, plot, onPlot, onState, title, compact, emptyHint}
+// opts: {dim, dim2, sort, dir, q, limit, offset, plot, onPlot, onState, title, compact, emptyHint, drillTo}
+// drillTo(dim): the dimension a row of dim opens, filtered by that row (dims.js DRILL), or null to filter only.
 export function reportTable(container, ctx, opts) {
   const st = {
     dim: opts.dim, dim2: opts.dim2 || null, sort: opts.sort || null, dir: opts.dir || 'desc', q: opts.q || '',
@@ -215,8 +216,9 @@ export function reportTable(container, ctx, opts) {
         else if (m.additive && totals[c] && c === sk) td.appendChild(el('span', { class: 'cell-share', text: fmt.pct((r[c] || 0) / totals[c]) }));
         tr.appendChild(td);
       }
-      tr.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) ctx.setFilter(st.dim, r.value); });
-      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === tr) ctx.setFilter(st.dim, r.value); });
+      const open = () => { const next = drillOf(r.value); if (next) drill(next, r.value); else ctx.setFilter(st.dim, r.value); };
+      tr.addEventListener('click', (e) => { if (!e.target.closest('a, button, input')) open(); });
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === tr) open(); });
       tbody.appendChild(tr);
     });
     if (!data.rows.length) {
@@ -240,6 +242,10 @@ export function reportTable(container, ctx, opts) {
       foot.insertBefore(clear, foot.children[2]);
     }
   };
+
+  // The dimension a row opens (a referrer's exact URLs), filtered by the row: not for a missing value or two dimensions.
+  const drillOf = (value) => (!st.dim2 && opts.drillTo && value !== null && value !== undefined && value !== '(none)' ? opts.drillTo(st.dim) : null);
+  const drill = (next, value) => ctx.setFilter(st.dim, value, 'is', { dim: next, dim2: null, sort: null, dir: null, q: null, offset: null, metric: null });
 
   const rowKey = (r) => r.value + '\u0000' + (r.value2 ?? '');
   const rowLabel = (r) => labelFor(st.dim, r.value, r, ctx.goalNames) + (st.dim2 ? ' · ' + labelFor(st.dim2, r.value2, r, ctx.goalNames) : '');
@@ -273,6 +279,8 @@ export function reportTable(container, ctx, opts) {
       b.addEventListener('click', (e) => { e.stopPropagation(); tip.hide(); fn(); });
       acts.appendChild(b);
     };
+    const next = second ? null : drillOf(value);
+    if (next) act('link', 'Show the ' + (DIM_LABEL[next] || next) + 's of ' + label, () => drill(next, value));
     act('filter', 'Filter: only ' + label, () => ctx.setFilter(d, value));
     act('minus', 'Exclude ' + label, () => ctx.addFilter({ dim: d, op: 'is_not', values: [String(value)] }));
     if (opts.drill !== false && REPORT_DIMS.includes(d) && ctx.view !== 'report') act('arrow', 'Open the ' + (DIM_LABEL[d] || d) + ' report', () => ctx.go('report', { dim: d }));
@@ -283,6 +291,12 @@ export function reportTable(container, ctx, opts) {
       hint(a, 'Open the page on ' + domain);
       acts.appendChild(a);
       if (d === 'page') act('heat', 'Heatmap of this page', () => ctx.go('heatmaps', { page: value }));
+    }
+    // A referring URL comes from visitors' data too: only an http(s) URL becomes a link, opened without a referrer.
+    if (d === 'referrer_url' && typeof value === 'string' && /^https?:\/\/[^\/\\\s]/i.test(value)) {
+      const a = el('a', { class: 'icon-btn', href: value, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open this URL' }, icon('external'));
+      hint(a, 'Open this URL');
+      acts.appendChild(a);
     }
     if (d === 'visitor' && value && value !== '(none)') act('user', 'Open this visitor', () => ctx.go('visitor', { key: value }));
     td.appendChild(acts);

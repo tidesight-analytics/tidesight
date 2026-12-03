@@ -166,16 +166,17 @@ export function context() {
     go,
     patch: patchParams,
     setFilters: (list, extra = {}) => go(view, { filters: encodeFilters(list), offset: null, ...extra }),
-    // A filter on a dimension already filtered the same way replaces it; exclusions add up.
-    addFilter: (f) => {
+    // A filter on a dimension already filtered the same way replaces it; exclusions add up. `extra`: other
+    // parameters of the view to change at the same time (a drill-down's next dimension).
+    addFilter: (f, extra = {}) => {
       const same = filters.find((x) => x.dim === f.dim && x.op === f.op);
       if (same && f.op === 'is_not') {
-        ctx.setFilters(filters.map((x) => (x === same ? { ...x, values: [...new Set([...x.values, ...f.values])] } : x)));
+        ctx.setFilters(filters.map((x) => (x === same ? { ...x, values: [...new Set([...x.values, ...f.values])] } : x)), extra);
       } else {
-        ctx.setFilters([...filters.filter((x) => x !== same), f]);
+        ctx.setFilters([...filters.filter((x) => x !== same), f], extra);
       }
     },
-    setFilter: (dim, value, op = 'is') => ctx.addFilter({ dim, op, values: [String(value)] }),
+    setFilter: (dim, value, op = 'is', extra = {}) => ctx.addFilter({ dim, op, values: [String(value)] }, extra),
     removeFilter: (i) => ctx.setFilters(filters.filter((_, k) => k !== i)),
     fmt,
   };

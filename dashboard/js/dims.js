@@ -5,7 +5,7 @@ import * as fmt from './fmt.js';
 export const DIM_GROUPS = [
   { label: 'Acquisition', dims: [
     ['channel', 'Channel'], ['source', 'Source'], ['medium', 'Medium'], ['campaign', 'Campaign'], ['term', 'Term'],
-    ['content', 'Content'], ['referrer', 'Referrer'], ['category', 'Source category']] },
+    ['content', 'Content'], ['referrer', 'Referrer'], ['referrer_url', 'Referrer URL'], ['category', 'Source category']] },
   { label: 'Content', dims: [['page', 'Page'], ['entry', 'Entry page'], ['exit', 'Exit page'], ['title', 'Page title']] },
   { label: 'Location', dims: [['country', 'Country'], ['region', 'Region'], ['city', 'City'], ['language', 'Language'],
     ['timezone', 'Time zone'], ['asn', 'Network']] },
@@ -21,7 +21,7 @@ export const PAGE_DIMS = new Set(['page', 'title']);
 export const EVENT_DIMS = new Set(['event']);
 export const REPORT_DIMS = DIM_GROUPS.flatMap((g) => g.dims.map(([d]) => d)).filter((d) => d !== 'goal');
 // Dimensions whose values are free text worth searching with "contains" (others are short lists).
-export const TEXT_DIMS = new Set(['page', 'entry', 'exit', 'title', 'referrer', 'source', 'campaign', 'term', 'content',
+export const TEXT_DIMS = new Set(['page', 'entry', 'exit', 'title', 'referrer', 'referrer_url', 'source', 'campaign', 'term', 'content',
   'city', 'region', 'event', 'asn', 'model', 'uid', 'visitor', 'browser_version', 'os_version']);
 
 export const OPS = [
@@ -32,6 +32,9 @@ export const OPS = [
   { id: 'starts_with', label: 'starts with', short: 'starts with' },
 ];
 export const OP_LABEL = Object.fromEntries(OPS.map((o) => [o.id, o.label]));
+// Drilling down: a row of the first dimension opens the second, filtered by that row (a referrer's domain lists
+// the exact URLs that sent visits).
+export const DRILL = { referrer: 'referrer_url' };
 export const EXACT_ONLY = new Set(['hour', 'new', 'goal', 'weekday']);
 // Day names, Monday first; the API numbers days from Sunday (0) to Saturday (6).
 const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'long' });
@@ -50,7 +53,7 @@ export function scopeOf(dim, dim2) {
 // How a value of a dimension reads. `goals` maps goal ids to names (for goal filters).
 export function labelFor(dim, value, row, goals) {
   if (value === null || value === undefined || value === '(none)') {
-    if (dim === 'referrer' || dim === 'source') return 'Direct / none';
+    if (dim === 'referrer' || dim === 'referrer_url' || dim === 'source') return 'Direct / none';
     if (dim === 'campaign' || dim === 'medium' || dim === 'term' || dim === 'content') return '(not set)';
     return '(unknown)';
   }

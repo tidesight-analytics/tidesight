@@ -131,6 +131,45 @@ def test_comparisons(api):
         api.call("overview", dict(day2, compare="sideways"))
 
 
+def test_referrer_urls_drill_down_from_their_domain(tmp_path, monkeypatch):
+    # The Referrer report groups visits by domain; referrer_url lists the exact referring URLs (path and query, as
+    # the tracker sent them: its redaction already applied), filtered by a domain like any session dimension.
+    cfg = make_config(tmp_path)
+    tr = Traffic(cfg, monkeypatch)
+    hn1, hn2 = "https://news.ycombinator.com/item?id=1", "https://news.ycombinator.com/item?id=2"
+    reddit = "https://www.reddit.com/r/selfhosted/comments/abc/?token=redacted"
+    long_ref = "https://news.ycombinator.com/item?id=3&x=" + "a" * 900
+    for i, ref in enumerate([hn1, hn2, hn1, reddit, "", long_ref]):
+        tr.batch(T0 + i * 1000, "visitorRF%04d" % i, "sessRF%d" % i,
+                 [pv("rf%d" % i, "pRF%d" % i, "https://example.com/p%d" % i, T0 + i * 1000, ref=ref, ns=1, sn=1, pn=1)])
+    tr.h.close()
+    pipeline.run(cfg)
+    api = Api(cfg)
+    domains = {r["value"]: r["sessions"] for r in api.call("breakdown", dict(RANGE, dim="referrer"))["rows"]}
+    assert domains == {"ycombinator.com": 4, "reddit.com": 1, "(none)": 1}
+    res = api.call("breakdown", dict(RANGE, dim="referrer_url", filters=flt(("referrer", "is", ["ycombinator.com"]))))
+    assert {r["value"]: r["sessions"] for r in res["rows"]} == {hn1: 2, hn2: 1, long_ref: 1}
+    assert res["totals"]["sessions"] == 4 and res["total_rows"] == 3 and res["scope"] == "session"
+    assert res["metrics"][:2] == ["visitors", "sessions"] and res["columns"][0]["label"] == "Referrer URL"
+    every = {r["value"]: r["sessions"] for r in api.call("breakdown", dict(RANGE, dim="referrer_url"))["rows"]}
+    assert every[reddit] == 1 and every["(none)"] == 1
+    # A URL row filters like any value, however long the URL kept (up to 2,048 characters).
+    assert total(api, filters=flt(("referrer_url", "is", [hn1]))) == 2
+    assert total(api, filters=flt(("referrer_url", "is", [long_ref]))) == 1
+    assert total(api, filters=flt(("referrer_url", "contains", ["/comments/"]))) == 1
+    with pytest.raises(ApiError) as e:
+        api.call("overview", dict(RANGE, filters=flt(("country", "is", ["x" * 501]))))
+    assert e.value.status == 400
+    # Comparisons work as for every dimension.
+    cmp = api.call("breakdown", dict(RANGE, dim="referrer_url", compare="previous"))
+    assert cmp["rows"] and all("cmp" in r for r in cmp["rows"])
+    # Public pages never show exact referring URLs.
+    cfg.site("example").settings["public"] = True
+    with pytest.raises(ApiError) as e:
+        api.call("breakdown", dict(RANGE, dim="referrer_url"), public_site="example")
+    assert e.value.status in (400, 403)
+
+
 def test_comparisons_of_many_rows_stay_within_sqlite_limits(api):
     from tidesight.enrich.db import derived_path
     from tidesight.query import Query, compare_rows

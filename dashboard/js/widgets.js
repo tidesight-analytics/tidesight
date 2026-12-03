@@ -13,20 +13,29 @@ export const labelFor = (dim, value, row) => dimLabel(dim, value, row);
 export const prefixFor = dimPrefix;
 
 // A card listing the top values of one or more dimensions (tabs), with a table twin, deltas when comparing,
-// click-to-filter, an export and a link to the full report.
+// click-to-filter, an export and a link to the full report. A tab with `drill` (a dimension) drills down: once
+// the reports are filtered to one of its values (a click on its row), it lists that dimension instead (a
+// referrer's exact URLs), and the card opens on it.
 export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetric = 'visitors', limit = 10, info }) {
-  let active = tabs[0];
-  const details = el('a', { class: 'card-link', href: hrefFor('report', { dim: active.dim }) }, el('span', { text: 'Details' }), icon('arrow'));
+  const drilled = (t) => {
+    if (!t.drill || ctx.public) return t;
+    const f = ctx.filters.find((x) => x.dim === t.dim && x.op === 'is' && x.values.length === 1);
+    return f ? { ...t, dim: t.drill, label: DIM_LABEL[t.drill] || t.drill } : t;
+  };
+  let active = tabs.find((t) => drilled(t) !== t) || tabs[0];
+  let shown = drilled(active);
+  const details = el('a', { class: 'card-link', href: hrefFor('report', { dim: shown.dim }) }, el('span', { text: 'Details' }), icon('arrow'));
   const exp = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Export', 'aria-haspopup': 'menu' }, icon('download'));
   hint(exp, 'Export this list');
   const c = card({ title, span, info, tabs: tabs.length > 1 ? tabs.map((t) => ({ key: t.dim, label: t.label })) : null, tableToggle: !ctx.public,
-    onTab: (key) => { active = tabs.find((t) => t.dim === key); details.href = hrefFor('report', { dim: active.dim }); load(); },
+    active: active.dim,
+    onTab: (key) => { active = tabs.find((t) => t.dim === key); shown = drilled(active); details.href = hrefFor('report', { dim: shown.dim }); load(); },
     actions: ctx.public ? [] : [exp] });
   if (!ctx.public) c.root.appendChild(el('div', { class: 'card-foot' }, details));
   exp.addEventListener('click', () => {
-    const params = ctx.query({ dim: active.dim, goal: ctx.goal, limit: 100000 });
+    const params = ctx.query({ dim: shown.dim, goal: ctx.goal, limit: 100000 });
     const file = (format) => downloadUrl(fileUrl('breakdown', Object.assign({}, params, { format })));
-    menu(exp, [{ heading: (DIM_LABEL[active.dim] || active.dim) + ': every row' },
+    menu(exp, [{ heading: (DIM_LABEL[shown.dim] || shown.dim) + ': every row' },
       { label: 'Excel (.xlsx)', icon: 'download', onClick: () => file('xlsx') },
       { label: 'CSV', icon: 'download', onClick: () => file('csv') },
       { label: 'JSON', icon: 'download', onClick: () => file('json') }], { align: 'end' });
@@ -34,7 +43,7 @@ export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetri
   const load = async () => {
     c.root.classList.add('loading');
     try {
-      await renderBreakdown(ctx, c.body, c.alt, active, { metric: defaultMetric, limit });
+      await renderBreakdown(ctx, c.body, c.alt, shown, { metric: defaultMetric, limit });
     } catch (err) {
       c.body.replaceChildren(el('div', { class: 'empty', text: err.message }));
     } finally {

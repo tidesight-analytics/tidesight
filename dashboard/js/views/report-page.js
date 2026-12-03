@@ -2,7 +2,7 @@
 // table), and the full report table. Its state (tab, sort, search, page, second dimension, chart metric) is
 // in the URL, so every report can be bookmarked and shared as it is.
 import { card, el } from '../charts.js';
-import { DIM_LABEL, labelFor, metric, SCOPE_METRICS, scopeOf } from '../dims.js';
+import { DIM_LABEL, DRILL, labelFor, metric, SCOPE_METRICS, scopeOf } from '../dims.js';
 import { reportTable } from '../table.js';
 import { segmented } from '../ui.js';
 import { importedNote, trendChart } from '../widgets.js';
@@ -47,7 +47,9 @@ export function reportPage(root, ctx, { tabs, chart = true, title, emptyHint, ta
   root.appendChild(tableCard.root);
   const top = (data, st) => (!data || st.dim2 ? [] : data.rows.slice(0, 5).map((r) => ({ key: r.value + '\u0000', value: r.value,
     label: labelFor(dim, r.value, r, ctx.goalNames) })));
-  const handle = reportTable(tableCard.body, ctx, {
+  // A row drills down (a referrer to its exact URLs) when this page can show the next dimension.
+  const drillTo = (d) => (DRILL[d] && (ctx.view === 'report' || tabs.some((t) => t.dim === DRILL[d])) ? DRILL[d] : null);
+  const handle = reportTable(tableCard.body, ctx, { drillTo,
     dim, dim2: p.get('dim2') || null, sort: p.get('sort'), dir: p.get('dir') || 'desc', q: p.get('q') || '',
     limit: Number(p.get('rows')) || 25, offset: Number(p.get('offset')) || 0, plot: chart, title: title || null, emptyHint,
     onState: (changes) => ctx.patch(changes),

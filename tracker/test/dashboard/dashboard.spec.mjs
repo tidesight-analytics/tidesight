@@ -133,6 +133,23 @@ test('report tables: sort, search, paging, a second dimension, exports', async (
   await expect.poll(() => hashParams(page).get('dim')).toBe('campaign');
 });
 
+test('a referrer drills down to the exact URLs that sent visits', async ({ page }) => {
+  await open(page, '#/sources?dim=referrer');
+  const table = page.locator('table.report');
+  await table.locator('tbody tr:not(.totals)', { has: page.locator('.dim-text', { hasText: /^\d+google\.com$/ }) }).click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('referrer_url');
+  await expect(page.locator('.chip')).toContainText('Referrer is');
+  await expect(page.locator('.report-card .tabs button[aria-selected="true"]')).toHaveText('Referrer URLs');
+  await expect(table.locator('th', { hasText: 'Referrer URL' })).toBeVisible();
+  await expect(table.locator('tbody tr:not(.totals)').first()).toContainText('https://www.google.com/');
+  await expect(table.locator('tbody tr:not(.totals) a[aria-label="Open this URL"]').first()).toHaveAttribute('rel', /noreferrer/);
+  // The overview's Acquisition card opens on the URLs of the filtered referrer.
+  await page.goto(OPEN + '#/overview?filters=' + encodeURIComponent(JSON.stringify([['referrer', 'is', ['google.com']]])));
+  const acq = page.locator('.card', { hasText: 'Acquisition' }).first();
+  await expect(acq.locator('.tabs button[aria-selected="true"]')).toHaveText('Referrers');
+  await expect(acq.locator('.bar-row').first()).toContainText('https://www.google.com/');
+});
+
 test('goals: conversions, a goal in every report', async ({ page }) => {
   await open(page, '#/goals');
   const goals = page.locator('.card', { hasText: 'Goals' }).first().locator('tbody tr');
@@ -410,7 +427,7 @@ test('users: invite someone, a password link, a role, changing a password, remov
 });
 
 test('admins see a newer release, and its installation', async ({ page }) => {
-  const repo = 'https://github.com/mayerwin/Tidesight';
+  const repo = 'https://github.com/tidesight-analytics/tidesight';
   // What jobs.py cron would have found on GitHub, then an installation under way (the files of updates.py).
   writeFileSync(DATA_DIR + 'update.json', JSON.stringify({ latest: '99.0.0', release_url: repo + '/releases/tag/v99.0.0', checked_at: Date.now(), error: null }));
   try {
@@ -437,7 +454,7 @@ test('admins see a newer release, and its installation', async ({ page }) => {
 });
 
 test('admins can look for a newer release at once', async ({ page }) => {
-  const repo = 'https://github.com/mayerwin/Tidesight';
+  const repo = 'https://github.com/tidesight-analytics/tidesight';
   // The last daily check found nothing newer (an older release counts as "the latest" for this code).
   writeFileSync(DATA_DIR + 'update.json', JSON.stringify({ latest: '0.0.1', release_url: repo + '/releases/tag/v0.0.1', checked_at: Date.now() - 3600000, error: null }));
   try {

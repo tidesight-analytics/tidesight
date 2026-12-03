@@ -23,7 +23,7 @@ from .config import Config, SiteConfig
 # Session dimensions: name -> sessions column (or expression over its columns).
 SESSION_DIMS = {
     "source": "source", "medium": "medium", "campaign": "campaign", "term": "term", "content": "content",
-    "channel": "channel", "referrer": "referrer_domain", "country": "country", "region": "region_name",
+    "channel": "channel", "referrer": "referrer_domain", "referrer_url": "referrer", "country": "country", "region": "region_name",
     "city": "city", "device": "device_type", "browser": "browser", "os": "os", "screen": "screen",
     "language": "language", "timezone": "timezone", "entry": "entry_path", "exit": "exit_path",
     "visitor": "visitor_key", "uid": "uid", "asn": "as_org", "brand": "device_brand", "model": "device_model",
@@ -37,6 +37,9 @@ NUMERIC_DIMS = {"hour", "new", "weekday"}
 OPS = ("is", "is_not", "contains", "not_contains", "starts_with")
 MAX_FILTERS = 20
 MAX_VALUES = 200
+MAX_VALUE_LEN = 500
+# Dimensions holding whole URLs: a value can be as long as the URL kept (a referrer: 2,048 characters).
+LONG_VALUE_DIMS = {"referrer_url": 2048}
 # Bound parameters per statement stay under 999 (SQLite before 3.32): filter values, a row list, a chunk of
 # comparison rows, and the few fixed parameters.
 MAX_FILTER_VALUES = 300
@@ -44,7 +47,7 @@ MAX_ROW_VALUES = 300
 
 DIM_LABELS = {
     "source": "Source", "medium": "Medium", "campaign": "Campaign", "term": "Term", "content": "Content",
-    "channel": "Channel", "referrer": "Referrer", "country": "Country", "region": "Region", "city": "City",
+    "channel": "Channel", "referrer": "Referrer", "referrer_url": "Referrer URL", "country": "Country", "region": "Region", "city": "City",
     "device": "Device", "browser": "Browser", "os": "Operating system", "screen": "Screen size", "language": "Language",
     "timezone": "Time zone", "entry": "Entry page", "exit": "Exit page", "visitor": "Visitor", "uid": "User id",
     "asn": "Network", "brand": "Device brand", "model": "Device model", "browser_version": "Browser version",
@@ -164,8 +167,9 @@ def _check(dim: str, op: str, values: Any, site: SiteConfig) -> Filter:
         if isinstance(v, bool) or not isinstance(v, (str, int)):
             raise ApiError(400, "filter values are texts")
         v = str(v)
-        if not v or len(v) > 500:
-            raise ApiError(400, "filter values are 1 to 500 characters")
+        longest = LONG_VALUE_DIMS.get(dim, MAX_VALUE_LEN)
+        if not v or len(v) > longest:
+            raise ApiError(400, "%s filter values are 1 to %d characters" % (dim, longest))
         vals.append(v)
     if dim in NUMERIC_DIMS or dim == "goal":
         if op not in ("is", "is_not"):
