@@ -31,7 +31,9 @@ SESSION_DIMS = {
     "hour": "hour", "new": "is_new", "bot": "bot_name", "category": "source_category",
     "weekday": "CAST(strftime('%w', day) AS INTEGER)",  # 0 = Sunday, of the site's local day
 }
-PAGE_DIMS = {"page": "path", "title": "title"}
+# Page dimensions: name -> pageviews column. page_referrer: the URL a pageview came from (the previous page, or
+# the referring site), as the tracker sent it (redacted).
+PAGE_DIMS = {"page": "path", "title": "title", "page_referrer": "NULLIF(referrer, '')"}
 EVENT_DIMS = {"event": "name"}
 NUMERIC_DIMS = {"hour", "new", "weekday"}
 OPS = ("is", "is_not", "contains", "not_contains", "starts_with")
@@ -39,7 +41,7 @@ MAX_FILTERS = 20
 MAX_VALUES = 200
 MAX_VALUE_LEN = 500
 # Dimensions holding whole URLs: a value can be as long as the URL kept (a referrer: 2,048 characters).
-LONG_VALUE_DIMS = {"referrer_url": 2048}
+LONG_VALUE_DIMS = {"referrer_url": 2048, "page_referrer": 2048}
 # Bound parameters per statement stay under 999 (SQLite before 3.32): filter values, a row list, a chunk of
 # comparison rows, and the few fixed parameters.
 MAX_FILTER_VALUES = 300
@@ -52,7 +54,7 @@ DIM_LABELS = {
     "timezone": "Time zone", "entry": "Entry page", "exit": "Exit page", "visitor": "Visitor", "uid": "User id",
     "asn": "Network", "brand": "Device brand", "model": "Device model", "browser_version": "Browser version",
     "os_version": "OS version", "hour": "Hour of day", "weekday": "Day of week", "new": "New visitor", "bot": "Bot", "category": "Source category",
-    "page": "Page", "title": "Page title", "event": "Event", "goal": "Goal",
+    "page": "Page", "title": "Page title", "page_referrer": "Page referrer", "event": "Event", "goal": "Goal",
 }
 
 # Metrics per scope: key -> SQL aggregate. Totals use the same expressions without GROUP BY.
@@ -346,7 +348,7 @@ class Query:
                 if scope == "page":
                     continue
                 sub_args: List[Any] = []
-                cond = _condition("fp." + PAGE_DIMS[f.dim], Filter(f.dim, _positive(f.op), f.values), sub_args)
+                cond = _condition(_page_col("fp", f.dim), Filter(f.dim, _positive(f.op), f.values), sub_args)
                 where.append("%sEXISTS (SELECT 1 FROM pageviews fp WHERE fp.session_key = %ssession_key AND %s)"
                              % ("" if f.op in ("is", "contains", "starts_with") else "NOT ", a, cond))
                 args.extend(sub_args)
@@ -375,8 +377,26 @@ class Query:
         args: List[Any] = []
         for f in self.filters:
             if f.dim in dims:
-                conds.append(_condition("%s.%s" % (alias, dims[f.dim]), f, args))
+                col = _page_col(alias, f.dim) if scope == "page" else "%s.%s" % (alias, dims[f.dim])
+                conds.append(_condition(col, f, args))
         return (" AND ".join(conds) if conds else "1"), args
+
+
+def page_path_where(q: Query, column: str) -> Tuple[str, List[Any]]:
+    """Conditions of the positive page filters (is, contains, starts_with) on the path column of a per-page table
+    (vitals, perf): a report on a page then measures that page, not every page of the visits that viewed it."""
+    conds: List[str] = []
+    args: List[Any] = []
+    for f in q.filters:
+        if f.dim == "page" and f.op in ("is", "contains", "starts_with"):
+            conds.append(_condition(column, f, args))
+    return (" AND ".join(conds) if conds else "1"), args
+
+
+def _page_col(alias: str, dim: str) -> str:
+    """A page dimension's column (or expression) on a pageviews alias."""
+    expr = PAGE_DIMS[dim]
+    return alias + "." + expr if re.match(r"^\w+$", expr) else expr.replace("referrer", alias + ".referrer")
 
 
 def _positive(op: str) -> str:
@@ -401,7 +421,7 @@ def scope_of(dims: Sequence[Optional[str]]) -> str:
 
 def dim_expr(dim: str, scope: str) -> str:
     if dim in PAGE_DIMS:
-        return "p." + PAGE_DIMS[dim]
+        return _page_col("p", dim)
     if dim in EVENT_DIMS:
         return "e." + EVENT_DIMS[dim]
     return "(%s)" % Query._col(dim, "s.")

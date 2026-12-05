@@ -2,7 +2,7 @@
 // table), and the full report table. Its state (tab, sort, search, page, second dimension, chart metric) is
 // in the URL, so every report can be bookmarked and shared as it is.
 import { card, el } from '../charts.js';
-import { DIM_LABEL, DRILL_NOUN, drillDim, labelFor, metric, pinnedValue, REPORT_DIMS, SCOPE_METRICS, scopeOf,
+import { DETAIL_OF, DIM_LABEL, DRILL_NOUN, drillDim, labelFor, metric, pinnedValue, REPORT_DIMS, SCOPE_METRICS, scopeOf,
   SEARCH_ENGINE_SOURCES } from '../dims.js';
 import { icon } from '../dom.js';
 import { encodeFilters, hrefFor } from '../state.js';
@@ -89,7 +89,7 @@ function drillBar(ctx, dim, canShow, tabs) {
     const deeper = new Set(trail.map((t) => t.dim));
     const rest = ctx.filters.filter((f) => !deeper.has(f.dim));
     const f = rest.find((x) => x.op === 'is' && x.values.length === 1 && x.dim !== cur && canShow(x.dim)
-      && drillDim(x.dim, x.values[0], rest, canShow) === cur);
+      && (drillDim(x.dim, x.values[0], rest, canShow) === cur || DETAIL_OF[cur] === x.dim));
     if (!f) break;
     trail.unshift({ dim: f.dim, value: f.values[0] });
     cur = f.dim;

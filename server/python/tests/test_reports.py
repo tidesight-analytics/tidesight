@@ -170,6 +170,26 @@ def test_referrer_urls_drill_down_from_their_domain(tmp_path, monkeypatch):
     assert e.value.status in (400, 403)
 
 
+def test_a_page_drills_into_what_led_to_it_and_its_own_vitals(api):
+    # page_referrer: the URL each pageview came from (A1 went from its landing URL to /pricing), in the page scope.
+    landing = "https://example.com/landing?utm_source=newsletter&utm_medium=email&utm_campaign=oct"
+    res = api.call("breakdown", dict(RANGE, dim="page_referrer", filters=flt(("page", "is", ["/pricing"]))))
+    assert [(r["value"], r["pageviews"]) for r in res["rows"]] == [(landing, 1)] and res["scope"] == "page"
+    assert res["columns"][0]["label"] == "Page referrer"
+    # No referrer (an empty one too) is "(none)", as everywhere.
+    direct = api.call("breakdown", dict(RANGE, dim="page_referrer", filters=flt(("page", "is", ["/landing"]))))["rows"]
+    assert [r["value"] for r in direct] == ["(none)"]
+    assert api.call("breakdown", dict(RANGE, dim="page", filters=flt(("page_referrer", "is", ["(none)"]))))["total_rows"] >= 1
+    # As a filter: the visits with a pageview coming from that URL.
+    assert total(api, filters=flt(("page_referrer", "is", [landing]))) == 1
+    # Performance filtered by a page measures that page, not every page of the visits that viewed it.
+    assert api.call("performance", dict(RANGE, filters=flt(("page", "is", ["/landing"]))))["vitals"]["LCP"]["p75"] == 1800
+    pricing = api.call("performance", dict(RANGE, filters=flt(("page", "is", ["/pricing"]))))
+    assert pricing["vitals"] == {} and pricing["pages"] == []
+    # An exclusion still leaves out the visits that viewed the page.
+    assert api.call("performance", dict(RANGE, filters=flt(("page", "is_not", ["/pricing"]))))["vitals"] == {}
+
+
 def test_comparisons_of_many_rows_stay_within_sqlite_limits(api):
     from tidesight.enrich.db import derived_path
     from tidesight.query import Query, compare_rows

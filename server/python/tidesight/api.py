@@ -33,7 +33,7 @@ from .enrich.util import url_parts
 from .properties import hosts as site_hosts
 from . import history
 from .query import (DEFAULT_SORT, DIM_LABELS, MAX_ROW_VALUES, METRIC_LABELS, SESSION_DIMS, ApiError, Query, breakdown,
-                    compare_rows, glob_literal, goal_condition, interval_for, scope_of, series as time_series,
+                    compare_rows, glob_literal, goal_condition, interval_for, page_path_where, scope_of, series as time_series,
                     totals as period_totals, value_series)
 from .webdb import WebDB
 
@@ -1064,12 +1064,15 @@ class Api:
         conn = self.derived()
         try:
             where, args = q.session_where("s")
+            # A page filter measures that page itself (not every page of the visits that viewed it).
+            vpath, vargs = page_path_where(q, "v.path")
+            ppath, pargs = page_path_where(q, "p.path")
             vit = conn.execute("SELECT v.metric, v.value, v.rating, v.path, v.day FROM vitals v CROSS JOIN sessions s "
-                               "ON s.session_key = v.session_key WHERE v.site_id = ? AND v.day BETWEEN ? AND ? AND " + where,
-                               [q.site_id, q.start, q.end] + args).fetchall()
+                               "ON s.session_key = v.session_key WHERE v.site_id = ? AND v.day BETWEEN ? AND ? AND "
+                               + vpath + " AND " + where, [q.site_id, q.start, q.end] + vargs + args).fetchall()
             perf = conn.execute("SELECT p.data FROM perf p CROSS JOIN sessions s ON s.session_key = p.session_key "
-                                "WHERE p.site_id = ? AND p.day BETWEEN ? AND ? AND " + where + " LIMIT 50000",
-                                [q.site_id, q.start, q.end] + args).fetchall()
+                                "WHERE p.site_id = ? AND p.day BETWEEN ? AND ? AND " + ppath + " AND " + where + " LIMIT 50000",
+                                [q.site_id, q.start, q.end] + pargs + args).fetchall()
         finally:
             conn.close()
         by_metric: Dict[str, List[float]] = defaultdict(list)

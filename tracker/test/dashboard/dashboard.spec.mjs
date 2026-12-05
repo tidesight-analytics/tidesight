@@ -229,6 +229,34 @@ test('other reports drill down too: regions, versions, an event’s properties, 
   await expect(acq.locator('.bar-row', { hasText: 'AI Assistant' })).toBeVisible();
 });
 
+test('an error page lists what led to it; a slow page shows its own vitals', async ({ page }) => {
+  await open(page, '#/pages');
+  const nf = page.locator('.card', { hasText: 'Not found and error pages' });
+  const broken = (await nf.locator('tbody tr').first().locator('td').first().innerText()).trim();
+  await nf.locator('tbody tr').first().click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('page_referrer');
+  await expect.poll(() => filtersOf(page)).toEqual([['page', 'is', [broken]]]);
+  await expect(page.locator('.report-card .tabs button[aria-selected="true"]')).toHaveText('Page referrers');
+  const crumbs = page.locator('.report-card .crumbs');
+  await expect(crumbs).toContainText(broken);
+  await expect(page.locator('table.report tbody tr:not(.totals)').first()).toBeVisible();
+  await crumbs.locator('a.crumb', { hasText: 'Pages' }).click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('page');
+  await expect.poll(() => filtersOf(page)).toEqual([]);
+  // Performance: a page's own vitals, and the way back to every page.
+  await open(page, '#/performance');
+  const pages = page.locator('section.card', { has: page.locator('h2.card-title', { hasText: /^Pages$/ }) });
+  await expect(pages.locator('tbody tr').first()).toBeVisible();
+  const path = (await pages.locator('tbody tr').first().locator('td').first().innerText()).trim();
+  await pages.locator('tbody tr').first().click();
+  await expect.poll(() => filtersOf(page)).toEqual([['page', 'is', [path]]]);
+  const back = page.locator('.drill-bar .crumbs');
+  await expect(back).toContainText(path);
+  await expect(page.locator('.tile').first()).toBeVisible();
+  await back.locator('a.crumb', { hasText: 'Every page' }).click();
+  await expect.poll(() => filtersOf(page)).toEqual([]);
+});
+
 test('goals: conversions, a goal in every report', async ({ page }) => {
   await open(page, '#/goals');
   const goals = page.locator('.card', { hasText: 'Goals' }).first().locator('tbody tr');

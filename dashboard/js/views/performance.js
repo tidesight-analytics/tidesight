@@ -1,6 +1,10 @@
 // Performance: Core Web Vitals at the 75th percentile (as Google judges them), per page, and navigation timing.
+// A click on a page filters the reports by it: the vitals and timings are then that page's, with a way back.
 import { card, cssVar, el, lineChart, table } from '../charts.js';
+import { pinnedValue } from '../dims.js';
+import { icon } from '../dom.js';
 import * as fmt from '../fmt.js';
+import { encodeFilters, hrefFor } from '../state.js';
 
 const METRICS = [
   { key: 'LCP', label: 'Largest Contentful Paint', format: fmt.ms, good: 2500, poor: 4000 },
@@ -19,8 +23,16 @@ function statusBadge(rating) {
 
 export async function render(root, ctx) {
   const res = await ctx.api('performance');
+  const page = pinnedValue(ctx.filters, 'page');
   const tiles = card({ title: 'Core Web Vitals · 75th percentile', span: 12 });
   root.appendChild(tiles.root);
+  if (page) {
+    const back = hrefFor('performance', { filters: encodeFilters(ctx.filters.filter((f) => !(f.dim === 'page' && f.op === 'is'))) });
+    tiles.root.insertBefore(el('div', { class: 'drill-bar' }, el('nav', { class: 'crumbs', 'aria-label': 'Drill-down' },
+      el('a', { class: 'crumb back', href: back, 'aria-label': 'Back to every page' }, icon('left')),
+      el('a', { class: 'crumb', href: back, text: 'Every page' }), el('span', { class: 'crumb-sep', text: '›' }),
+      el('b', { class: 'crumb-value', text: page }))), tiles.body);
+  }
   const grid = el('div', { class: 'tiles', style: { gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', borderBottom: '0' } });
   for (const m of METRICS) {
     const v = res.vitals[m.key];
@@ -63,7 +75,9 @@ export async function render(root, ctx) {
   const pages = card({ title: 'Pages', span: 8 });
   root.appendChild(pages.root);
   table(pages.body, [{ key: 'path', label: 'Page', trunc: true }, { key: 'count', label: 'Loads', num: true, format: fmt.num },
-    ...METRICS.slice(0, 3).map((m) => ({ key: m.key, label: m.key, num: true, format: m.format }))], res.pages, { sortKey: 'count', exportName: ctx.site + '-vitals-by-page-' + ctx.from + '_' + ctx.to });
+    ...METRICS.slice(0, 3).map((m) => ({ key: m.key, label: m.key, num: true, format: m.format }))], res.pages, { sortKey: 'count', exportName: ctx.site + '-vitals-by-page-' + ctx.from + '_' + ctx.to,
+    onRowClick: page ? null : (r) => ctx.setFilter('page', r.path) });
+  if (!page && res.pages.length) pages.body.appendChild(el('p', { class: 'note', text: 'Click a page for its own vitals, trend and timings.' }));
 
   const timing = card({ title: 'Navigation timing · median', span: 4 });
   root.appendChild(timing.root);

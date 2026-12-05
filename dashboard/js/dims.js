@@ -6,7 +6,8 @@ export const DIM_GROUPS = [
   { label: 'Acquisition', dims: [
     ['channel', 'Channel'], ['source', 'Source'], ['medium', 'Medium'], ['campaign', 'Campaign'], ['term', 'Term'],
     ['content', 'Content'], ['referrer', 'Referrer'], ['referrer_url', 'Referrer URL'], ['category', 'Source category']] },
-  { label: 'Content', dims: [['page', 'Page'], ['entry', 'Entry page'], ['exit', 'Exit page'], ['title', 'Page title']] },
+  { label: 'Content', dims: [['page', 'Page'], ['entry', 'Entry page'], ['exit', 'Exit page'], ['title', 'Page title'],
+    ['page_referrer', 'Page referrer']] },
   { label: 'Location', dims: [['country', 'Country'], ['region', 'Region'], ['city', 'City'], ['language', 'Language'],
     ['timezone', 'Time zone'], ['asn', 'Network']] },
   { label: 'Technology', dims: [['device', 'Device'], ['browser', 'Browser'], ['browser_version', 'Browser version'],
@@ -17,11 +18,11 @@ export const DIM_GROUPS = [
   { label: 'People', dims: [['visitor', 'Visitor'], ['uid', 'User id'], ['bot', 'Bot name']] },
 ];
 export const DIM_LABEL = Object.fromEntries(DIM_GROUPS.flatMap((g) => g.dims));
-export const PAGE_DIMS = new Set(['page', 'title']);
+export const PAGE_DIMS = new Set(['page', 'title', 'page_referrer']);
 export const EVENT_DIMS = new Set(['event']);
 export const REPORT_DIMS = DIM_GROUPS.flatMap((g) => g.dims.map(([d]) => d)).filter((d) => d !== 'goal');
 // Dimensions whose values are free text worth searching with "contains" (others are short lists).
-export const TEXT_DIMS = new Set(['page', 'entry', 'exit', 'title', 'referrer', 'referrer_url', 'source', 'campaign', 'term', 'content',
+export const TEXT_DIMS = new Set(['page', 'entry', 'exit', 'title', 'referrer', 'referrer_url', 'page_referrer', 'source', 'campaign', 'term', 'content',
   'city', 'region', 'event', 'asn', 'model', 'uid', 'visitor', 'browser_version', 'os_version']);
 
 export const OPS = [
@@ -67,6 +68,9 @@ export function drillDim(dim, value, filters, canShow = () => true) {
   const pinned = (d) => pinnedValue(others, d);
   return DRILL[dim](String(value), pinned).find((d) => d !== dim && canShow(d) && pinned(d) === null) || null;
 }
+// Detail dimensions opened from a row elsewhere (not by a click on a report row of the parent): page_referrer is
+// opened from an error page or a slow page, filtered by that page. The breadcrumb leads back to the parent.
+export const DETAIL_OF = { page_referrer: 'page' };
 // How a drill target reads in "Show the … of X".
 export const DRILL_NOUN = { source: 'sources', referrer: 'referrers', referrer_url: 'referring URLs', entry: 'landing pages',
   campaign: 'campaigns', content: 'ad contents', term: 'terms', region: 'regions', city: 'cities',
@@ -89,7 +93,7 @@ export function scopeOf(dim, dim2) {
 // How a value of a dimension reads. `goals` maps goal ids to names (for goal filters).
 export function labelFor(dim, value, row, goals) {
   if (value === null || value === undefined || value === '(none)') {
-    if (dim === 'referrer' || dim === 'referrer_url' || dim === 'source') return 'Direct / none';
+    if (dim === 'referrer' || dim === 'referrer_url' || dim === 'page_referrer' || dim === 'source') return 'Direct / none';
     if (dim === 'campaign' || dim === 'medium' || dim === 'term' || dim === 'content') return '(not set)';
     return '(unknown)';
   }
