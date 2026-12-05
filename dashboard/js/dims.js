@@ -32,9 +32,45 @@ export const OPS = [
   { id: 'starts_with', label: 'starts with', short: 'starts with' },
 ];
 export const OP_LABEL = Object.fromEntries(OPS.map((o) => [o.id, o.label]));
-// Drilling down: a row of the first dimension opens the second, filtered by that row (a referrer's domain lists
-// the exact URLs that sent visits).
-export const DRILL = { referrer: 'referrer_url' };
+// Drilling down: a click on a row filters the reports by it and opens the dimension that says more about it (a
+// channel's sources, a referrer's exact URLs, a country's regions…). Candidates in order; the first one the page
+// can show and that is not already narrowed to one value wins, so a drill never lands on a single row again.
+// Channels whose visits carry campaign tags (utm_*, click ids): their sources drill into campaigns.
+export const TAGGED_CHANNELS = new Set(['Paid Search', 'Paid Social', 'Paid Shopping', 'Paid Video', 'Paid Other', 'Display',
+  'Cross-network', 'Email', 'Affiliates', 'Audio', 'SMS', 'Mobile Push Notifications']);
+// Session sources of the engines whose own query reports Tidesight imports (server: searchengines.SOURCES).
+export const SEARCH_ENGINE_SOURCES = { google: 'google', bing: 'bing' };
+const DRILL = {
+  channel: (v) => (v === 'Direct' ? ['entry'] : v === 'Referral' ? ['referrer', 'source'] : ['source']),
+  source: (v, pinned) => (TAGGED_CHANNELS.has(pinned('channel')) || ['cpc', 'email', 'affiliate', 'display'].includes(pinned('medium'))
+    ? ['campaign', 'referrer_url'] : ['referrer_url', 'campaign']),
+  medium: () => ['source'],
+  category: () => ['source'],
+  campaign: () => ['source', 'content', 'term'],
+  referrer: () => ['referrer_url'],
+  country: () => ['region', 'city'],
+  region: () => ['city'],
+  browser: () => ['browser_version'],
+  os: () => ['os_version'],
+  device: () => ['brand', 'model'],
+  brand: () => ['model'],
+};
+// The single value a filter narrows a dimension to, if any.
+export function pinnedValue(filters, dim) {
+  const f = filters.find((x) => x.dim === dim && x.op === 'is' && x.values.length === 1);
+  return f ? f.values[0] : null;
+}
+// The dimension a row (dim = value) drills into, given the active filters and what the page can show (canShow(dim)).
+export function drillDim(dim, value, filters, canShow = () => true) {
+  if (!DRILL[dim] || value === null || value === undefined || value === '(none)') return null;
+  const others = filters.filter((f) => !(f.dim === dim && f.op === 'is'));
+  const pinned = (d) => pinnedValue(others, d);
+  return DRILL[dim](String(value), pinned).find((d) => d !== dim && canShow(d) && pinned(d) === null) || null;
+}
+// How a drill target reads in "Show the … of X".
+export const DRILL_NOUN = { source: 'sources', referrer: 'referrers', referrer_url: 'referring URLs', entry: 'landing pages',
+  campaign: 'campaigns', content: 'ad contents', term: 'terms', region: 'regions', city: 'cities',
+  browser_version: 'browser versions', os_version: 'system versions', brand: 'device brands', model: 'device models' };
 export const EXACT_ONLY = new Set(['hour', 'new', 'goal', 'weekday']);
 // Day names, Monday first; the API numbers days from Sunday (0) to Saturday (6).
 const dayName = new Intl.DateTimeFormat(undefined, { weekday: 'long' });

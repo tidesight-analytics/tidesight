@@ -150,6 +150,85 @@ test('a referrer drills down to the exact URLs that sent visits', async ({ page 
   await expect(acq.locator('.bar-row').first()).toContainText('https://www.google.com/');
 });
 
+const reportRow = (page, text) => page.locator('table.report tbody tr:not(.totals)', { has: page.locator('.dim-text', { hasText: new RegExp('^\\d+' + text + '$') }) });
+const filtersOf = (page) => JSON.parse(hashParams(page).get('filters') || '[]');
+
+test('channels drill into what is inside them, with a way back', async ({ page }) => {
+  // AI Assistant: which assistants.
+  await open(page, '#/sources');
+  await reportRow(page, 'AI Assistant').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('source');
+  await expect(page.locator('.chip')).toContainText('Channel is');
+  await expect(reportRow(page, 'chatgpt\\.com')).toBeVisible();
+  await expect(reportRow(page, 'perplexity\\.ai')).toBeVisible();
+  // A source of a referral-like channel: its exact referring URLs; the breadcrumb leads back up, level by level.
+  await reportRow(page, 'chatgpt\\.com').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('referrer_url');
+  const crumbs = page.locator('.report-card .crumbs');
+  await expect(crumbs).toContainText('Channels');
+  await expect(crumbs).toContainText('AI Assistant');
+  await expect(crumbs).toContainText('chatgpt.com');
+  await crumbs.locator('a.crumb', { hasText: 'Sources' }).click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('source');
+  await expect.poll(() => filtersOf(page).map((f) => f[0])).toEqual(['channel']);
+  await crumbs.locator('a.crumb', { hasText: 'Channels' }).click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('channel');
+  await expect.poll(() => filtersOf(page)).toEqual([]);
+  await expect(page.locator('.report-card .crumbs')).toHaveCount(0);
+  // Referral: the referring domains. Direct: the landing pages. Organic Social: the networks.
+  await reportRow(page, 'Referral').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('referrer');
+  await expect(reportRow(page, 'surfline\\.com')).toBeVisible();
+  await open(page, '#/sources');
+  await reportRow(page, 'Direct').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('entry');
+  await expect(page.locator('.report-card .tabs button[aria-selected="true"]')).toHaveText('Landing pages');
+  await open(page, '#/sources');
+  await reportRow(page, 'Organic Social').click();
+  await expect(reportRow(page, 'reddit\\.com')).toBeVisible();
+  // A tagged channel's sources drill into their campaigns.
+  await open(page, '#/sources');
+  await reportRow(page, 'Email').click();
+  await reportRow(page, 'newsletter').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('campaign');
+});
+
+test('organic search: the engines, then the queries they report themselves', async ({ page }) => {
+  await open(page, '#/sources');
+  await reportRow(page, 'Organic Search').click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('source');
+  await expect(reportRow(page, 'google')).toBeVisible();
+  const note = page.locator('.report-card .drill-note');
+  await expect(note).toContainText('visits carry no keyword');
+  await expect(note.locator('a', { hasText: 'Google’s queries' })).toHaveAttribute('href', /#\/seo\?.*engine=google/);
+  await reportRow(page, 'google').click();
+  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#\/seo\?/);
+  await expect.poll(() => hashParams(page).get('engine')).toBe('google');
+});
+
+test('other reports drill down too: regions, versions, an event’s properties, the overview', async ({ page }) => {
+  await open(page, '#/geo?dim=country');
+  await page.locator('table.report tbody tr:not(.totals)').first().click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('region');
+  await open(page, '#/devices?dim=browser');
+  await page.locator('table.report tbody tr:not(.totals)').first().click();
+  await expect.poll(() => hashParams(page).get('dim')).toBe('browser_version');
+  await open(page, '#/events');
+  const event = await page.locator('table.report tbody tr:not(.totals) .dim-text').first().getAttribute('title');
+  await page.locator('table.report tbody tr:not(.totals)').first().click();
+  await expect.poll(() => hashParams(page).get('event')).toBe(event);
+  await expect(page.locator('.event-name')).toHaveText(event);
+  // The overview's Acquisition card: a channel opens its sources, with a way back to every channel.
+  await open(page);
+  const acq = page.locator('.card', { hasText: 'Acquisition' }).first();
+  await acq.locator('.bar-row', { hasText: 'AI Assistant' }).click();
+  await expect(acq.locator('.drill-bar')).toContainText('AI Assistant');
+  await expect(acq.locator('.bar-row', { hasText: 'chatgpt.com' })).toBeVisible();
+  await acq.locator('.drill-bar button', { hasText: 'Every channel' }).click();
+  await expect.poll(() => filtersOf(page)).toEqual([]);
+  await expect(acq.locator('.bar-row', { hasText: 'AI Assistant' })).toBeVisible();
+});
+
 test('goals: conversions, a goal in every report', async ({ page }) => {
   await open(page, '#/goals');
   const goals = page.locator('.card', { hasText: 'Goals' }).first().locator('tbody tr');

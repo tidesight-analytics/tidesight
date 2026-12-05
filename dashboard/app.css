@@ -453,6 +453,19 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .card-link { display: inline-flex; align-items: center; gap: 5px; color: var(--s1); text-decoration: none; font-size: 13px; padding: 3px 6px; border-radius: 6px; }
 .card-link:hover { background: var(--wash); }
 .card-link svg { width: 14px; height: 14px; }
+/* Drill-downs: the way back above a drilled table or card, and notes on what the data can tell. */
+.drill-bar { display: flex; flex-direction: column; gap: 6px; margin: -4px 0 10px; }
+.drill-bar.small { flex-direction: row; align-items: center; gap: 2px; margin: -6px 0 6px; font-size: 13px; }
+.drill-bar.small .link-btn { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; }
+.drill-bar .link-btn svg, .crumb svg { width: 14px; height: 14px; }
+.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; min-width: 0; }
+.crumb { color: var(--s1); text-decoration: none; display: inline-flex; align-items: center; border-radius: 6px; padding: 2px 4px; }
+.crumb:hover { background: var(--wash); text-decoration: underline; }
+.crumb-sep { color: var(--muted); }
+.crumb-value { overflow-wrap: anywhere; }
+.crumb-here { color: var(--ink-2); }
+.drill-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.drill-note .note { flex: 1 1 320px; }
 .tabs { display: inline-flex; gap: 2px; background: var(--surface-sunk); border-radius: 8px; padding: 2px; flex-wrap: wrap; }
 .tabs button, .tabs a { border: 0; background: none; padding: 4px 10px; border-radius: 6px; cursor: pointer; color: var(--ink-2); font-size: 12.5px; text-decoration: none; }
 .tabs button[aria-selected="true"], .tabs a[aria-selected="true"] { background: var(--surface-raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.1); font-weight: 600; }

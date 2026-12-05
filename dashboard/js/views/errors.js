@@ -20,8 +20,14 @@ export async function render(root, ctx) {
   ], res.rows, { sortKey: 'occurrences', exportName: ctx.site + '-errors-' + ctx.from + '_' + ctx.to, onRowClick: (r) => ctx.go('errors', { grp: r.grp }), empty: 'No errors in this period.' });
   if (!grp) return;
   const occ = await ctx.api('errors', { grp });
-  const d = card({ title: 'Occurrences', span: 12 });
+  // The group clicked: its occurrences below the list, brought into view, with a way to close them.
+  const chosen = res.rows.find((r) => String(r.grp) === grp);
+  const close = el('button', { type: 'button', class: 'link-btn', text: 'Close' });
+  close.addEventListener('click', () => ctx.go('errors', { grp: null }));
+  const d = card({ title: 'Occurrences', span: 12, actions: [close] });
+  if (chosen) d.body.appendChild(el('p', { class: 'note', text: (chosen.msg || chosen.res || '(no message)') + ' · ' + fmt.num(chosen.occurrences) + ' in this period' }));
   root.appendChild(d.root);
+  d.root.scrollIntoView({ block: 'start', behavior: 'smooth' });
   for (const o of occ.occurrences.slice(0, 25)) {
     const head = el('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'baseline' } },
       el('b', { text: o.msg || o.res || '(no message)' }), el('span', { class: 'note', text: fmt.when(o.ts) }),

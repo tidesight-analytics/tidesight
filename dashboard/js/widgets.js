@@ -1,7 +1,7 @@
 // Reusable dashboard pieces built on charts.js: breakdown cards, KPI tiles, the trend chart.
 import { fileUrl } from './api.js';
 import { barList, card, el, lineChart, table } from './charts.js';
-import { DIM_LABEL, labelFor as dimLabel, metric, prefixFor as dimPrefix } from './dims.js';
+import { DIM_LABEL, DRILL_NOUN, drillDim, labelFor as dimLabel, metric, pinnedValue, prefixFor as dimPrefix } from './dims.js';
 import { hint, icon } from './dom.js';
 import * as fmt from './fmt.js';
 import { registerReport } from './export.js';
@@ -13,14 +13,14 @@ export const labelFor = (dim, value, row) => dimLabel(dim, value, row);
 export const prefixFor = dimPrefix;
 
 // A card listing the top values of one or more dimensions (tabs), with a table twin, deltas when comparing,
-// click-to-filter, an export and a link to the full report. A tab with `drill` (a dimension) drills down: once
-// the reports are filtered to one of its values (a click on its row), it lists that dimension instead (a
-// referrer's exact URLs), and the card opens on it.
+// click-to-filter, an export and a link to the full report. A tab with `drill: true` drills down: once the
+// reports are filtered to one of its values (a click on its row), it lists the dimension that says more about it
+// (dims.js drillDim: a channel's sources, a referrer's exact URLs…), and the card opens on it, with a way back.
 export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetric = 'visitors', limit = 10, info }) {
   const drilled = (t) => {
-    if (!t.drill || ctx.public) return t;
-    const f = ctx.filters.find((x) => x.dim === t.dim && x.op === 'is' && x.values.length === 1);
-    return f ? { ...t, dim: t.drill, label: DIM_LABEL[t.drill] || t.drill } : t;
+    const value = t.drill && !ctx.public ? pinnedValue(ctx.filters, t.dim) : null;
+    const next = value !== null ? drillDim(t.dim, value, ctx.filters) : null;
+    return next ? { ...t, dim: next, label: DIM_LABEL[next] || next, from: { dim: t.dim, value }, metric: undefined } : t;
   };
   let active = tabs.find((t) => drilled(t) !== t) || tabs[0];
   let shown = drilled(active);
@@ -29,9 +29,20 @@ export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetri
   hint(exp, 'Export this list');
   const c = card({ title, span, info, tabs: tabs.length > 1 ? tabs.map((t) => ({ key: t.dim, label: t.label })) : null, tableToggle: !ctx.public,
     active: active.dim,
-    onTab: (key) => { active = tabs.find((t) => t.dim === key); shown = drilled(active); details.href = hrefFor('report', { dim: shown.dim }); load(); },
+    onTab: (key) => { active = tabs.find((t) => t.dim === key); shown = drilled(active); details.href = hrefFor('report', { dim: shown.dim }); drawCrumb(); load(); },
     actions: ctx.public ? [] : [exp] });
   if (!ctx.public) c.root.appendChild(el('div', { class: 'card-foot' }, details));
+  const crumb = el('div', { class: 'drill-bar small', hidden: true });
+  c.root.insertBefore(crumb, c.body);
+  const drawCrumb = () => {
+    crumb.hidden = !shown.from;
+    if (!shown.from) return;
+    const { dim, value } = shown.from;
+    const back = el('button', { type: 'button', class: 'link-btn' }, icon('left'), el('span', { text: 'Every ' + (DIM_LABEL[dim] || dim).toLowerCase() }));
+    back.addEventListener('click', () => ctx.setFilters(ctx.filters.filter((f) => !(f.dim === dim && f.op === 'is'))));
+    crumb.replaceChildren(back, el('span', { class: 'note', text: ' · ' + (DRILL_NOUN[shown.dim] || DIM_LABEL[shown.dim]) + ' of ' }),
+      el('b', { text: dimLabel(dim, value) }));
+  };
   exp.addEventListener('click', () => {
     const params = ctx.query({ dim: shown.dim, goal: ctx.goal, limit: 100000 });
     const file = (format) => downloadUrl(fileUrl('breakdown', Object.assign({}, params, { format })));
@@ -50,6 +61,7 @@ export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetri
       c.root.classList.remove('loading');
     }
   };
+  drawCrumb();
   load();
   return c.root;
 }

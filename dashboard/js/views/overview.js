@@ -2,7 +2,7 @@
 // main breakdowns, each linking to its full report.
 import { send } from '../api.js';
 import { barList, card, el, heatTable, icon, sparkline, table, worldMap } from '../charts.js';
-import { metric, WEEKDAYS } from '../dims.js';
+import { metric, pinnedValue, WEEKDAYS } from '../dims.js';
 import { hint } from '../dom.js';
 import { registerReport } from '../export.js';
 import * as fmt from '../fmt.js';
@@ -71,9 +71,10 @@ export async function render(root, ctx) {
   const show = (m) => !ctx.public || allowed.includes(m);
   if (show('sources')) {
     root.appendChild(breakdownCard(ctx, { title: 'Acquisition', span: 6, tabs: [
-      { dim: 'channel', label: 'Channels' }, { dim: 'source', label: 'Sources' }, { dim: 'referrer', label: 'Referrers', drill: 'referrer_url' },
-      { dim: 'campaign', label: 'Campaigns' }], info: 'Where visits come from. Click a row to filter every report by it; '
-      + 'a referrer’s row then lists the exact pages that linked to the site.' }));
+      { dim: 'channel', label: 'Channels', drill: true }, { dim: 'source', label: 'Sources', drill: true },
+      { dim: 'referrer', label: 'Referrers', drill: true }, { dim: 'campaign', label: 'Campaigns', drill: true }],
+    info: 'Where visits come from. Click a row to filter every report by it; the card then shows what is inside: '
+      + 'a channel’s sources, a referrer’s exact pages, a campaign’s sources.' }));
   }
   if (show('pages')) {
     root.appendChild(breakdownCard(ctx, { title: 'Content', span: 6, tabs: [
@@ -81,7 +82,9 @@ export async function render(root, ctx) {
       { dim: 'exit', label: 'Exit', metric: 'sessions' }] }));
   }
   if (show('countries')) {
-    const geo = card({ title: 'Locations', span: 6, tabs: [{ key: 'map', label: 'Map' }, { key: 'country', label: 'Countries' },
+    // A country filtered (a click on the map or a row) opens its regions, a region its cities.
+    const geoStart = ctx.public ? 'map' : pinnedValue(ctx.filters, 'region') ? 'city' : pinnedValue(ctx.filters, 'country') ? 'region' : 'map';
+    const geo = card({ title: 'Locations', span: 6, active: geoStart, tabs: [{ key: 'map', label: 'Map' }, { key: 'country', label: 'Countries' },
       { key: 'region', label: 'Regions' }, { key: 'city', label: 'Cities' }], onTab: (k) => drawGeo(k) });
     root.appendChild(geo.root);
     const drawGeo = async (k) => {
@@ -101,11 +104,12 @@ export async function render(root, ctx) {
         geo.root.classList.remove('loading');
       }
     };
-    drawGeo('map');
+    drawGeo(geoStart);
   }
   if (show('devices')) {
     root.appendChild(breakdownCard(ctx, { title: 'Technology', span: 6, tabs: [
-      { dim: 'device', label: 'Devices' }, { dim: 'browser', label: 'Browsers' }, { dim: 'os', label: 'Systems' }, { dim: 'screen', label: 'Screens' }] }));
+      { dim: 'device', label: 'Devices', drill: true }, { dim: 'browser', label: 'Browsers', drill: true },
+      { dim: 'os', label: 'Systems', drill: true }, { dim: 'screen', label: 'Screens' }] }));
   }
   if (!ctx.public || show('events')) {
     root.appendChild(breakdownCard(ctx, { title: 'Events', span: ctx.goals.length && !ctx.public ? 6 : 12, metric: 'count', tabs: [{ dim: 'event', label: 'Custom events', metric: 'count' }] }));
