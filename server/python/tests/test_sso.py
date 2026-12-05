@@ -118,3 +118,19 @@ def test_sso_omitted_in_existing_config_is_inert(tmp_path):
     cfg.write_text(f'[server]\ndata_dir = "{data.as_posix()}"\n', encoding="utf-8")
     app = create_app(str(cfg))
     assert _call(app, "POST", "/dashboard/sso", urlencode({"t": "a.b"}).encode(), "application/x-www-form-urlencoded")[0] == 404
+
+
+def test_sso_next_opens_a_dashboard_route_only(tmp_path):
+    secret = "super-secret-shared-key-for-sso-test"
+    app = create_app(_make_cfg(tmp_path, sso_secret=secret))
+
+    def land(nxt, jti):
+        tok = _sign(secret, {"u": "a@example.com", "r": "viewer", "exp": int(time.time()) + 60, "jti": jti})
+        code, _, body = _call(app, "POST", "/dashboard/sso", urlencode({"t": tok, "next": nxt}).encode(),
+                              "application/x-www-form-urlencoded", headers={"X-Forwarded-Proto": "https"})
+        assert code == 200
+        return body.decode()
+
+    assert 'url=/dashboard/#/overview?site=example-site&amp;period=7d"' in land("#/overview?site=example-site&period=7d", "nonce-next0001")
+    for i, bad in enumerate(("https://evil.example/", "//evil.example", "/elsewhere", '#/x"><script>', "javascript:alert(1)")):
+        assert 'url=/dashboard/"' in land(bad, "nonce-bad%04d" % i)

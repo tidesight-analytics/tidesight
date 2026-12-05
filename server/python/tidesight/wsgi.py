@@ -104,6 +104,10 @@ def _home_path(path: str) -> Optional[str]:
     return None
 
 
+# Where an SSO sign-in may land: a route of the dashboard's single page (its URL fragment), nothing else.
+_SSO_NEXT = re.compile(r"#/[A-Za-z0-9/_.~%?=&+,:-]{0,300}")
+
+
 def _dashboard_path(environ: Dict[str, Any]) -> str:
     """The URL path of the dashboard as the browser sees it (the cookie's Path): whatever comes before
     /dashboard/ in the request (a CGI script name, a folder) is kept."""
@@ -475,7 +479,8 @@ class App:
     def sso(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
         """Signed single-use SSO handoff (POST /dashboard/sso with form field `t`): verifies an HMAC-SHA256
         token signed with `[dashboard] sso_secret`, provisions/updates the user in users.json, sets the
-        SameSite=Strict session cookie and redirects to /dashboard/ via a same-origin meta-refresh page."""
+        SameSite=Strict session cookie and redirects to /dashboard/ via a same-origin meta-refresh page (or to the
+        dashboard route given in the optional `next` field, e.g. `#/overview?site=example`)."""
         import base64
         import hashlib
         import secrets
@@ -507,15 +512,22 @@ class App:
         raw = environ["wsgi.input"].read(length).decode("utf-8", "replace")
         ctype = (environ.get("CONTENT_TYPE") or "").split(";", 1)[0].strip().lower()
         token = ""
+        nxt = ""  # optional dashboard route to open after sign-in, e.g. "#/overview?site=example"
         if ctype == "application/json":
             try:
                 parsed = json.loads(raw)
                 if isinstance(parsed, dict) and isinstance(parsed.get("t"), str):
                     token = parsed["t"]
+                if isinstance(parsed, dict) and isinstance(parsed.get("next"), str):
+                    nxt = parsed["next"]
             except ValueError:
                 pass
         else:
-            token = parse_qs(raw, keep_blank_values=False).get("t", [""])[0]
+            form = parse_qs(raw, keep_blank_values=False)
+            token = form.get("t", [""])[0]
+            nxt = form.get("next", [""])[0]
+        if not _SSO_NEXT.fullmatch(nxt):
+            nxt = ""  # only a route inside the dashboard's own page: never another path or site
         if "." not in token or len(token) > 2048:
             return _respond(start_response, "401 Unauthorized", [("Content-Type", "text/plain")], b"Invalid SSO token.\n")
         payload_b64, sig_b64 = token.split(".", 1)
@@ -576,7 +588,7 @@ class App:
         days = max(1, int(cfg.dashboard.get("session_days") or 30))
         session_token = web.create_session(name, password_tag(encoded), days)
         cookie = self._cookie_header(environ, session_token, int(days * 86400))
-        dest = _dashboard_path(environ)
+        dest = _dashboard_path(environ) + nxt.replace("&", "&amp;")
         page = (
             '<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta http-equiv="refresh" content="0;url=%s">'
