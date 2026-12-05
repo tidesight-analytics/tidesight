@@ -22,9 +22,15 @@ const test = base.extend({
   }, { auto: true }],
 });
 
+// The previous view stays on screen until the next one is ready (main.js, render): mark it, then wait for its
+// replacement, so that nothing is read or clicked in the view being left.
 async function open(page, hash = '#/overview') {
+  await page.evaluate((url) => {
+    const grid = document.querySelector('#view > .grid');
+    if (grid && location.href !== url) grid.dataset.stale = '1';
+  }, OPEN + hash).catch(() => {});
   await page.goto(OPEN + hash);
-  await expect(page.locator('#view .grid')).toBeVisible();
+  await expect(page.locator('#view > .grid:not([data-stale])')).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
 const hashParams = (page) => new URLSearchParams(new URL(page.url()).hash.split('?')[1] || '');
@@ -144,7 +150,7 @@ test('a referrer drills down to the exact URLs that sent visits', async ({ page 
   await expect(table.locator('tbody tr:not(.totals)').first()).toContainText('https://www.google.com/');
   await expect(table.locator('tbody tr:not(.totals) a[aria-label="Open this URL"]').first()).toHaveAttribute('rel', /noreferrer/);
   // The overview's Acquisition card opens on the URLs of the filtered referrer.
-  await page.goto(OPEN + '#/overview?filters=' + encodeURIComponent(JSON.stringify([['referrer', 'is', ['google.com']]])));
+  await open(page, '#/overview?filters=' + encodeURIComponent(JSON.stringify([['referrer', 'is', ['google.com']]])));
   const acq = page.locator('.card', { hasText: 'Acquisition' }).first();
   await expect(acq.locator('.tabs button[aria-selected="true"]')).toHaveText('Referrers');
   await expect(acq.locator('.bar-row').first()).toContainText('https://www.google.com/');
