@@ -334,14 +334,19 @@ def install(cfg: Any, version: str, code_dir: Optional[str] = None, download: Op
                     shutil.copy2(src, dst)
                 notes.append("kept %s" % name)
         match_privacy(fresh, code_dir)  # as private as the code it replaces (chmod 700 in the guide)
-        previous = code_dir + ".previous"
-        if os.path.exists(previous):
-            shutil.rmtree(previous)
-        os.rename(code_dir, previous)
+        previous, before = code_dir + ".previous", os.path.join(work, "previous")
+        if os.path.exists(previous):  # moved, then deleted with the rest: stopped half-way, a rollback never finds half of it
+            os.rename(previous, before)
         try:
-            os.rename(fresh, code_dir)
+            os.rename(code_dir, previous)
+            try:
+                os.rename(fresh, code_dir)
+            except OSError:
+                os.rename(previous, code_dir)
+                raise
         except OSError:
-            os.rename(previous, code_dir)
+            if os.path.exists(before):
+                os.rename(before, previous)
             raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -528,7 +533,7 @@ def rollback(cfg: Any, code_dir: Optional[str] = None) -> Dict[str, Any]:
         raise UpdateError("an update is running")
     try:
         previous = code_dir + ".previous"
-        if not os.path.isdir(previous):
+        if not os.path.isdir(previous) or not _announced_version(previous):
             raise UpdateError("there is no previous version to go back to (%s)" % previous)
         swap = code_dir + ".rollback-%s" % secrets.token_hex(4)
         os.rename(code_dir, swap)

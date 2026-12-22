@@ -98,7 +98,9 @@ function _compile_all($code)
 /** The jobs carry the update out, and they are due now: right after the request that asked for it was answered. */
 function start_requested($cfg)
 {
-    @\unlink($cfg->data_dir . '/.jobs-last');
+    foreach (['last', 'asked'] as $when) { // asked: Engine::later() waits for a request that is on its way
+        @\unlink($cfg->data_dir . '/.jobs-' . $when);
+    }
     return false;
 }
 

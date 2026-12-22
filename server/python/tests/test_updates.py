@@ -106,6 +106,27 @@ def test_install_swaps_the_code_and_keeps_what_the_release_lacks(cfg, tmp_path):
     assert updates._announced_version(app + ".previous") == "9.9.9"
 
 
+def test_a_rollback_never_puts_back_half_a_version(cfg, tmp_path, monkeypatch):
+    app = str(tmp_path / "site" / "app")
+    code_tree(app, "0.1.0")
+    code_tree(app + ".previous", "0.0.9")
+    real, moved = os.rename, []
+
+    def refuse(src, dst):  # the new code cannot be put in place
+        moved.append(dst)
+        if dst == app and len(moved) == 3:
+            raise PermissionError("in use")
+        real(src, dst)
+    with monkeypatch.context() as m, pytest.raises(PermissionError):
+        m.setattr(updates.os, "rename", refuse)
+        updates.install(cfg, "9.9.9", code_dir=app, download=release(tmp_path, "9.9.9"))
+    assert updates._announced_version(app) == "0.1.0" and updates._announced_version(app + ".previous") == "0.0.9"
+    os.remove(os.path.join(app + ".previous", "server", "python", "tidesight", "__init__.py"))  # what an older update left
+    with pytest.raises(updates.UpdateError, match="no previous version"):
+        updates.rollback(cfg, code_dir=app)
+    assert updates._announced_version(app) == "0.1.0"
+
+
 @pytest.mark.parametrize("problem", ["git", "version", "path", "syntax", "link"])
 def test_a_failed_install_changes_nothing(cfg, tmp_path, problem):
     app = str(tmp_path / "app")
