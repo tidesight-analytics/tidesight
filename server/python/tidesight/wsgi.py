@@ -137,6 +137,9 @@ def _cookie(environ: Dict[str, Any], name: str) -> Optional[str]:
     return found[0]
 
 
+NO_PAGE = (b'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>No statistics page here</title>'
+           b'<body style="font:16px/1.5 system-ui,sans-serif;max-width:32em;margin:15vh auto;padding:0 20px">'
+           b"<h1 style=\"font-size:22px\">No statistics page here</h1><p>The address may have a mistake, or the website's owner has not made its statistics public.</p>\n")
 _API_ROOT = re.compile(r"/(?:dashboard|share/[^/]+)/api/")
 _FORM_TEXT = re.compile(r"b=([A-Za-z0-9_-]*)")
 MAX_WRAPPED = 1 << 17  # bytes of a wrapped request's form: more than MAX_BODY in base64
@@ -932,7 +935,9 @@ class App:
         cfg = self.holder.get()
         parts = path.split("/")  # ['', 'share', site, ...]
         site = cfg.site(parts[2]) if len(parts) > 2 else None
-        if site is None or not site.settings["public"]:
+        if site is None or not site.settings["public"]:  # the same for a site that is not public and one that is not there
+            if "/".join(parts[3:]) == "":
+                return _respond(start_response, "404 Not Found", [("Content-Type", "text/html; charset=utf-8")], NO_PAGE)
             return _respond(start_response, "404 Not Found", [("Content-Type", "text/plain")], b"not found\n")
         client = self._client(cfg, environ)
         rest = "/".join(parts[3:])

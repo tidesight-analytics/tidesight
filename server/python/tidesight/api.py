@@ -421,8 +421,12 @@ class Api:
             # with its token in the path, or tell what that person did.
             result["rows"] = [{k: v for k, v in r.items() if k in ("value", "visitors", "pageviews", "country")}
                               for r in result["rows"] if (r.get("visitors") or 0) >= PUBLIC_MIN_VISITORS]
+            totals = result.get("totals") or {}
             for key in ("totals", "total_rows", "metrics"):
                 result.pop(key, None)
+            allowed = {"visitors", "pageviews"} & set(q.site.settings["public_metrics"])
+            if not q.filters or (totals.get("visitors") or 0) >= PUBLIC_MIN_VISITORS:  # those of the overview: shares are of all visitors
+                result["totals"] = {k: v for k, v in totals.items() if k in allowed}
         else:
             result["columns"] = ([{"key": "value", "label": DIM_LABELS.get(dim, dim)}]
                                  + ([{"key": "value2", "label": DIM_LABELS.get(dim2, dim2)}] if dim2 else [])

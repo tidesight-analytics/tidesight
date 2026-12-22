@@ -179,6 +179,8 @@ def test_web_app_auth_and_share(world, tmp_path):  # noqa: F811
     assert csv.code == 200 and csv.headers["content-type"].startswith("text/csv") and csv.body.count(b"\n") == 8
     # Public share page: only for public sites, only allowed metrics.
     assert call(app, "GET", "/share/example/api/overview").code == 404
+    gone, never = call(app, "GET", "/share/example/"), call(app, "GET", "/share/nothing-here/")
+    assert gone.code == never.code == 404 and gone.body == never.body and b"No statistics page here" in gone.body
     site = world.site("example")
     site.settings["public"] = True
     site.settings["share_token"] = "tok"
@@ -328,6 +330,10 @@ def test_public_pages_cannot_single_anyone_out(world):  # noqa: F811
     # Unfiltered too: a page seen by one or two visitors is not published (a reset link with its token...).
     assert api.call("breakdown", dict(RANGE, dim="page"), public_site="example")["rows"] == []
     assert api.call("breakdown", dict(RANGE, dim="page"))["rows"]  # the private dashboard shows them
+    # Shares are of all visitors, whose number the page shows anyway; not of those behind a filter that leaves one or two.
+    everyone = api.call("overview", dict(RANGE), public_site="example")["totals"]
+    assert api.call("breakdown", dict(RANGE, dim="source"), public_site="example")["totals"] == everyone
+    assert "totals" not in api.call("breakdown", dict(RANGE, dim="source", **{"f.country": "GB"}), public_site="example")
     with pytest.raises(ApiError) as e:  # combining filters narrows a public view down to one person
         api.call("overview", dict(RANGE, **{"f.country": "GB", "f.device": "desktop"}), public_site="example")
     assert e.value.status == 400
