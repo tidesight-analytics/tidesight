@@ -90,7 +90,7 @@ location / {
 
 **Cloudflare Tunnel:** in the Zero Trust dashboard, give the tunnel a public hostname, `stats.example.com`, with the service `http://localhost:8080`.
 
-The visitor's address comes from `X-Forwarded-For`. `tidesight.toml` believes it from this machine and private networks only (`rate_limit_proxies`): if your proxy has a public address, add that address there ([`configuration.md`](configuration.md)).
+The visitor's address comes from `X-Forwarded-For`. `tidesight.toml` believes it from this machine and private networks only (`rate_limit_proxies`): if your proxy has a public address, add that address there ([`configuration.md`](configuration.md)). Keep `127.0.0.1:` before the port in `-p 127.0.0.1:8080:8080`: through a port open to everyone, a client could write an address of its choice in that header.
 
 ## Commands
 

@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from socketserver import ThreadingMixIn
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 if sys.version_info < (3, 9):
@@ -94,8 +94,10 @@ def prepare(data: str, url: str) -> str:
                 old = fh.read()
             new = re.sub(r'(?m)^public_url\s*=.*$', lambda m: 'public_url = "%s"' % url, old, count=1)
             if new != old:
-                with open(path, "w", encoding="utf-8") as fh:
+                with open(path + ".tmp", "w", encoding="utf-8") as fh:  # cut short, the file would point to an empty installation
                     fh.write(new)
+                os.chmod(path + ".tmp", 0o600)
+                os.replace(path + ".tmp", path)
         return path
     lines = ["# Tidesight's configuration. People and properties are added in the dashboard.",
              "# All the settings: https://github.com/tidesight-analytics/tidesight/blob/main/docs/configuration.md", "", "[server]",
@@ -115,8 +117,10 @@ class Jobs(threading.Thread):
         self.config, self.data = config, data
         self.stopping = threading.Event()
         self.child: Optional[subprocess.Popen[bytes]] = None
+        self.failed: Dict[str, float] = {}  # when a nightly job last failed: tried again an hour later
 
-    def job(self, *args: str) -> None:
+    def job(self, *args: str) -> bool:
+        code = 1
         try:
             self.child = subprocess.Popen([sys.executable, "-m", "tidesight.jobs", "-q", "--config", self.config, *args], cwd=SERVER, stdout=subprocess.DEVNULL)
             code = self.child.wait()
@@ -124,28 +128,34 @@ class Jobs(threading.Thread):
                 log.warning("the job %s ended with %d", args[0], code)
         except OSError as exc:
             log.warning("the job %s could not start: %s", args[0], exc)
+        return code == 0
 
-    def due(self, name: str, days: float) -> bool:
+    def nightly(self, days: float, *args: str) -> None:
         """Once every so many days, in the night, also after a restart."""
-        mark = os.path.join(self.data, ".last-" + name)
+        mark = os.path.join(self.data, ".last-" + args[0])
         try:
             age = time.time() - os.path.getmtime(mark)
         except OSError:
             age = 1e9
         if age < (days - 0.5) * 86400 or (time.localtime().tm_hour != 3 and age < (days + 1) * 86400):
-            return False
-        with open(mark, "w"):
-            pass
-        return True
+            return
+        if time.time() - self.failed.get(args[0], 0) < 3600:
+            return
+        self.failed[args[0]] = time.time()
+        if self.job(*args):
+            with open(mark, "w"):
+                pass
+            del self.failed[args[0]]
 
     def run(self) -> None:
         while not self.stopping.is_set():
             started = time.time()
-            self.job("cron")
-            if self.due("backup", 1):
-                self.job("backup", "--keep", "14")
-            if self.due("vacuum", 7):
-                self.job("vacuum")
+            for job in (lambda: self.job("cron"), lambda: self.nightly(1, "backup", "--keep", "14"), lambda: self.nightly(7, "vacuum")):
+                try:
+                    if not self.stopping.is_set():
+                        job()
+                except Exception:  # a full disk, for one: the jobs go on when there is room again
+                    log.exception("the jobs met an error")
             self.stopping.wait(max(5.0, JOBS_EVERY - (time.time() - started)))
 
     def stop(self) -> None:

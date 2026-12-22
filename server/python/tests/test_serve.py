@@ -56,3 +56,54 @@ def test_one_command_receives_visits_and_makes_reports(tmp_path):
         out = p.communicate(timeout=30)[0].decode()
     assert "#setup=" in out
     assert os.name != "posix" or p.returncode == 0, out
+
+
+def test_a_failed_job_does_not_end_the_others(tmp_path, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tidesight_serve", os.path.join(REPO, "serve.py"))
+    serve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(serve)
+    jobs = serve.Jobs("tidesight.toml", str(tmp_path))
+    ran, works = [], {"backup": False, "cron": True, "vacuum": True}
+
+    def job(*args):
+        ran.append(args[0])
+        if works[args[0]] is None:
+            raise OSError("no space left on device")
+        return works[args[0]]
+
+    rounds = []
+
+    def wait(seconds):
+        rounds.append(seconds)
+        if len(rounds) == 3:
+            jobs.stopping.set()
+
+    monkeypatch.setattr(jobs, "job", job)
+    monkeypatch.setattr(jobs.stopping, "wait", wait)
+    jobs.run()
+    # The backup failed: it is not marked as done, and waits an hour before the next try.
+    assert ran == ["cron", "backup", "vacuum", "cron", "cron"]
+    assert (tmp_path / ".last-vacuum").exists() and not (tmp_path / ".last-backup").exists()
+
+    jobs.stopping.clear()
+    jobs.failed.clear()
+    rounds.clear()
+    ran.clear()
+    works.update(backup=True, cron=None)  # the disk is full while cron runs
+    jobs.run()
+    assert ran == ["cron", "backup", "cron", "cron"] and (tmp_path / ".last-backup").exists()
+
+
+def test_a_new_address_is_written_whole(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("tidesight_serve", os.path.join(REPO, "serve.py"))
+    serve = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(serve)
+    path = serve.prepare(str(tmp_path), "https://one.example/")
+    with open(path, encoding="utf-8") as fh:
+        first = fh.read()
+    assert serve.prepare(str(tmp_path), "https://two.example/") == path
+    with open(path, encoding="utf-8") as fh:
+        assert fh.read() == first.replace("https://one.example/", "https://two.example/")
+    assert os.listdir(str(tmp_path)) == ["tidesight.toml"]

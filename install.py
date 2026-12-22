@@ -190,18 +190,22 @@ def supported():
 
 
 def crontab(new=None):
-    """This account's cron lines ("" when it has none, None when there is no crontab), or puts $new in their place."""
+    """This account's cron lines, as bytes: b"" when it has none, None when that cannot be told. Or puts $new in their place."""
     try:
-        p = subprocess.Popen(["crontab", "-l" if new is None else "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        out = p.communicate(None if new is None else new.encode("utf-8"))[0].decode("utf-8", "replace")
-        return out if p.returncode == 0 else "" if new is None else None
+        p = subprocess.Popen(["crontab", "-l" if new is None else "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env=dict(os.environ, LC_ALL="C"))
+        out, said = p.communicate(new)
     except OSError:
         return None
+    if p.returncode == 0:
+        return out
+    # Only "no crontab for …" means that there is none: any other failure must not look like an empty table, which would be replaced.
+    return b"" if new is None and re.search(b"no crontab|no such file", said.lower()) else None
 
 
 def schedule(web, wanted, quiet):
     now = crontab()
-    if now is not None and "tidesight.jobs" in now and os.path.join(web, "tidesight.toml") in now:
+    if now is not None and b"tidesight.jobs" in now and os.fsencode(os.path.join(web, "tidesight.toml")) in now:
         done("the cron lines are there")
         return True
     lines = cron_lines(web)
@@ -216,7 +220,11 @@ def schedule(web, wanted, quiet):
             say("  " + line)
         say()
         return False
-    text = now + ("" if now.endswith("\n") or not now else "\n") + "\n".join(lines) + "\n"
+    if now:
+        kept = os.path.join(web, "data", "crontab-before-tidesight.txt")
+        with os.fdopen(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as fh:
+            fh.write(now)
+    text = now + (b"" if now.endswith(b"\n") or not now else b"\n") + os.fsencode("\n".join(lines) + "\n")
     if crontab(text) is None:
         note("crontab refused the lines: add them by hand\n  " + "\n  ".join(lines))
         return False
@@ -224,17 +232,24 @@ def schedule(web, wanted, quiet):
     return True
 
 
-def check(web, url):
-    """What the website answers. Returns whether it is Tidesight, out of reach where it should be."""
+def check(web, url, install=True):
+    """What the website answers. Returns whether it is Tidesight, out of reach where it should be. $install: may change FastCGI for CGI."""
     good, status, text = answers(url)
-    if not good and status not in (0, 404) and not os.path.exists(os.path.join(web, "collect.cgi")):
+    if install and not good and status not in (0, 404) and not os.path.exists(os.path.join(web, "collect.cgi")):
         note("%shealth answered %d with FastCGI: trying CGI" % (url, status))
+        path = os.path.join(web, ".htaccess")
+        with open(path, "rb") as fh:
+            before = fh.read()
         if entry(web, "cgi"):
             time.sleep(1)
             good, status, text = answers(url)
+            if not good:                # neither: as it was, for the next try
+                with open(path, "wb") as fh:
+                    fh.write(before)
+                os.remove(os.path.join(web, "collect.cgi"))
     if not good:
         say("\n%shealth does not answer yet: %s\n" % (url, text[:200] if status == 0 else "status %d" % status))
-        say("If the address is new, its DNS or its HTTPS certificate may not be ready. Once a browser opens it, run again:\n  %s %s --check"
+        say("If the address is new, its DNS or its HTTPS certificate may not be ready. Once a browser opens it, run again:\n  %s %s"
             % (sys.executable, os.path.join(CODE, "install.py")))
         return False
     done("%shealth answers" % url)
@@ -280,7 +295,7 @@ def main(argv=None):
     url = address(url)
     say("Tidesight in %s, at %s\n" % (web, url))
     if a.check:
-        sys.exit(0 if check(web, url) else 1)
+        sys.exit(0 if check(web, url, install=False) else 1)
     if web == CODE or not os.access(web, os.W_OK):
         stop("Unpack Tidesight in the website's folder (it makes app/ there), then run app/install.py.")
     configure(web, url)

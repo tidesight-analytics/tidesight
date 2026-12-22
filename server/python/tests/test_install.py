@@ -17,12 +17,10 @@ def site(tmp_path, monkeypatch):
     from tidesight.wsgi import create_app
     from wsgiref.simple_server import make_server
 
-    spec = importlib.util.spec_from_file_location("tidesight_install", os.path.join(REPO, "install.py"))
-    install = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(install)
+    install = loaded()
     web = tmp_path / "stats.example.com"
     web.mkdir()
-    cron = {"text": "0 1 * * * /home/me/own-job\n"}
+    cron = {"text": b"0 1 * * * /home/me/r\xe9pertoire/own-job\n"}  # in Latin-1, as some hosts still are
     apps = {}
 
     def answer(environ, start_response):
@@ -67,7 +65,9 @@ def test_an_agent_installs_it_in_one_command(site, capfd):
     assert "health answers" in out and "cannot be downloaded" in out and "/dashboard/#setup=" in out
     toml = (web / "tidesight.toml").read_text(encoding="utf-8")
     assert 'public_url = "%s/"' % url in toml and 'data_dir = "data"' in toml and 'journal_mode = "delete"' in toml
-    assert cron["text"].startswith("0 1 * * * /home/me/own-job\n") and cron["text"].count("tidesight.jobs") == 3
+    own = b"0 1 * * * /home/me/r\xe9pertoire/own-job\n"
+    assert cron["text"].startswith(own) and cron["text"].count(b"tidesight.jobs") == 3
+    assert (web / "data" / "crontab-before-tidesight.txt").read_bytes() == own
     from tidesight.config import load
     cfg = load(str(web / "tidesight.toml"))
     assert os.path.normpath(cfg.data_dir) == str(web / "data") and cfg.server["journal_mode"] == "delete"
@@ -82,7 +82,7 @@ def test_an_agent_installs_it_in_one_command(site, capfd):
 def test_without_leave_cron_lines_are_shown_not_added(site, capfd):
     run, web, cron, url = site
     assert run("--url", url, "--yes") == 1
-    assert "tidesight.jobs" not in cron["text"]
+    assert b"tidesight.jobs" not in cron["text"]
     assert "*/2 * * * *" in capfd.readouterr().out
 
 
@@ -103,14 +103,65 @@ def test_an_address_that_does_not_answer_yet(site, capfd):
     run, web, cron, url = site
     assert run("--url", "http://127.0.0.1:9", "--yes", "--cron") == 1
     out = capfd.readouterr().out
-    assert "does not answer yet" in out and "--check" in out and "#setup=" in out
+    assert "does not answer yet" in out and "install.py" in out and "#setup=" in out
+
+
+def loaded():
+    spec = importlib.util.spec_from_file_location("tidesight_install", os.path.join(REPO, "install.py"))
+    install = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(install)
+    return install
+
+
+@pytest.mark.parametrize("code, out, err, table", [
+    (0, b"0 1 * * * x\n", b"", b"0 1 * * * x\n"),
+    (1, b"", b"no crontab for me\n", b""),
+    (1, b"", b"crontab: cannot open /var/spool/cron/me: Input/output error\n", None),  # not "no lines": they are there
+    (1, b"", b"You (me) are not allowed to use this program (crontab)\n", None),
+])
+def test_a_cron_table_that_cannot_be_read_is_not_an_empty_one(monkeypatch, code, out, err, table):
+    install = loaded()
+
+    class Program:
+        returncode = code
+
+        def __init__(self, args, **kw):
+            assert args == ["crontab", "-l"]
+
+        def communicate(self, new):
+            return out, err
+
+    monkeypatch.setattr(install.subprocess, "Popen", Program)
+    assert install.crontab() == table
+
+
+def test_checking_changes_nothing_and_a_failed_cgi_is_undone(site, monkeypatch, capfd):
+    run, web, cron, url = site
+    assert run("--url", url, "--cron", "--yes") == 0
+    rules = (web / ".htaccess").read_bytes()
+    good = [False]
+    from tidesight.wsgi import App
+    real = App.__call__
+
+    def broken(self, environ, start_response):
+        if good[0]:
+            return real(self, environ, start_response)
+        start_response("503 Service Unavailable", [("Content-Type", "text/plain")])
+        return [b"busy"]
+
+    monkeypatch.setattr(App, "__call__", broken)
+    assert run("--check") == 1
+    assert (web / ".htaccess").read_bytes() == rules and not (web / "collect.cgi").exists()
+    assert run("--yes", "--cron") == 1  # CGI is tried, and does not answer either
+    assert "trying CGI" in capfd.readouterr().out
+    assert (web / ".htaccess").read_bytes() == rules and not (web / "collect.cgi").exists()
+    good[0] = True
+    assert run("--check") == 0
 
 
 @pytest.mark.parametrize("given, url", [("stats.example.com", "https://stats.example.com/"), ("HTTP://Example.com/stats/", "http://example.com/stats/")])
 def test_addresses(given, url):
-    spec = importlib.util.spec_from_file_location("tidesight_install", os.path.join(REPO, "install.py"))
-    install = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(install)
+    install = loaded()
     assert install.address(given) == url
     with pytest.raises(SystemExit):
         install.address("ftp://example.com")
