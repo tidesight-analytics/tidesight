@@ -3,7 +3,7 @@
 
     python tools/build_php.py [--out _php]
 
-Writes _php/tidesight-php/ (what to upload) and _php/tidesight-php.zip. Nothing in it is maintained by hand twice: the
+Writes _php/tidesight-php/ (what to upload) and _php/tidesight-php.zip, to unpack in the website's folder. Nothing in it is maintained by hand twice: the
 analysis, the API and the web app are translated from server/python (tools/py2php), the collector is server/php, the
 dashboard and the tracker are the ones every installation has, and server/php-app holds what is PHP's own.
 tools/build_wordpress.py puts the same engine() in the WordPress plugin.
@@ -71,9 +71,10 @@ def engine(out: str) -> None:
     copy(os.path.join(REPO, "LICENSE"), os.path.join(out, "LICENSE"))
 
 
-def pack(folder: str, path: str) -> None:
-    """A zip with the same bytes for the same commit: names in order, one date for all, the commit's. The date must change
-    with the version: PHP's opcode cache keeps running the old file when a new one has the same date."""
+def pack(folder: str, path: str, inside: str = "") -> None:
+    """A zip of what is in the folder (under the name `inside`), with the same bytes for the same commit: names in order, one
+    date for all, the commit's. The date must change with the version: PHP's opcode cache keeps running the old file when a
+    new one has the same date."""
     date = when()
     if os.path.exists(path):
         os.remove(path)
@@ -82,7 +83,7 @@ def pack(folder: str, path: str) -> None:
             dirs.sort()
             for name in sorted(files):
                 full = os.path.join(root, name)
-                info = zipfile.ZipInfo(os.path.relpath(full, os.path.dirname(folder)).replace(os.sep, "/"), date)
+                info = zipfile.ZipInfo(inside + os.path.relpath(full, folder).replace(os.sep, "/"), date)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 with open(full, "rb") as fh:

@@ -102,9 +102,8 @@ class Check:
 
     # -- checks ---------------------------------------------------------------------------------------------------
     def check_install(self) -> None:
-        with zipfile.ZipFile(self.a.zip) as z:
-            z.extractall(self.top)
-        os.rename(os.path.join(self.top, "tidesight-php"), self.site)
+        with zipfile.ZipFile(self.a.zip) as z:  # in the website's folder, as the instructions say
+            z.extractall(self.site)
         self.github = GitHub(self.a.zip)
         at = os.path.join(self.site, "tidesight", "engine", "core", "init.php")
         with open(at, encoding="utf-8") as fh:
@@ -173,16 +172,30 @@ class Check:
         assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
         assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
 
+    def check_two(self) -> None:
+        """Another data folder beside the one in use: a backup, or one begun by mistake."""
+        other = os.path.join(self.site, "data-" + "0" * 16)
+        os.mkdir(other)
+        shutil.copy2(os.path.join(self.data, "tidesight.toml"), other)
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
+        shutil.copy2(os.path.join(self.data, "users.json"), other)  # whole, but nothing arrives there any more
+        os.utime(os.path.join(other, "tidesight.toml"), (1e9, 1e9))
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
+        shutil.rmtree(other)
+
     def check_moved(self) -> None:
         """The data out of the website's folder, as docs/install-php.md says."""
         away = os.path.join(self.top, "tidesight-data")
-        self.stop()  # Windows moves no folder with an open database in it
-        os.rename(self.data, away)
-        with open(os.path.join(away, "tidesight.toml"), encoding="utf-8") as fh:
+        with open(os.path.join(self.data, "tidesight.toml"), encoding="utf-8") as fh:
             text = fh.read()
-        os.remove(os.path.join(away, "tidesight.toml"))
         with open(os.path.join(self.site, "tidesight.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text.replace('data_dir = "."', 'data_dir = "%s"' % away.replace("\\", "/")).replace('"tidesight.log"', '"%s/tidesight.log"' % away.replace("\\", "/")))
+        for path in ("/config.js?site=" + self.id, "/dashboard/", "/collect?site=" + self.id):  # not there yet: nothing begins anew
+            status, _, body = self.ask(path)
+            assert status == 503 and b"data_dir" in body and self.top.encode() not in body, (path, status, body)
+        assert not os.path.exists(away)
+        self.stop()  # Windows moves no folder with an open database in it
+        os.rename(self.data, away)
         self.start()
         assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
         assert self.ask("/config.js?site=" + self.id)[0] == 200 and self.ask("/ts.js")[0] == 200
@@ -191,7 +204,7 @@ class Check:
     def run(self) -> int:
         failed = 0
         try:
-            for name in ("install", "private", "visit", "update", "moved"):
+            for name in ("install", "private", "visit", "update", "two", "moved"):
                 t = time.time()
                 try:
                     getattr(self, "check_" + name)()

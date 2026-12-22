@@ -63,7 +63,7 @@ def build(out: str, org: bool = False) -> str:
     with open(os.path.join(folder, "dashboard", "wordpress.html"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(page)
     path = os.path.join(out, "tidesight-wordpress.zip" if not org else "tidesight-wordpress-org.zip")
-    build_php.pack(folder, path)
+    build_php.pack(folder, path, "tidesight/")
     return path
 
 

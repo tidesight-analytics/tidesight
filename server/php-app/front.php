@@ -36,6 +36,8 @@ final class Front
     private $data;
     /** @var string what comes before the path in this site's addresses: /stats, /index.php */
     private $before = '';
+    /** @var string why the data cannot be found: everything stops, rather than begin anew */
+    private $problem = '';
 
     public function __construct(string $home)
     {
@@ -52,11 +54,26 @@ final class Front
         $given = defined('TIDESIGHT_TOML') ? (string)constant('TIDESIGHT_TOML') : (string)($_SERVER['TIDESIGHT_TOML'] ?? '');
         $this->config = $given !== '' ? $given : $this->home . '/tidesight.toml';
         if ($given === '' && !is_file($this->config)) {
-            $folders = array_values(preg_grep('/^data-[0-9a-f]{16}$/', @scandir($this->home) ?: []));
-            $ready = array_filter($folders, function (string $name): bool {
+            $names = function_exists('scandir') ? @scandir($this->home) : false;
+            if ($names === false) { // a new folder at each request, otherwise
+                $this->problem = 'This website\'s PHP does not let Tidesight list the files of its own folder (scandir). Ask your host to allow it, or put a '
+                    . 'tidesight.toml beside index.php: "Keep the data elsewhere", in Tidesight\'s instructions for PHP, says how.';
+                $names = [];
+            }
+            $folders = array_values(preg_grep('/^data-[0-9a-f]{16}$/', $names));
+            $ready = array_values(array_filter($folders, function (string $name): bool {
                 return is_file($this->home . '/' . $name . '/tidesight.toml');
-            });
-            $this->data = $this->home . '/' . (reset($ready) ?: $folders[0] ?? 'data-' . bin2hex(random_bytes(8)));
+            }));
+            if (count($ready) > 1) { // an earlier installation's was put back: the one people sign in to, else the one last written
+                $rank = [];
+                foreach ($ready as $name) {
+                    $in = $this->home . '/' . $name . '/';
+                    $rank[$name] = [is_file($in . 'users.json'), max((int)@filemtime($in . 'events.db'), (int)@filemtime($in . 'events.db-wal'), (int)@filemtime($in . 'tidesight.toml'))];
+                }
+                arsort($rank);
+                $ready = array_keys($rank);
+            }
+            $this->data = $this->home . '/' . ($ready[0] ?? $folders[0] ?? 'data-' . bin2hex(random_bytes(8)));
             $this->config = $this->data . '/tidesight.toml';
         }
         // Where the data are, without reading the whole configuration: this runs for every hit.
@@ -64,6 +81,9 @@ final class Front
             : ($given !== '' || is_file($this->config) ? 'data' : '.');
         $here = dirname($this->config);
         $this->data = preg_match('#^(/|[A-Za-z]:|\\\\)#', $dir) ? $dir : ($dir === '.' ? $here : $here . '/' . $dir);
+        if ($this->data === $dir && is_file($this->config) && !is_dir($dir)) { // being moved, or mistyped: not a new, empty one
+            $this->problem = 'The folder that tidesight.toml names for the data (data_dir) is not there. Correct its name, or put the folder in place.';
+        }
     }
 
     public function handle(): void
@@ -76,6 +96,10 @@ final class Front
                 $this->collect($json, $path, $query);
                 return;
             }
+        }
+        if ($this->problem !== '') {
+            $this->stop('Tidesight cannot find its data', $this->problem);
+            return;
         }
         $missing = Engine::missing();
         if ($missing) {
@@ -114,6 +138,9 @@ final class Front
         $path = rawurldecode((string)preg_replace('#^[a-z][a-z0-9+.-]*://[^/]*|\?.*$#is', '', $uri));
         $query = (string)($_SERVER['QUERY_STRING'] ?? '');
         $script = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
+        if (PHP_SAPI === 'cli-server' && substr($script, -10) !== '/index.php') {
+            $script = '/index.php'; // php -S 127.0.0.1:8080 index.php: it gives the name of what was asked for
+        }
         $base = rtrim(str_replace('\\', '/', dirname($script)), '/'); // Windows says \ for the top
         $before = $base;
         if (strncmp($path, $script, strlen($script)) === 0) {

@@ -45,17 +45,17 @@ function _unpack($archive, $dest)
     $size = 0;
     foreach ($z->infolist()->a as $info) {
         $parts = \explode('/', $info->filename);
-        if (\in_array('..', $parts, true) || \strpos($info->filename, '\\') !== false || $parts[0] !== 'tidesight-php') {
+        if (\in_array('..', $parts, true) || \strpos($info->filename, '\\') !== false || $parts[0] === '') {
             throw new UpdateError('unexpected path in the archive: ' . $info->filename);
         }
-        if (($parts[1] ?? '') !== 'tidesight' || \count($parts) < 3 || \end($parts) === '') {
+        if ($parts[0] !== 'tidesight' || \count($parts) < 2 || \end($parts) === '') {
             continue;
         }
         $size += $info->file_size;
         if ($size > _G::$MAX_UNPACKED) {
             throw new UpdateError('the archive unpacks to more than ' . \intdiv(_G::$MAX_UNPACKED, 1048576) . ' MB');
         }
-        $path = $dest . '/' . \implode('/', \array_slice($parts, 2));
+        $path = $dest . '/' . \implode('/', \array_slice($parts, 1));
         if (!\is_dir(\dirname($path))) {
             \mkdir(\dirname($path), 0755, true);
         }
