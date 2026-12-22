@@ -75,6 +75,13 @@ def test_versions_and_the_daily_look(cfg):
     assert st["available"] is False  # the running version
 
 
+def test_a_clone_and_a_worktree_are_checkouts(tmp_path):
+    assert not updates.is_checkout(str(tmp_path))
+    write(str(tmp_path / "worktree" / ".git"), "gitdir: /elsewhere\n")
+    os.makedirs(str(tmp_path / "clone" / ".git"))
+    assert updates.is_checkout(str(tmp_path / "worktree")) and updates.is_checkout(str(tmp_path / "clone"))
+
+
 def test_install_swaps_the_code_and_keeps_what_the_release_lacks(cfg, tmp_path):
     app, web = str(tmp_path / "site" / "app"), str(tmp_path / "site")
     code_tree(app, "0.1.0", extra={"tidesight.toml": "[server]\n", "notes.txt": "mine\n"})

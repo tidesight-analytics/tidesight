@@ -81,6 +81,11 @@ def _write(path: str, doc: Dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def is_checkout(code_dir: str) -> bool:
+    """Whether git owns the code: `.git` is a folder in a clone, a file in a worktree or a submodule."""
+    return os.path.exists(os.path.join(code_dir, ".git"))
+
+
 def state(cfg: Any) -> Dict[str, Any]:
     """What the dashboard shows: the running version, the latest release, a pending request, the last update."""
     doc = _read(_path(cfg, STATE_FILE))
@@ -89,7 +94,7 @@ def state(cfg: Any) -> Dict[str, Any]:
     return {"current": __version__, "repository": __repository__, "latest": latest, "available": available,
             "release_url": doc.get("release_url"), "checked_at": doc.get("checked_at"), "error": doc.get("error"),
             "request": _read(_path(cfg, REQUEST_FILE)) or None, "last_update": doc.get("last_update"),
-            "git": os.path.isdir(os.path.join(CODE_DIR, ".git"))}
+            "git": is_checkout(CODE_DIR)}
 
 
 def _head(url: str) -> Tuple[int, Optional[str]]:
@@ -237,7 +242,7 @@ def install(cfg: Any, version: str, code_dir: str = CODE_DIR, download: Optional
     download = download or _download
     if parse_version(version) is None:
         raise UpdateError("not a version: %r" % version)
-    if os.path.isdir(os.path.join(code_dir, ".git")):
+    if is_checkout(code_dir):
         raise UpdateError("this installation is a git checkout: update it with git pull")
     data = os.path.realpath(cfg.data_dir)
     if data == code_dir or data.startswith(code_dir.rstrip(os.sep) + os.sep):
