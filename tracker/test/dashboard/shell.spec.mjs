@@ -28,6 +28,26 @@ test('a session that ends while a page refreshes itself never empties the sign-i
   await expect(shell(page)).toHaveAttribute('data-shell', 'ready');
 });
 
+test('on a phone the menu is folded behind a button that names the page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, '#/overview?site=demo');
+  const menu = page.locator('.menu-btn'), content = page.locator('#nav a', { hasText: 'Content' });
+  await expect(menu).toHaveText('Overview');
+  await expect(content).toBeHidden();
+  expect((await page.locator('#title').boundingBox()).y).toBeLessThan(180); // the page itself is on the first screen
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#theme')).toBeVisible();
+  await content.click();
+  await expect(page.locator('#title')).toHaveText('Content');
+  await expect(menu).toHaveText('Content');
+  await expect(content).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(content).toBeVisible();
+  await expect(menu).toBeHidden();
+});
+
 test('a dialog does not stay over the sign-in form', async ({ page }) => {
   await signIn(page);
   await go(page, '#/properties?add=1');

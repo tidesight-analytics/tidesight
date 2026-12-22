@@ -39,9 +39,10 @@ test('leaving with edits asks first; staying keeps them, leaving drops them', as
   await expect(name(page)).toHaveValue('Half-way');
   // Another tab of the same settings, then Escape.
   await page.getByRole('tab', { name: 'Sharing' }).click();
+  await expect(page.locator('.dialog')).toContainText('Leave without saving?');
   await page.keyboard.press('Escape');
   await expect(page.locator('.dialog')).toHaveCount(0);
-  expect(hashParams(page).get('tab')).toBeNull();
+  await expect.poll(() => hashParams(page).get('tab')).toBeNull();
   await expect(name(page)).toHaveValue('Half-way');
   // Back.
   await page.goBack();

@@ -9,6 +9,9 @@
 .in-wordpress .site-btn { background: none; border-color: var(--border); }
 .in-wordpress .site-btn:hover, .in-wordpress .nav a:hover, .in-wordpress .theme-btn:hover { background: var(--hover); }
 .in-wordpress .nav a[aria-current="page"] { background: var(--hover); font-weight: 600; }
+.in-wordpress .menu-btn { background: none; border-color: var(--border); }
 .in-wordpress .theme-btn { border-color: var(--border); }
 .in-wordpress .main { padding: 18px 26px 48px; }
-@media (max-width: 880px) { .in-wordpress .rail { padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); } .in-wordpress .main { padding: 14px 14px 40px; } }
+@media (max-width: 880px) { .in-wordpress .rail { padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .in-wordpress .site-picker { flex: 1 1 150px; min-width: 0; } .in-wordpress .menu-btn { order: 1; } .in-wordpress .nav { order: 2; } .in-wordpress .rail-foot { order: 3; }
+  .in-wordpress .main { padding: 14px 14px 40px; } }

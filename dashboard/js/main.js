@@ -73,9 +73,24 @@ export function offered(ctx) {
 }
 
 // ---- rail ------------------------------------------------------------------------------------------
+// On a narrow screen the menu is folded behind a button that names the page shown (app.css shows it there only).
+const menuBtn = el('button', { type: 'button', class: 'menu-btn', 'aria-controls': 'nav' });
+function unfoldMenu(open) {
+  menuBtn.setAttribute('aria-expanded', String(open));
+  menuBtn.closest('.rail').classList.toggle('open', open);
+}
+function placeMenuButton() {
+  document.getElementById('site-picker').before(menuBtn);
+  unfoldMenu(false);
+  menuBtn.addEventListener('click', () => unfoldMenu(menuBtn.getAttribute('aria-expanded') !== 'true'));
+  menuBtn.closest('.rail').addEventListener('click', (e) => { if (e.target.closest('a')) unfoldMenu(false); });
+}
+
 function renderNav(ctx) {
   const nav = document.getElementById('nav');
   const views = offered(ctx);
+  const now = views.find((v) => v.id === ctx.view);
+  menuBtn.replaceChildren(icon('menu'), el('span', { text: now ? now.nav || now.title : 'Menu' }), icon('down', 'caret'));
   nav.replaceChildren();
   for (const v of VIEWS) {
     if (v.group) { if (!PUBLIC) nav.appendChild(el('h3', { text: v.group })); continue; }
@@ -636,6 +651,7 @@ async function boot() {
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
   document.getElementById('theme').addEventListener('click', toggleTheme);
+  placeMenuButton();
   events.addEventListener('signedout', () => { if (!PUBLIC && shell() === 'ready') showLogin('Your session ended: sign in again.'); });
   if (!PUBLIC) {
     const setupCode = takeFromHash(/^#setup=([0-9A-Za-z-]{4,40})$/);
