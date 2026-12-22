@@ -1251,11 +1251,12 @@ def imported_history(cfg: Any, site: Site, seed: int, days: int = 300) -> int:
     now = int(time.time() * 1000)
     start = date.fromisoformat(first) - timedelta(days=days)
     last = (date.fromisoformat(first) - timedelta(days=1)).isoformat()
+    created = now - 50 * DAY
     job = conn.execute("INSERT INTO history_jobs(site_id, source, params, status, created_at, created_by, started_at, "
                        "finished_at, progress, first_day, last_day) VALUES (?, 'plausible', ?, 'done', ?, 'maya', ?, ?, "
-                       "'{}', ?, ?)", (site.id, json.dumps({"name": "tidewater.example"}), now - 50 * DAY,
-                                       now - 50 * DAY, now - 50 * DAY, start.isoformat(), last)).lastrowid
-    w = history.Writer(conn, site.id, job)
+                       "'{}', ?, ?)", (site.id, json.dumps({"name": "tidewater.example"}), created, created, created,
+                                       start.isoformat(), last)).lastrowid
+    w = history.Writer(conn, site.id, job, created)
     for k in range(days):
         d = start + timedelta(days=k)
         weekly = 0.65 if d.weekday() >= 5 else 1.0
@@ -1272,8 +1273,7 @@ def imported_history(cfg: Any, site: Site, seed: int, days: int = 300) -> int:
             v = round(views * share * rng.uniform(0.6, 1.4))
             if v:
                 w.add(day, "page", value, max(1, round(v * 0.7)), max(1, round(v * 0.8)), v)
-    w.flush()
-    conn.execute("UPDATE history_jobs SET rows = ? WHERE id = ?", (w.rows, job))
+    w.write(["", "page"] + list(shares), start.isoformat(), last, {"first": start.isoformat(), "last": last})
     conn.close()
     return days
 

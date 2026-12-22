@@ -22,8 +22,10 @@ Tidesight's browser and system names.
 - **Visitors** of a period are the sum of each day's visitors: someone who came on two days counts twice (each tool
   counts unique visitors per day in its export).
 - Funnels, paths, retention, replays, heatmaps and visit timelines need visits: they start with Tidesight's data.
-- Importing days that an earlier import covered **replaces** them. Deleting an import removes its figures (and the
-  reports go back to what they were).
+- Importing days that an earlier import covered **replaces** them, all at once, when the new import is complete: until
+  then, or if it fails, the reports keep the earlier figures. Of two imports of the same days, the one asked for last
+  counts. Deleting an import removes its figures (and the reports go back to what they were); one that is being carried
+  out stops there and writes nothing more.
 
 ## Plausible
 
@@ -86,8 +88,9 @@ deleted when its import ends.
 
 ## When something goes wrong
 
-The import's line says why it failed. Network and server errors are retried ten minutes later; other errors stop the
-import: fix the cause, then import again.
+The import's line says why it failed. Network and server errors are retried ten minutes later (the line says when);
+other errors stop the import: fix the cause, then import again. An import that ends, well or not, keeps neither the
+token nor the file it was given.
 
 | Message | What to do |
 |---|---|

@@ -9,7 +9,7 @@ import { confirm, copyText, field, poll, toast } from '../ui.js';
 
 const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 const step = (title, ...body) => el('li', {}, el('b', { text: title }), ...body.map((b) => (typeof b === 'string' ? el('p', { text: b }) : b)));
-const STATUS = { queued: ['Waiting', 'warn'], running: ['Importing', 'warn'], done: ['Imported', 'ok'], failed: ['Failed', 'bad'] };
+const STATUS = { queued: ['Waiting', 'warn'], running: ['Importing', 'warn'], retrying: ['Waiting to try again', 'warn'], done: ['Imported', 'ok'], failed: ['Failed', 'bad'] };
 
 export async function historyImports(root, ctx, p) {
   const admin = ctx.me && ctx.me.admin;
@@ -35,7 +35,8 @@ export async function historyImports(root, ctx, p) {
     if (!info.jobs.length) { table.appendChild(el('div', { class: 'empty small', text: 'Nothing imported yet.' })); return; }
     const tbody = el('tbody');
     for (const j of info.jobs) {
-      const [label, cls] = STATUS[j.status] || [j.status, ''];
+      const [label, cls] = STATUS[j.state] || STATUS[j.status] || [j.status, ''];
+      const under = j.status === 'queued' || j.status === 'running';
       const what = j.params.property ? 'property ' + j.params.property : j.params.id_site ? (j.params.name || '') + ' (site ' + j.params.id_site + ')' : j.params.name || '';
       const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Delete this import' }, icon('trash'));
       del.addEventListener('click', async () => {
@@ -45,11 +46,13 @@ export async function historyImports(root, ctx, p) {
         try { info.jobs = (await send('DELETE', 'history', {}, { site: p.id, id: j.id })).jobs; draw(); toast('Import deleted', { kind: 'success' }); } catch (e) { toast(e.message, { kind: 'error' }); }
       });
       const progress = j.status === 'running' && j.progress && j.progress.done ? ' · ' + j.progress.done.filter((k) => !k.includes(':')).length + ' of its parts done' : '';
+      const waiting = under && j.progress && j.progress.staged ? el('div', { class: 'note', text: 'Takes the place of the earlier import when it is complete.' }) : null;
+      const again = j.state === 'retrying' ? el('div', { class: 'note', text: 'Next try ' + (j.retry_at > Date.now() ? 'in ' + fmt.duration(j.retry_at - Date.now()) : 'at the next scheduled run') + '.' }) : null;
       tbody.appendChild(el('tr', {},
         el('td', {}, el('b', { text: j.label }), what ? el('div', { class: 'note', text: what }) : null),
         el('td', {}, el('span', { class: 'status-pill ' + cls }, el('i'), el('span', { text: label })),
-          j.error ? el('div', { class: 'note error-text', text: j.error }) : null),
-        el('td', { text: j.days_kept ? fmt.plural(j.days_kept, 'day') + ', ' + fmt.range(j.kept_from, j.kept_to) : j.first_day ? fmt.range(j.first_day, j.last_day) + progress : '—' }),
+          j.error ? el('div', { class: 'note error-text', text: j.error }) : null, again),
+        el('td', {}, j.days_kept ? fmt.plural(j.days_kept, 'day') + ', ' + fmt.range(j.kept_from, j.kept_to) : under && j.first_day ? fmt.range(j.first_day, j.last_day) + progress : '—', waiting),
         el('td', { class: 'note', text: fmt.when(j.created_at) + (j.created_by ? ' · ' + j.created_by : '') }),
         el('td', { class: 'num' }, del)));
     }

@@ -95,6 +95,8 @@ What Tidesight is doing has a name, computed in one place (`states.py`) and give
 
 A job of the cron run is a function called through `_step` in `jobs.py`, under the name it has in the command's output. A job that fails is recorded and logged, the next ones run, and the command exits with 1.
 
+A history import (`history.py`, given by `GET history` and `jobs.py history list`) has a `state` too: `queued`, `running`, `retrying` (an error that may pass: it goes on at `retry_at`), `done` or `failed`. Each step writes its figures and the progress in one transaction, in which the import must still exist.
+
 The dashboard's page names its own states in attributes, for its code, its tests and anyone who drives it: `data-shell` on `<body>` is `starting`, `unreachable` (the API does not answer), `first-account`, `password-link`, `signed-out` or `ready` (`setShell` in `dashboard/js/main.js`). Only a `ready` page draws views, answers keyboard shortcuts and refreshes itself. On a property's settings, `data-state` of the bar with the Save button (`.save-bar`) is `clean`, `dirty` (edits not saved yet), `saving` or `failed` (the last save did not go through; Save tries again); `dashboard/js/form.js` owns the edits, and the page asks before it is left with some. A part of a page that refreshes itself uses `poll(node, ms, fn)` of `dashboard/js/ui.js`: one timer, stopped when the part leaves the page, and a failed call is made again at the next turn.
 
 ## Wire protocol
