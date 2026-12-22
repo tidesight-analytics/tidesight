@@ -7,8 +7,6 @@ namespace TsPy\re;
 
 use TsPy as P;
 
-\ini_set('pcre.backtrack_limit', '10000000');
-
 final class _G
 {
     public static $A = 256;

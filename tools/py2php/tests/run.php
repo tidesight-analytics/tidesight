@@ -4,7 +4,7 @@ error_reporting(E_ALL);
 ini_set('memory_limit', '1024M');
 list(, $dir, $module, $tmp) = $argv;
 require $dir . '/runtime/core.php';
-set_error_handler('TsPy\\on_php_error');
+TsPy\enter();
 TsPy\Loader::$core = $dir . '/core';
 foreach (['pathlib', 'types', 'itertools', 'wsgiref', 'wsgiref.util', 'decimal', 'xml.etree', 'xml.etree.ElementTree', 'mmdb_writer'] as $m) {
     TsPy\Loader::$std[$m] = '../tests/runtime/more';

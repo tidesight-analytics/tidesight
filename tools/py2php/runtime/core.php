@@ -8,8 +8,49 @@ namespace TsPy;
 
 const DEF = "\0py-default\0";   // "this argument was not given", where the default is not a constant
 
-\ini_set('precision', '17');
-\ini_set('serialize_precision', '-1');
+/**
+ * The settings the translated code runs under. A program of its own calls enter() once; inside another one (WordPress),
+ * leave() gives it back its settings: they change how PHP prints numbers and what a warning does.
+ */
+final class Settings
+{
+    const INI = ['precision' => '17', 'serialize_precision' => '-1', 'pcre.backtrack_limit' => '10000000'];
+    public static $depth = 0;
+    public static $was = [];
+}
+
+function enter(): void
+{
+    if (Settings::$depth++ > 0) {
+        return;
+    }
+    $was = ['ini' => [], 'errors' => \error_reporting(\E_ALL)];
+    foreach (Settings::INI as $k => $v) {
+        $was['ini'][$k] = \function_exists('ini_set') ? \ini_set($k, $v) : false;
+    }
+    if (\function_exists('umask')) {
+        $was['umask'] = \umask(077);          // every file Tidesight makes is for this account only
+    }
+    \set_error_handler('TsPy\\on_php_error');
+    Settings::$was = $was;
+}
+
+function leave(): void
+{
+    if (--Settings::$depth > 0) {
+        return;
+    }
+    \restore_error_handler();
+    foreach (Settings::$was['ini'] as $k => $v) {
+        if ($v !== false) {
+            \ini_set($k, $v);
+        }
+    }
+    if (isset(Settings::$was['umask'])) {
+        \umask(Settings::$was['umask']);
+    }
+    \error_reporting(Settings::$was['errors']);
+}
 
 // ---- loading ----------------------------------------------------------------------------------------------
 
