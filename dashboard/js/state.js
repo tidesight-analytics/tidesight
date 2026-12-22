@@ -117,8 +117,9 @@ export function decodeFilters(params) {
   const raw = params.get('filters');
   if (raw) {
     try {
-      for (const f of JSON.parse(raw)) {
-        if (Array.isArray(f) && f.length === 3 && Array.isArray(f[2])) out.push({ dim: String(f[0]), op: String(f[1]), values: f[2].map(String) });
+      for (const f of JSON.parse(raw)) { // short, as this page writes them, or as the API takes them (docs/api.md)
+        const [dim, op, values] = Array.isArray(f) ? f : [f.dim, f.op, f.values];
+        if (dim && op && Array.isArray(values)) out.push({ dim: String(dim), op: String(op), values: values.map(String) });
       }
     } catch (e) { /* a broken link: no filters */ }
   }

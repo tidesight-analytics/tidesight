@@ -45,3 +45,9 @@ test('a plain input keeps its label', async ({ page }) => {
   await page.locator('.field-label', { hasText: 'Name' }).click();
   await expect(page.getByLabel(/^Name/)).toBeFocused();
 });
+
+test('a link with filters in the form of the API opens the filtered report', async ({ page }) => {
+  const filters = encodeURIComponent(JSON.stringify([{ dim: 'device', op: 'is', values: ['mobile'] }]));
+  await open(page, '#/devices?site=demo&filters=' + filters);
+  await expect(page.locator('#filters')).toContainText('Device is Mobile');
+});
