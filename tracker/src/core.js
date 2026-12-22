@@ -352,7 +352,7 @@
     queue.splice(0).forEach((ev) => {
       let n;
       try { n = bytes(JSON.stringify(ev)); } catch (e) { n = Infinity; }
-      if (n > maxBody(1000)) { dropped++; return; }
+      if (n > maxBody(form ? 740 : 1000)) { dropped++; return; }
       if (batch.length >= 50 || size + n > max) out();
       batch.push(ev);
       size += n + 1;
@@ -622,7 +622,7 @@
     if (beacon && unloadSend(to, form ? asForm(body) : body)) return;
     const up = (f) => Promise.resolve(f ? wrap(body) : body)
       .then((b) => fetch(to, { method: 'POST', body: b, credentials: 'omit', referrerPolicy: 'origin' }))
-      .then((r) => { if (!r.ok && r.status !== 413 && r.status !== 429) throw r; if (f) learn(f); });
+      .then((r) => { if (!r.ok && ![413, 429, 503].includes(r.status)) throw r; if (f) learn(f); });
     if (w.fetch) up(form).catch(() => up(1)).catch(noop); // refused, by a firewall perhaps: once more, as a form
   };
   const api = {

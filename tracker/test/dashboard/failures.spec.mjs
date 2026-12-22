@@ -1,7 +1,7 @@
 // What fails on the way: a download is asked for again, a request that a firewall refused goes in another form.
 import { api, expect, go, json, open, test } from './helpers.mjs';
 
-test.use({ allowed: /ERR_FAILED|status of (403|418|503)|Failed to fetch|world map could not/ });
+test.use({ allowed: /ERR_FAILED|status of (403|418|500|503)|Failed to fetch|world map could not/ });
 
 for (const [how, answer] of [['cut off', (r) => r.abort()], ['refused', (r) => r.fulfill(json({}, 503))]]) {
   test('the world map comes back after a failed download (' + how + ')', async ({ page }) => {
@@ -25,6 +25,19 @@ test('saved segments come back after a failed request', async ({ page }) => {
   await expect(page.locator('#title')).toHaveText('Technology');
   await page.locator('#filters button', { hasText: 'Segments' }).click();
   await expect(page.locator('.popover')).toContainText('French visits');
+});
+
+test('a change during which the server broke is not sent again, though a firewall stands before it', async ({ page }) => {
+  await open(page, '#/property?site=demo');
+  let changes = 0;
+  await page.route('**/dashboard/api/**', async (route) => {
+    const r = route.request();
+    if (r.method() === 'POST') { changes += 1; await route.fulfill({ status: 500, contentType: 'text/html', body: '<h1>Internal Server Error</h1>' }); }
+    else if (r.url().includes('script')) await route.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' });
+    else await route.continue();
+  });
+  expect(await page.evaluate(async () => (await import('./js/api.js')).send('POST', 'annotations', { site: 'demo', day: '2026-06-01', text: 'x' }).catch((e) => e.status))).toBe(500);
+  expect(changes).toBe(1);
 });
 
 // ModSecurity with the OWASP rules, on many shared hosts: PUT and DELETE are refused, and texts that look like an attack.

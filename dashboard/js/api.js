@@ -7,8 +7,9 @@ const shareToken = new URLSearchParams(location.search).get('t');
 
 // Something else may stand between the dashboard and its API; it says so before the dashboard loads:
 // - tidesightDemo {fetch}: the in-browser live demo (site/demo), which answers from a worker;
-// - tidesightHost {name, url(endpoint, query), fetch, tracking}: a program that shows the dashboard in a page of its own,
-//   where people are already signed in (the WordPress plugin). `tracking`, true: it puts the tag on the pages itself.
+// - tidesightHost {name, url(endpoint, query), fetch, tracking, places}: a program that shows the dashboard in a page of its
+//   own, where people are already signed in (the WordPress plugin). `tracking`, true: it puts the tag on the pages itself.
+//   `places`: while it keeps the location databases from being downloaded, the address where that is changed.
 // Read once, at load, and only as plain objects with a fetch function (never an element that page content might name so).
 const given = (name) => {
   const d = globalThis[name];
@@ -88,7 +89,7 @@ async function refused(method, status) {
   if (method !== 'POST' || status !== 500) return true;
   // Some firewalls say 500, which is also what a program says that broke in the middle: a POST must not be done twice.
   const res = await fetch(base + 'me?q=' + encodeURIComponent("' or 1=1 -- <script>alert(1)</script>"), { headers: { 'X-Tidesight': '1' } }).catch(() => null);
-  return !!res && !res.ok && !(await res.json().catch(() => null));
+  return !!res && res.status === status && !(await res.json().catch(() => null));
 }
 
 export const api = (endpoint, params = {}) => request('GET', endpoint, params);

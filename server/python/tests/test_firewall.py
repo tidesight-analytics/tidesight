@@ -79,7 +79,7 @@ def test_unreadable_requests(team):  # noqa: F811
     ask = lambda query, body=b"", **h: status(call(app, "POST", "/dashboard/api/", headers=dict(head, **h), body=body, query=query))  # noqa: E731
     assert ask("r=%25%25") == 400 and ask("r=a") == 400 and ask("r=_w") == 400  # not base64, and not text
     assert ask("r=" + pack("property?site=x"), b"b=%7B%7D") == 400
-    assert ask("r=" + pack("property?site=x"), b"b=" + b"A" * MAX_WRAPPED) == 413
+    assert ask("r=" + pack("property?site=x"), b"b=" + b"%" * MAX_WRAPPED) == 413  # refused before it is read
     assert ask("r=" + pack("property?site=x"), b"b=" + pack("not JSON").encode()) == 400
     assert call(app, "GET", "/dashboard/api/", headers=head).code == 404  # nothing wrapped
 
