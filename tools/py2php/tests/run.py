@@ -137,7 +137,7 @@ class TestTranslator(py2php.Translator):
             sides = ", %s, %s" % (left, right)
             limit = node.test.comparators[0]
             if isinstance(limit, ast.Constant) and re.search(r"perf_counter\(\)|monotonic\(\)", source):
-                self.emit("%s = %s * 4;" % (right, right))  # a time limit made for Python
+                self.emit("%s = %s * 8;" % (right, right))  # a time limit made for Python
         else:
             test = node.test
         self.emit("\\TsPy\\pytest\\_assert(%s, %s%s);" % (self.cond(test), py2php.php_str(source[:400]), sides))

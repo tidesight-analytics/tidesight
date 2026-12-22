@@ -621,6 +621,10 @@ function find_in($s, $sub, $start, $end, bool $last): int
 {
     $x = plain($s);
     $p = \is_int($sub) ? \chr($sub) : like($s, $sub);
+    if ($p === '') {                             // found at once (PHP 7 refuses to look for it)
+        list($at, $n) = bounds(len_($s), $start, $end);
+        return $start > len_($s) ? -1 : ($last ? $at + $n : $at);
+    }
     if (!\is_string($s) || ascii($x)) {
         list($at, $n) = bounds(\strlen($x), $start, $end);
         if ($start > \strlen($x)) {

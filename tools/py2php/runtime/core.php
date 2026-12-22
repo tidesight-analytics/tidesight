@@ -981,7 +981,8 @@ function in_($x, $c): bool
         return false;
     }
     if ($c instanceof PyBytes) {
-        return \strpos($c->b, \is_int($x) ? \chr($x) : $x->b) !== false;
+        $x = \is_int($x) ? \chr($x) : $x->b;
+        return $x === '' || \strpos($c->b, $x) !== false;
     }
     if (\is_object($c) && \method_exists($c, '__contains__')) {
         return $c->__contains__($x);

@@ -191,7 +191,7 @@ final class ClassDriver
         }
         if ($r === false) {
             $e = failure($this->db->lastErrorCode(), $this->db->lastErrorMsg());
-            $s->reset();
+            $this->done($s, null);
             throw $e;
         }
         return $r;

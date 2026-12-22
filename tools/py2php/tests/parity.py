@@ -91,7 +91,10 @@ def questions(site: str, first: str, last: str, sessions: List[str], visitors: L
          ("not_found", rng), ("events", rng), ("live", rng), ("realtime", rng), ("retention", rng), ("geo", rng), ("performance", rng), ("errors", rng), ("replays", rng),
          ("sessions", rng), ("forms", rng), ("search", rng), ("seo", rng), ("paths", rng), ("heatmap", rng + "&page=/"),
          ("funnel", rng + "&steps=" + '[{"type":"page","value":"/"},{"type":"page","value":"/pricing"}]'),
-         ("overview", rng + "&filters=" + '[["device","is",["mobile"]]]'), ("breakdown", rng + "&dim=page&filters=" + '[["country","is_not",["FR"]],["source","contains",["o"]]]'),
+         ("overview", rng + "&filters=" + '[{"dim":"device","op":"is","values":["mobile"]}]'),
+         ("breakdown", rng + "&dim=page&filters=" + '[{"dim":"country","op":"is_not","values":["FR"]},{"dim":"source","op":"contains","values":["o"]}]'),
+         ("breakdown", rng + "&dim=country&filters=" + '[{"dim":"page","op":"starts_with","values":["/"]},{"dim":"browser","op":"is","values":["Chrome","Safari"]}]'),
+         ("breakdown", rng + "&dim=source&dim2=device"), ("breakdown_series", rng + "&dim=source&interval=day&metric=sessions&values=" + '["google","(direct)"]'),
          ("breakdown", rng + "&dim=nope"), ("breakdown_series", rng + "&dim=source"), ("overview", "site=%s&from=2020-01-01&to=2020-01-02" % site)]
     for d in dims:
         q.append(("breakdown", "%s&dim=%s" % (rng, d)))
