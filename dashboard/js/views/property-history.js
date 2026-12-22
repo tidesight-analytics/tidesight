@@ -56,8 +56,8 @@ export async function historyImports(root, ctx, p) {
         el('td', { class: 'note', text: fmt.when(j.created_at) + (j.created_by ? ' · ' + j.created_by : '') }),
         el('td', { class: 'num' }, del)));
     }
-    table.appendChild(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
-      el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody));
+    table.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
+      el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody)));
     stop();
     if (info.jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
       table.appendChild(el('p', { class: 'note', text: 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));

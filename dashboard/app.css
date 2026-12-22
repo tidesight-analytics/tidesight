@@ -686,6 +686,8 @@ pre.code { white-space: pre-wrap; word-break: break-all; background: var(--deep)
 .prop-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
 .prop-meta > span:not(.badge)::before { content: "·"; margin-right: 6px; }
 .prop-title a, .prop-title h2 { font-weight: 600; font-size: 16px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.prop-settings-head .prop-top { flex-wrap: wrap; }
+.prop-settings-head .prop-title { flex: 1 1 220px; }
 .prop-settings-head .prop-title h2 { font-family: var(--font-display); font-style: italic; font-weight: 500; font-size: 26px; }
 .prop-title a:hover { text-decoration: underline; }
 .prop-domains { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
@@ -725,7 +727,7 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .snippet { display: flex; flex-direction: column; gap: 6px; }
 .snippet-head { display: flex; align-items: center; gap: 8px; }
 .snippet .note { margin: 0; }
-.save-bar { display: flex; align-items: center; gap: 8px; position: sticky; bottom: 0; margin: 18px -18px -16px; padding: 12px 18px; border-top: 1px solid var(--border);
+.save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; position: sticky; bottom: 0; margin: 18px -18px -16px; padding: 12px 18px; border-top: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(4px); border-radius: 0 0 var(--radius) var(--radius); }
 .dirty-note { color: var(--s4); font-weight: 600; }
 .copy-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
