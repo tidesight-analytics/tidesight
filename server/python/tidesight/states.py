@@ -18,6 +18,7 @@ log = logging.getLogger("tidesight.states")
 
 CRON_FILE = "cron.json"
 CRON_QUIET_MS = 15 * 60 * 1000  # runs that started, none that finished for this long: they are being stopped
+CRON_STOPPED_MS = 2 * 3600 * 1000  # no run started for this long: nothing starts them any more
 STARTED_BY = "schedule"  # or "visits": the PHP edition and WordPress run the jobs after a visit, and while people read the reports
 
 
@@ -71,6 +72,8 @@ def cron_step(cfg: Config, name: str, state: str, started: float, error: Optiona
     """How a job of the run went: `state` is ok, failed or skipped (another run was doing it)."""
     doc = _cron_doc(cfg)
     before = doc["steps"].get(name) or {}
+    if state == "skipped" and before.get("state") == "failed":  # it has not been put right: the other run will say
+        return
     now = _now_ms()
     step: Dict[str, Any] = {"state": state, "at": now, "seconds": round(time.time() - started, 2), "error": error}
     if state == "failed":  # since when, over the runs that failed one after the other
@@ -80,7 +83,8 @@ def cron_step(cfg: Config, name: str, state: str, started: float, error: Optiona
 
 
 def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict[str, Any]:
-    """never | running | ok | failed (a job failed the last time it ran) | interrupted (runs start and none finishes).
+    """never | running | ok | failed (a job failed the last time it ran) | interrupted (runs start and none finishes) |
+    stopped (none has started for two hours, while a schedule should start them every few minutes).
     `started_by`: schedule, or visits where nobody has to set up a scheduled task."""
     doc = _cron_doc(cfg)
     now = _now_ms() if now_ms is None else now_ms
@@ -89,14 +93,16 @@ def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict
         steps[name] = dict(doc["steps"][name])
         if not errors:
             steps[name].pop("error", None)
-    since = doc.get("unfinished_since")
-    if not doc.get("started_at"):
+    since, started = doc.get("unfinished_since"), doc.get("started_at")
+    if not started:
         name = "never"
+    elif STARTED_BY == "schedule" and isinstance(started, int) and now - started > CRON_STOPPED_MS:
+        name = "stopped"
     elif isinstance(since, int):
         name = "interrupted" if now - since > CRON_QUIET_MS else "running"
     else:
         name = "failed" if any(s.get("state") == "failed" for s in steps.values()) else "ok"
-    return {"state": name, "started_by": STARTED_BY, "started_at": doc.get("started_at"), "finished_at": doc.get("finished_at"),
+    return {"state": name, "started_by": STARTED_BY, "started_at": started, "finished_at": doc.get("finished_at"),
             "steps": steps}
 
 

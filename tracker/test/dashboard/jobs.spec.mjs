@@ -38,7 +38,7 @@ test('runs that never end, and none at all', async ({ page }) => {
   await withCron(page, { state: 'interrupted', started_at: at, finished_at: at - 5 * MIN, steps: { enrich: ok(40) } });
   await open(page, '#/status', OPEN);
   await expect(card(page).locator('.notice.warn')).toContainText('Runs start and none ends');
-  await withCron(page, { state: 'ok', started_at: at - 300 * MIN, finished_at: at - 300 * MIN, steps: { enrich: ok(340) } });
+  await withCron(page, { state: 'stopped', started_at: at - 300 * MIN, finished_at: at - 300 * MIN, steps: { enrich: ok(340) } });
   await page.reload();
   await expect(card(page).locator('.notice.warn')).toContainText('They should run every few minutes');
   await page.unroute('**/api/status'); // the demo data: its jobs were run by hand

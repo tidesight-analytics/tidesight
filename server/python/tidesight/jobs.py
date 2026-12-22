@@ -158,7 +158,9 @@ def _cron_enrich(cfg: Config, max_seconds: float) -> Any:
 def _cron_purge(cfg: Config) -> Any:
     """The data of the properties deleted in the dashboard."""
     from .maintenance import purge_queued
-    return purge_queued(cfg)
+    done = purge_queued(cfg)
+    errors = ["%s: %s" % (sid, r) for sid, r in done.items() if isinstance(r, str) and r.startswith("postponed")]
+    return dict(done, errors=errors) if errors else done
 
 
 def _cron_resolved_config(cfg: Config) -> Any:
@@ -184,7 +186,9 @@ def _cron_search_engines(cfg: Config, max_seconds: float) -> Any:
 def _cron_history(cfg: Config, max_seconds: float) -> Any:
     """History imported from another tool: what the dashboard asked for."""
     from . import history
-    return history.run(cfg, max_seconds=max_seconds)
+    done = history.run(cfg, max_seconds=max_seconds)
+    errors = [r["error"] for r in done.values() if isinstance(r, dict) and r.get("error")]
+    return dict(done, errors=errors) if errors else done
 
 
 def _cron_geo_update(cfg: Config, max_seconds: float) -> Any:

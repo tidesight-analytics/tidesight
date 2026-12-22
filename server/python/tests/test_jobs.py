@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from tidesight import history, jobs, searchengines, states, updates, webcheck
+from tidesight import history, jobs, maintenance, searchengines, states, updates, webcheck
 from tidesight.auth import hash_password
 from tidesight.config import load
 from tidesight.enrich import geo_update, pipeline
@@ -146,6 +146,41 @@ def test_a_run_that_is_stopped(made, monkeypatch):
     assert states.cron(cfg, now_ms=later)["state"] == "interrupted"
     jobs.cmd_cron(cfg, ARGS)
     assert states.cron(cfg, now_ms=later)["state"] == "ok"
+
+
+def test_runs_that_nothing_starts_any_more(made, monkeypatch):
+    cfg = made()
+    jobs.cmd_cron(cfg, ARGS)
+    later = int(time.time() * 1000) + states.CRON_STOPPED_MS + 1000
+    assert states.cron(cfg)["state"] == "ok" and states.cron(cfg, now_ms=later)["state"] == "stopped"
+    states.cron_started(cfg)  # the last one was cut short
+    assert states.cron(cfg, now_ms=later + 1000)["state"] == "stopped"
+    monkeypatch.setattr(states, "STARTED_BY", "visits")  # nobody came
+    assert states.cron(cfg, now_ms=later + 1000)["state"] == "interrupted"
+    states.cron_finished(cfg)
+    assert states.cron(cfg, now_ms=later + 1000)["state"] == "ok"
+
+
+def test_a_failure_stays_until_the_job_has_run(made, monkeypatch):
+    cfg = made()
+    with monkeypatch.context() as m:
+        m.setattr(pipeline, "run", fail(ValueError("odd")))
+        jobs.cmd_cron(cfg, ARGS)
+    failed = step(cfg, "enrich")
+    with JobLock(cfg.data_dir):
+        out = jobs.cmd_cron(cfg, ARGS)
+    assert list(out["enrich"]) == ["skipped"] and step(cfg, "enrich") == failed and states.cron(cfg)["state"] == "failed"
+    jobs.cmd_cron(cfg, ARGS)
+    assert states.cron(cfg)["state"] == "ok"
+
+
+def test_what_a_job_could_not_do_is_a_failure(made, monkeypatch):
+    cfg = made()
+    monkeypatch.setattr(history, "run", lambda *a, **k: {"3": {"rows": 1, "done": True}, "4": {"error": "Matomo refused: no token"}})
+    monkeypatch.setattr(maintenance, "purge_queued", lambda cfg: {"a": "skipped: the site is configured", "b": "postponed: disk I/O error", "c": "waiting: enrichment is running"})
+    out = jobs.cmd_cron(cfg, ARGS)
+    assert out["failed"] == ["purged", "history"] and out["history"]["3"]["done"]
+    assert step(cfg, "history")["error"] == "Matomo refused: no token" and step(cfg, "purged")["error"] == "b: postponed: disk I/O error"
 
 
 def test_the_record_never_stops_the_jobs(made, monkeypatch):

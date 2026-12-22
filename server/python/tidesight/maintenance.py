@@ -368,10 +368,29 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
     """Delete everything stored for one site: raw requests and hits (archives included), recordings, derived
     data and the dashboard's segments and notes. Short transactions: the collector keeps writing meanwhile.
     Backups made before keep the data until they are rotated out."""
-    from .enrich.db import JobLock, derived_path, drop_next
+    from .enrich.db import JobLock, JobRunning, derived_path, drop_next
     from .webdb import WebDB
     if not site_id:
         raise ValueError("purge_site needs a site id")
+    lock = JobLock(cfg.data_dir)
+    if apply and not lock.acquire():  # enrichment is running: try again at the next run
+        raise JobRunning("enrichment is running")
+    try:
+        if apply:
+            drop_next(derived_path(cfg.data_dir))  # a rebuild that was stopped would bring the site's rows back
+        out = _purge_site(cfg, site_id, apply)
+    finally:
+        if apply:
+            lock.release()
+    from . import history
+    out["rows"].update(history.purge_site(cfg, site_id, apply))
+    if apply:
+        WebDB(cfg.data_dir).delete_site(site_id)
+    return out
+
+
+def _purge_site(cfg: Config, site_id: str, apply: bool) -> Dict[str, Any]:
+    """The databases of purge_site() that enrichment reads or writes."""
     out: Dict[str, Any] = {"site": site_id, "applied": apply, "rows": {}}
     rows = out["rows"]
 
@@ -415,13 +434,7 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
             rconn.close()
     dconn = _db(cfg, "derived.db")
     if dconn is not None:
-        lock = JobLock(cfg.data_dir)
-        if apply and not lock.acquire():  # enrichment is running: try again at the next run
-            dconn.close()
-            raise RuntimeError("enrichment is running")
         try:
-            if apply:
-                drop_next(derived_path(cfg.data_dir))  # a rebuild that was stopped would bring the site's rows back
             tables = [r[0] for r in dconn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
             for table in tables:
                 cols = [r[1] for r in dconn.execute("PRAGMA table_info(%s)" % table)]
@@ -433,13 +446,7 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
                 if n:
                     rows["derived.db:" + table] = n
         finally:
-            if apply:
-                lock.release()
             dconn.close()
-    from . import history
-    rows.update(history.purge_site(cfg, site_id, apply))
-    if apply:
-        WebDB(cfg.data_dir).delete_site(site_id)
     return out
 
 
@@ -462,6 +469,7 @@ def _still_configured(cfg: Config, web: Any, site_id: str) -> bool:
 
 def purge_queued(cfg: Config) -> Dict[str, Any]:
     """Carry out the deletions the dashboard asked for (sites no longer configured only)."""
+    from .enrich.db import JobRunning
     from .webdb import WebDB
     web = WebDB(cfg.data_dir)
     done: Dict[str, Any] = {}
@@ -473,6 +481,8 @@ def purge_queued(cfg: Config) -> Dict[str, Any]:
                 continue
             done[sid] = purge_site(cfg, sid, apply=True)
             web.purge_done(sid)
+        except JobRunning as exc:
+            done[sid] = "waiting: %s" % exc
         except (RuntimeError, sqlite3.Error) as exc:
             done[sid] = "postponed: %s" % exc
     return done

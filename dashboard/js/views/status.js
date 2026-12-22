@@ -91,8 +91,8 @@ function jobsCard(cron) {
   if (cron.state === 'interrupted') {
     say(' warn', 'alert', 'Runs start and none ends: the last one started ' + fmt.ago(cron.started_at) + '. ' + (last || 'None has ended yet.') +
       ' The host may be stopping them, or the computer was turned off during one.');
-  } else if (!visits && cron.finished_at && Date.now() - cron.finished_at > 2 * 3600000) {
-    say(' warn', 'alert', last + ' They should run every few minutes: check the cron line of the installation guide.');
+  } else if (cron.state === 'stopped') {
+    say(' warn', 'alert', 'The last run started ' + fmt.ago(cron.started_at) + '. They should run every few minutes: check the cron line of the installation guide.');
   } else if (!failed.length) {
     say('', 'check', cron.state === 'running' ? 'A run is under way. ' + last : 'Every job went well. ' + last);
   }
