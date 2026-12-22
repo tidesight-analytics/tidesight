@@ -662,3 +662,33 @@ def test_geo_refresh_deletes_old_copies_of_geolite2(tmp_path, monkeypatch):
     out = jobs.geo_refresh(cfg)
     assert out["removed"] == [str(geo / "geolite2-city-ipv4.mmdb")]
     assert sorted(os.listdir(str(geo))) == ["GeoLite2-ASN.mmdb", "GeoLite2-City.mmdb", "user-country.mmdb"]
+
+
+def test_visits_without_ids_and_consent_in_the_middle_of_one(tmp_path, monkeypatch):
+    """Cookieless: hits without vid and sid are grouped by the daily hash; consent goes on with the same visit."""
+    cfg = make_config(tmp_path, "\nprivacy.cookieless = true\n")
+    client = cfg.public_site_config("example")
+    assert client["cookieless"] is True and client["features"]["fingerprint"] is False
+    tr = Traffic(cfg, monkeypatch)
+    url = "https://example.com/"
+    tr.batch(T0, None, None, [pv("n1", "pN1", url, T0 - 100, ref="https://www.google.com/")])
+    tr.batch(T0 + MIN, None, None, [pv("n2", "pN2", url + "two", T0 + MIN - 100)])
+    tr.batch(T0 + MIN, None, None, [pv("m1", "pM1", url, T0 + MIN - 100)], ua=IPHONE)  # someone else
+    tr.batch(T0 + 2 * MIN, "visitorNNNN1", "c-sessN1", [{"t": "consent", "id": "n3", "pid": "pN2", "ts": T0 + 2 * MIN - 50, "url": url + "two"}])
+    tr.batch(T0 + 3 * MIN, "visitorNNNN1", "c-sessN1", [pv("n4", "pN3", url + "three", T0 + 3 * MIN - 50)])
+    tr.batch(T0 + 90 * MIN, "visitorNNNN1", "sessN2xx", [pv("n5", "pN4", url, T0 + 90 * MIN - 50, sn=2)])
+    tr.batch(T0 + 90 * MIN, "visitorZZZZ1", "c-sessZ1", [pv("z1", "pZ1", url, T0 + 90 * MIN - 50)], ip="81.2.69.7")  # nothing to go on with
+    pipeline.run(cfg)
+    conn = sqlite3.connect(derived_path(cfg.data_dir))
+    conn.row_factory = sqlite3.Row
+    got = [dict(r) for r in conn.execute("SELECT session_key, pageviews, vid, channel, visitor_key FROM sessions")]
+    begun = [r for r in got if "/px-" in r["session_key"] and r["vid"]]
+    assert [(r["pageviews"], r["vid"], r["channel"]) for r in begun] == [(3, "visitorNNNN1", "Organic Search")]
+    assert len(got) == 4 and len({r["visitor_key"] for r in got}) == 3  # they came back once, under the same id
+    keys = [r[0] for r in conn.execute("SELECT session_key FROM sessions")]
+    assert "example/sessN2xx" in keys and "example/c-sessZ1" in keys and "example/c-sessN1" not in keys
+    conn.close()
+    pipeline.run(cfg, rebuild=True)
+    again = sqlite3.connect(derived_path(cfg.data_dir))
+    assert sorted(r[0] for r in again.execute("SELECT session_key FROM sessions")) == sorted(keys)
+    again.close()

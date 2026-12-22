@@ -156,8 +156,9 @@ function copyButton(text, label = 'Copy') {
 // ---- tracking code -------------------------------------------------------------------------------------------------
 export function snippetBlock(p, publicUrl) {
   const base = collectorBase(publicUrl);
-  const tag = '<script async src="' + base + 'ts.js" data-site="' + p.id + '"></script>';
-  const all = '<script async src="' + base + 'ts.all.js" data-site="' + p.id + '"></script>';
+  const bare = p.privacy.cookieless ? ' data-cookieless' : '';
+  const tag = '<script async src="' + base + 'ts.js" data-site="' + p.id + '"' + bare + '></script>';
+  const all = '<script async src="' + base + 'ts.all.js" data-site="' + p.id + '"' + bare + '></script>';
   const pixel = '<noscript><img src="' + base + 'p.gif?site=' + encodeURIComponent(p.id) + '" alt="" width="1" height="1"></noscript>';
   const block = (title, code, help) => el('div', { class: 'snippet' }, el('div', { class: 'snippet-head' }, el('b', { text: title }), el('span', { class: 'spacer' }), copyButton(code)),
     el('pre', { class: 'code', text: code }), help ? el('p', { class: 'note', text: help }) : null);
@@ -299,6 +300,7 @@ function privacy(root, ctx, p, { disabled, save }) {
     field('IP addresses', ip, 'Keep: full addresses (best geolocation and bot detection). Truncate: the last part dropped (/24, /48). Hash: a keyed hash (counts unique networks, reveals nothing).', { wide: true }),
     sw('honour_dnt', 'Honour Do Not Track', 'Browsers sending DNT: 1 are not recorded.'),
     sw('honour_gpc', 'Honour Global Privacy Control', 'Browsers sending Sec-GPC: 1 are not recorded.'),
+    sw('cookieless', 'No cookies', 'Nothing is kept in visitors’ browsers, and nothing identifies them there: visits are told apart by a hash that changes every day. No returning visitors, no session replays; someone who comes back the next day counts as new. tidesight(\'consent\', true) lifts it for a visitor who agrees.'),
     sw('drop_fingerprint', 'No device fingerprinting', 'Turns off every fingerprint feature.'),
     field('Paths with secrets', redactPaths, 'What * matches becomes “redacted” before leaving the browser (e.g. /reset-password/* or /invite/*/accept).', { wide: true }),
     field('URL parameters never recorded', redactParams, 'Values of these parameters (glob, any case) are removed from every URL and referrer.', { wide: true })), sb.bar);

@@ -48,6 +48,7 @@ truncate_ip = false                      # store the /24 (IPv4) or /48 (IPv6) ne
 honour_dnt = false                       # tracker stays silent and collector drops hits when DNT: 1
 honour_gpc = false                       # same for Sec-GPC: 1
 drop_fingerprint = false                 # never collect fingerprint components
+cookieless = false                       # nothing kept in the browser, no ids: visits told apart by a daily hash
 
 [retention]                              # days to keep, applied by `jobs.py privacy-clean`; 0 keeps forever
 raw_days = 0

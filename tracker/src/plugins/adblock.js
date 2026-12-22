@@ -7,7 +7,7 @@ register('adblock', (api) => {
   if (!api.enabled('adblock')) return;
   const w = window, d = document, sid = api.sid();
   let ss = null;
-  try { ss = w.sessionStorage; if (ss.getItem('ts_ab') === sid) return; } catch (e) { /* storage blocked */ }
+  try { ss = api.tab(); if (ss && ss.getItem('ts_ab') === sid) return; } catch (e) { /* storage blocked */ }
   const run = api.safe(() => {
     const b = d.createElement('div');
     b.className = 'ad ads adsbox ad-banner ad-placement pub_300x250 textads banner-ads';

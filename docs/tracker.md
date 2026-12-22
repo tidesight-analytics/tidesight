@@ -37,6 +37,7 @@ The core (`ts.js`, about 8 KB gzip) records pageviews, SPA route changes, custom
 | `data-site` | The site id. Required. |
 | `data-api` | The collector's base URL, when `ts.js` is served from somewhere else (for example copied onto the site itself). By default it is the folder `ts.js` was loaded from. A URL with a query (`https://example.com/stats/index.php?r=`) gets the endpoint's name after it, for a PHP collector on a server without rewriting (`server/php/README.md`). |
 | `data-files` | With such a `data-api`: the folder of the plugins (`ts/<plugin>.js` inside it). By default the folder `ts.js` was loaded from. |
+| `data-cookieless` | For a property with `cookieless` on: nothing is kept in the browser even before (or without) the property's settings, should they fail to load. |
 | `data-auto="false"` | No automatic pageviews and no SPA route tracking: the page calls `tidesight('page')` itself. |
 | `data-debug` | Log what the tracker does to the browser console. |
 
@@ -60,6 +61,7 @@ Every command is available as `tidesight('name', …)` and, once the script has 
 | `tidesight('reset')` | Forget the user id (on logout). |
 | `tidesight('search', query, results, category)` | A site search, when the query is not in the URL. Queries in the URL parameters listed in `search_params` (`q`, `s`, `search`, …) are picked up without any call. |
 | `tidesight('status', 404)` | Flag the current page's status after its pageview was sent, for example an SPA route whose content was not found. |
+| `tidesight('consent', true)` | The visitor agrees to be recognised: ids may be kept in this browser, from now on and on their next visits (the choice is remembered). `tidesight('consent', false)` takes it back: every id in the browser goes, and visits are counted without them. For sites with `cookieless` on, or with a consent banner (`docs/privacy.md`, "Without cookies"). |
 | `tidesight('ignore')` | Stop tracking this browser (remembered in localStorage); `tidesight('ignore', false)` resumes. Run it once in your own browser's console to keep your visits out of the statistics. |
 | `tidesight('flush')` | Send queued events now. Events are otherwise batched every few seconds and when the page is hidden or left. |
 

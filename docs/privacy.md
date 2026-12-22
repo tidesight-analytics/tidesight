@@ -15,10 +15,17 @@ Set them in `[privacy]` (all sites) or `[sites.<id>.privacy]` (one site). They a
 | `honour_dnt = true` | Browsers sending Do Not Track are not tracked: the tracker stays silent and the collector drops such requests (counted in `counters` as `dropped_dnt`). |
 | `honour_gpc = true` | Same for Global Privacy Control (`dropped_gpc`). |
 | `drop_fingerprint = true` | Every fingerprint feature is turned off for the tracker, and `fp` events are dropped at ingest. |
+| `cookieless = true` | No cookie, nothing in the browser's storage, no id: see "Without cookies" below. |
 
 Features can also be switched off one by one (`features.replay = false`, `features.mouse_moves = false`, `features.fingerprint = false`, …), and `exclude_paths` keeps the tracker silent on chosen pages. A visitor can opt out on their own browser with `tidesight('ignore')`.
 
-The visitor id is the backbone of sessions, so there is no switch to turn it off. A site that must not store identifiers on visitors' devices without consent should load the tracker only once consent is given. Without the tracker, the no-JS pixel (`/p.gif`) and the cookieless daily hash computed at enrichment (salted hash of IP and user agent, as Plausible does) still count visitors approximately.
+### Without cookies
+
+With `cookieless = true` (the **No cookies** switch of a property's Privacy page; on in the Privacy-first preset), the tracker writes nothing in the browser (no cookie, no localStorage, no sessionStorage), removes what it kept there before, and sends no visitor or session id. Enrichment then tells visits apart as Plausible does: with a hash of the address, the browser's name and the property, keyed with a salt that changes every day, so nothing links a visitor's days together.
+
+What changes in the reports: someone who comes back another day counts as a new visitor (retention, and new or returning visitors, mean little); two people behind the same address with the same browser count as one; session replays are off, and fingerprints too. Pages, sources, campaigns, places, devices, events, goals, funnels within a visit, engaged time, scroll depth, Web Vitals and errors are as complete as with cookies.
+
+**With a consent banner**, both can be had: visits are counted from the first page without storing anything, and `tidesight('consent', true)`, called when the visitor agrees, keeps ids from then on (the visit goes on, it is not counted twice). `tidesight('consent', false)` takes the agreement back and erases the ids. The choice is remembered. A site without `cookieless` can call `tidesight('consent', false)` too, for visitors who object.
 
 ## Looking back: `jobs.py privacy-clean`
 

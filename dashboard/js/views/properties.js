@@ -122,7 +122,7 @@ export function slug(text) {
 const PRESETS = [
   { id: 'standard', title: 'Standard', badge: 'Recommended', points: ['Pageviews, sources, campaigns, locations, devices', 'Engagement, scroll depth, clicks, forms, site search',
     'Web Vitals and JavaScript errors', 'Bot detection; no session recordings'] },
-  { id: 'privacy', title: 'Privacy-first', points: ['Everything in Standard', 'IP addresses truncated before storage', 'No device fingerprinting',
+  { id: 'privacy', title: 'Privacy-first', points: ['Everything in Standard, without returning visitors', 'No cookies, nothing kept in visitors’ browsers', 'IP addresses truncated before storage', 'No device fingerprinting',
     'Honours Do Not Track and Global Privacy Control'] },
   { id: 'complete', title: 'Everything', points: ['Everything in Standard', 'Session replays (10% of visits, inputs masked)', 'Mouse movement heatmaps',
     'Copy and paste events, long tasks'] },

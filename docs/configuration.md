@@ -64,6 +64,7 @@ All off by default. Each key can be overridden per site (`[sites.<id>.privacy]`)
 | `honour_dnt` | Visitors sending Do Not Track are not tracked (tracker silent, collector drops and counts). |
 | `honour_gpc` | Same for Global Privacy Control. |
 | `drop_fingerprint` | Disable every fingerprint feature and drop `fp` events at ingest. |
+| `cookieless` | Nothing is kept in visitors' browsers and no id leaves them (fingerprint features are off too): visits are told apart by a hash that changes every day (`docs/privacy.md`, "Without cookies"). |
 
 ## `[retention]`
 

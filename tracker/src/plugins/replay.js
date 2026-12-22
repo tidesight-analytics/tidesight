@@ -190,9 +190,11 @@ register('replay', (api) => {
   let snapT = 0;
   const snap = () => {
     if (excluded(api)) return;
-    const sid = api.sid(), k = api.hash(location.pathname + (/^#[!/]/.test(location.hash) ? location.hash : ''));
+    const sid = api.sid();
+    if (!sid && Math.random() > 0.1) return; // without ids, a visit is not known to have sent this page already
+    const k = api.hash(location.pathname + (/^#[!/]/.test(location.hash) ? location.hash : ''));
     let st = null;
-    try { st = JSON.parse(w.sessionStorage.getItem('ts_snap')); } catch (e) { /* none */ }
+    try { st = JSON.parse(api.tab().getItem('ts_snap')); } catch (e) { /* none */ }
     if (!st || st.s !== sid || !st.p) st = { s: sid, p: [] };
     if (st.p.indexOf(k) >= 0) return;
     load(() => {
@@ -204,7 +206,7 @@ register('replay', (api) => {
       grab = null;
       if (evs.length < 2) return;
       st.p.push(k);
-      try { w.sessionStorage.setItem('ts_snap', JSON.stringify(st)); } catch (e) { /* storage blocked */ }
+      try { api.tab().setItem('ts_snap', JSON.stringify(st)); } catch (e) { /* storage blocked */ }
       snaps.send(0, evs[0].timestamp, JSON.stringify(evs));
     });
   };

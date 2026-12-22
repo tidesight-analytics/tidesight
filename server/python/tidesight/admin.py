@@ -40,7 +40,7 @@ _TZ_RE = re.compile(r"UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}")
 # Starting points for a new property's data collection (docs/datapoints.md has every default).
 PRESETS: Dict[str, Dict[str, Any]] = {
     "standard": {},
-    "privacy": {"privacy": {"truncate_ip": True, "honour_dnt": True, "honour_gpc": True, "drop_fingerprint": True}},
+    "privacy": {"privacy": {"truncate_ip": True, "honour_dnt": True, "honour_gpc": True, "drop_fingerprint": True, "cookieless": True}},
     "complete": {"features": {"mouse_moves": True, "replay": True, "copy_paste": True, "long_tasks": True},
                  "replay": {"sample_rate": 0.1}},
 }

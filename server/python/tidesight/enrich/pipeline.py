@@ -319,20 +319,25 @@ class Enricher:
 
     def session_key(self, conn: sqlite3.Connection, row: sqlite3.Row, req: Dict[str, Any], ts: int) -> str:
         site = row["site_id"] or ""
-        if row["session_id"]:
-            return "%s/%s" % (site, row["session_id"])
         ck = req.get("ck")
+        sid = row["session_id"]
+        if sid and not (sid.startswith("c-") and ck):
+            return "%s/%s" % (site, sid)
         if not ck:
             return "%s/hit-%d" % (site, row["hit_id"])
         timeout = self.cfg.site_or_default(site).settings["session_timeout_min"] * 60000
+        if sid:  # the visitor allowed ids during this visit (tidesight('consent', true)): it goes on, it is not another one
+            own = conn.execute("SELECT session_key FROM px_sessions WHERE site_id = ? AND ck = ?", (site, sid)).fetchone()
+            if own is not None:
+                return own["session_key"]
         prev = conn.execute("SELECT session_key, last_ts FROM px_sessions WHERE site_id = ? AND ck = ?",
                             (site, ck)).fetchone()
         if prev is not None and abs(ts - prev["last_ts"]) <= timeout:  # same visitor, within the timeout
             key, last = prev["session_key"], max(ts, prev["last_ts"])
         else:
-            key, last = "%s/px-%s-%s" % (site, ck[:12], b36(ts)), ts
+            key, last = "%s/%s" % (site, sid) if sid else "%s/px-%s-%s" % (site, ck[:12], b36(ts)), ts
         conn.execute("INSERT OR REPLACE INTO px_sessions(site_id, ck, session_key, last_ts) VALUES (?, ?, ?, ?)",
-                     (site, ck, key, last))
+                     (site, sid or ck, key, last))
         return key
 
     def hit(self, conn: sqlite3.Connection, row: sqlite3.Row, req: Dict[str, Any], stats: Dict[str, Any]) -> Optional[str]:

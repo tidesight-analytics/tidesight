@@ -65,14 +65,14 @@
     redact_params: ['*token*', '*password*', '*passwd*', 'pwd', 'pass', '*secret*', 'key', '*_key', '*-key', '*api_key*', '*api-key*', '*apikey*',
       '*access_key*', '*private_key*', 'auth', '*authorization*', 'jwt', 'otp', '*mfa*', '*session*', '*sessid*', 'sid', 'ticket',
       '*signature*', 'sig', '*credential*'],
-    redact_paths: []
+    redact_paths: [], cookieless: conf.cookieless || attr('cookieless') != null ? 1 : 0
   };
   let cfg = DEF;
   let cfgLoaded = 0;
   const merge = (c) => Object.assign({}, DEF, c, { features: Object.assign({}, DEF.features, c.features), opts: c.opts || {} });
 
   // ---- storage: localStorage and first-party cookies, each a backup of the other
-  const ls = (() => { try { const s = w.localStorage; s.setItem('ts_t', 1); s.removeItem('ts_t'); return s; } catch (e) { return null; } })();
+  const ls = (() => { try { const s = w.localStorage; s.getItem('ts_t'); return s; } catch (e) { return null; } })();
   const lsGet = (k) => { try { return ls && ls.getItem(k); } catch (e) { return null; } };
   const lsSet = (k, v) => { try { if (ls) { if (v == null) ls.removeItem(k); else ls.setItem(k, v); } } catch (e) { /* full */ } };
   const ckGet = (k) => {
@@ -95,7 +95,18 @@
     }
     return '';
   };
+  // Cookieless: nothing is written in the browser, and no id leaves it; the server tells visits apart with a hash that
+  // changes every day. That is so where the site's configuration says it, until tidesight('consent', true), and anywhere after
+  // tidesight('consent', false). ts_ok keeps the visitor's choice, where there is something to remember.
+  let consent = lsGet('ts_ok') || ckGet('ts_ok');
+  const bare = () => consent === '0' || (!!cfg.cookieless && consent !== '1');
+  const keep = (k, v) => { if (!bare()) lsSet(k, v); };
+  const forget = () => ['ts_vid', 'ts_ses', 'ts_uid', 'ts_q', 'ts_form', 'ts_cfg_' + siteId, 'ts_ok'].forEach((k) => {
+    if (lsGet(k) !== null) lsSet(k);
+    if (ckGet(k) !== null) { if (ckDomain === null) ckDomain = findDomain(); ckWrite(k, '', 0, ckDomain); ckWrite(k, '', 0); }
+  }) || ['ts_uad', 'ts_fp', 'ts_ab', 'ts_snap'].forEach((k) => { try { w.sessionStorage.removeItem(k); } catch (e) { /* blocked */ } });
   const put = (k, v) => { // cookie + localStorage
+    if (bare()) return;
     try { if (ckDomain === null) ckDomain = findDomain(); ckWrite(k, enc(v), cfg.cookie_days * 86400, ckDomain); } catch (e) { /* blocked */ }
     lsSet(k, v);
   };
@@ -129,6 +140,7 @@
   let uid = lsGet('ts_uid') || undefined;
   const parseId = (s) => { const m = /^([\w-]{8,64})(?:\.(\d+))?$/.exec(s || ''); return m ? { id: m[1], t: +m[2] || 0 } : null; };
   const loadVisitor = () => {
+    if (bare()) { vis = {}; isNew = 0; idSrc = undefined; return; }
     const c = parseId(ckGet('ts_vid')), l = parseId(lsGet('ts_vid'));
     const cands = [[c, 'cookie'], [l, 'ls'], [parseId(ckGet('ts_svid')), 'server']].filter((x) => x[0])
       .sort((a, b) => (a[0].t || 9e15) - (b[0].t || 9e15));
@@ -138,7 +150,7 @@
   };
 
   // ---- sessions: ts_ses = id.start.last.number.pageviews (base 36), shared by tabs
-  let ses = null, dayFmt = null;
+  let ses = null, dayFmt = null, granted = ''; // granted: 'c-' for the visit in which consent came, which began without ids
   const parseSes = (s) => {
     const p = (s || '').split('.');
     return p.length === 5 && /^[\w-]{8,64}$/.test(p[0])
@@ -153,13 +165,14 @@
     try { return (dayFmt = dayFmt || new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone })).format(t); } catch (e) { return new Date(t).toDateString(); }
   };
   const touch = (isPv) => { // returns true when this activity starts a new session
-    const t = now(), s = readSes() || ses;
+    const t = now(), s = (!bare() && readSes()) || ses;
     const fresh = !s || t - s.last > cfg.session_timeout_min * 60000 || (cfg.split_session_at_midnight && day(s.last) !== day(t));
-    ses = fresh ? { id: rid(16), start: t, sn: s ? s.sn + 1 : 1, pn: 0 } : s;
+    ses = fresh ? { id: granted + rid(16), start: t, sn: s ? s.sn + 1 : 1, pn: 0 } : s;
+    if (fresh) granted = '';
     ses.last = t;
     if (isPv) ses.pn++;
     put('ts_ses', [ses.id, ses.start, ses.last, ses.sn, ses.pn].map((x, i) => (i ? x.toString(36) : x)).join('.'));
-    return fresh;
+    return fresh && !bare(); // without ids, the server is the one that knows
   };
 
   // ---- hooks for plugins
@@ -312,13 +325,13 @@
     timer = setTimeout(safe(() => { timer = 0; flush(); }), ms);
   };
   const envelope = (evs) => {
-    const sid = ses.id, env = {
+    const no = bare(), sid = no ? undefined : ses.id, env = {
       v: 1, site: siteId, vid: vis.id, vt: vis.t || undefined, sid, uid, sent: now(), lib: 'ts.js/' + VERSION,
       try: 0, drop: dropped || undefined,
       events: evs.map((e) => {
         const c = Object.assign({}, e);
         delete c._s;
-        if (e._s !== sid) c.sid = e._s;
+        if (!no && e._s !== sid) c.sid = e._s;
         return c;
       })
     };
@@ -397,20 +410,21 @@
       }))
       .then((r) => {
         const s = r.status;
-        if (r.ok && f !== form) { form = f; lsSet('ts_form', f ? now() + 864e5 : null); }
+        if (r.ok && f !== form) { form = f; keep('ts_form', f ? now() + 864e5 : null); }
         if ((s > 400 && s !== 413) || (s === 400 && f && env.try < 3)) store(env); // 400 to a form: a collector older than it
       }, () => store(env));
   };
 
   // Undelivered batches wait in localStorage (bounded) and are retried with backoff.
   let memQ = [], rTimer = 0;
-  const readQ = () => { try { return ls ? JSON.parse(lsGet('ts_q')) || [] : memQ; } catch (e) { return []; } };
+  const disk = () => ls && !bare();
+  const readQ = () => { try { return disk() ? JSON.parse(lsGet('ts_q')) || [] : memQ; } catch (e) { return []; } };
   const store = (env) => {
     if (++env.try > 10) { dropped++; return; }
     const q = readQ();
     q.push(env);
     while (q.length > 1 && (q.length > 50 || JSON.stringify(q).length > 4e5)) { q.shift(); dropped++; }
-    if (ls) lsSet('ts_q', JSON.stringify(q)); else memQ = q;
+    if (disk()) lsSet('ts_q', JSON.stringify(q)); else memQ = q;
     clearTimeout(rTimer);
     rTimer = setTimeout(safe(retry), Math.min(3e5, 1000 * 2 ** env.try));
   };
@@ -420,13 +434,14 @@
     const q = readQ();
     if (!q.length) return;
     const now5 = q.splice(0, 5);
-    if (ls) lsSet('ts_q', q.length ? JSON.stringify(q) : null); else memQ = q;
+    if (disk()) lsSet('ts_q', q.length ? JSON.stringify(q) : null); else memQ = q;
     now5.forEach((env) => { env.sent = now(); send(env); });
     if (q.length) { clearTimeout(rTimer); rTimer = setTimeout(safe(retry), 2000); }
   };
 
   // ---- client context
   let uad, uadReady = Promise.resolve();
+  const keepUad = () => { try { if (cfgLoaded && !bare() && uad && uad.fullVersionList) w.sessionStorage.setItem('ts_uad', JSON.stringify(uad)); } catch (e) { /* blocked */ } };
   const loadUad = () => {
     const u = nav.userAgentData;
     if (!u) return;
@@ -437,7 +452,7 @@
       uadReady = u.getHighEntropyValues(['platformVersion', 'model', 'architecture', 'bitness', 'fullVersionList',
         'formFactors', 'wow64', 'uaFullVersion']).then((v) => {
         uad = v;
-        try { w.sessionStorage.setItem('ts_uad', JSON.stringify(v)); } catch (e) { /* blocked */ }
+        keepUad();
       }, noop);
     }
   };
@@ -474,7 +489,8 @@
     pageUrl = lastUrl = loc.href;
     resetEngagement();
     const fresh = touch(1), canon = d.querySelector('link[rel=canonical]'), st = d.querySelector('meta[name="ts:status"]');
-    const ev = { t: 'pageview', url: pageUrl, title: text(dget('title')), ref: scrub(o.ref != null ? o.ref : text(dget('referrer'))), nav: o.nav || navType(), sn: ses.sn, pn: ses.pn };
+    const ev = { t: 'pageview', url: pageUrl, title: text(dget('title')), ref: scrub(o.ref != null ? o.ref : text(dget('referrer'))), nav: o.nav || navType() };
+    if (!bare()) { ev.sn = ses.sn; ev.pn = ses.pn; }
     if (fresh) ev.ns = 1;
     if (firstPv) {
       firstPv = 0;
@@ -572,7 +588,8 @@
     const o = cfg.opts[f], r = o && o.sample_rate != null ? o.sample_rate : 1, s = ses || readSes();
     return r >= 1 || (!!s && hash(s.id + ':' + f) / 4294967296 < r);
   };
-  const enabled = (f) => !!(cfg.features[f] && sampled(f));
+  // A recording belongs to a visit from its start: none without ids, nor in the visit in which they were allowed.
+  const enabled = (f) => !!(cfg.features[f] && sampled(f)) && !(f === 'replay' && (bare() || (ses && /^c-/.test(ses.id))));
   const wanted = (n) => !PLUGINS[n] || PLUGINS[n].some(enabled);
   const initPlugin = (n) => { // after the first pageview (its page id), so never on an excluded page
     if (inited[n] || !started || silent || (!pageSent && cfg.features.pageviews) || !wanted(n)) return;
@@ -596,7 +613,7 @@
     const m = Math.floor(now() / 6e4);
     if (m !== chunkMinute) { chunkMinute = m; chunkCount = 0; }
     if (++chunkCount > MAX_CHUNKS_PER_MINUTE) return;
-    const to = at('chunk') + '&k=' + kind + '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id) +
+    const to = at('chunk') + '&k=' + kind + (bare() ? '' : '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id)) +
       '&pid=' + enc(pid) + '&seq=' + seq + '&ts=' + t0 + '&url=' + enc(cut(scrub(pageUrl), 1000)) + (extra || '');
     if (beacon && unloadSend(to, form ? asForm(body) : body)) return;
     if (w.fetch) Promise.resolve(form ? wrap(body) : body).then((b) => fetch(to, { method: 'POST', body: b, credentials: 'omit', referrerPolicy: 'origin' })).catch(noop);
@@ -609,7 +626,8 @@
     opt: (f, k, def) => { const o = cfg.opts[f]; return o && o[k] != null ? o[k] : def; },
     send: (t, data, fast) => enqueue(Object.assign({ t }, data), fast),
     pid: () => pid,
-    sid: () => ses && ses.id,
+    sid: () => (bare() ? null : ses && ses.id),
+    tab: () => { if (!bare()) return w.sessionStorage; }, // where a plugin may note what it did in this tab; undefined: nowhere
     vid: () => vis && vis.id,
     url: () => pageUrl,
     early: () => {
@@ -644,7 +662,7 @@
       cfg = merge(c);
       cfgLoaded = 1;
       dayFmt = null;
-      lsSet('ts_cfg_' + siteId, JSON.stringify({ at: now(), c }));
+      if (consent === '1' || !cfg.cookieless) { keep('ts_cfg_' + siteId, JSON.stringify({ at: now(), c })); keepUad(); } else forget();
       if (started) loadPlugins(); else start();
     },
     _plugin: (n, fn) => {
@@ -657,12 +675,29 @@
     identify: (id, traits) => {
       if (id == null || id === '') return;
       flush();
-      lsSet('ts_uid', uid = str(id, 200));
+      uid = str(id, 200);
+      keep('ts_uid', uid);
       enqueue({ t: 'identify', uid, traits: props(traits) });
     },
     reset: () => { flush(); uid = undefined; lsSet('ts_uid'); },
     search: (q, n, cat) => enqueue({ t: 'search', q: str(q, 200), n, cat }),
     status: (st) => enqueue({ t: 'status', st }),
+    consent: (yes) => { // true: ids may be kept in this browser; false: they go, and visits are counted without them
+      const to = yes === false ? '0' : '1', was = bare();
+      if (to === consent) return;
+      flush();
+      if (to === '0') { forget(); uid = undefined; }
+      consent = to;
+      if (to === '1' || !cfg.cookieless) { lsSet('ts_ok', to); try { if (ckDomain === null) ckDomain = findDomain(); ckWrite('ts_ok', to, cfg.cookie_days * 86400, ckDomain); } catch (e) { /* blocked */ } }
+      if (was === bare()) return;
+      loadVisitor();
+      if (was) { // from now on with ids: what follows belongs to the visit so far (docs/protocol.md)
+        if (!readSes()) { ses = null; granted = pageSent ? 'c-' : ''; }
+        keep('ts_uid', uid);
+        enqueue({ t: 'consent' }, 1);
+      }
+      loadPlugins();
+    },
     ignore: (off) => { silent = off !== false; lsSet('ts_ignore', silent ? 1 : null); },
     flush: () => flush()
   };

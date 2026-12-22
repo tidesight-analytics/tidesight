@@ -299,6 +299,53 @@ test('Do Not Track is honoured when the site asks for it', async ({ page, reques
   expect(posts).toEqual([]);
 });
 
+// What the browser holds of the tracker, wherever it could hold something.
+const traces = (page, context) => page.evaluate(() => [...Object.keys(localStorage), ...Object.keys(sessionStorage)])
+  .then(async (keys) => [...keys, ...(await context.cookies()).map((c) => c.name)].filter((k) => k.startsWith('ts_')));
+
+test('cookieless: nothing is kept in the browser and no id is sent, until consent', async ({ page, context, request }) => {
+  const tag = 'bare' + Date.now();
+  await page.goto('/index.html?site=bare&tag=' + tag);
+  const mine = (h) => h.filter((x) => String(x.data.url).includes(tag));
+  await page.click('#track');
+  let hits = await waitForHits(request, { site: 'bare' }, (h) => ofType(mine(h), 'event').length === 1);
+  await page.reload();
+  await page.mouse.move(50, 60);
+  hits = mine(await waitForHits(request, { site: 'bare' }, (h) => ofType(mine(h), 'pageview').length === 2 && ofType(mine(h), 'adblock').length));
+  for (const h of hits) {
+    expect([h.visitor_id, h.session_id], h.type).toEqual([null, null]);
+    for (const k of ['ns', 'sn', 'pn', 'new', 'idsrc']) expect(h.data[k], h.type + ' ' + k).toBeUndefined();
+  }
+  expect(await traces(page, context)).toEqual([]);
+
+  await page.evaluate(() => tidesight('consent', true));
+  const vid = await visitorId(page);
+  hits = await waitForHits(request, { vid }, (h) => ofType(h, 'consent').length === 1);
+  expect(hits[0].session_id).toMatch(/^c-/); // goes on with the visit that began without ids
+  await page.goto('/index.html?site=bare&tag=' + tag + '&again');
+  hits = await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 1);
+  expect(ofType(hits, 'pageview')[0].session_id).toBe(ofType(hits, 'consent')[0].session_id);
+
+  await page.evaluate(() => tidesight('consent', false));
+  expect(await traces(page, context)).toEqual([]);
+  await page.evaluate(() => tidesight('track', 'after'));
+  hits = await waitForHits(request, { site: 'bare' }, (h) => named(mine(h), 'after').length === 1);
+  expect(named(mine(hits), 'after')[0].visitor_id).toBeNull();
+});
+
+test('consent refused on a site with cookies: the ids go, the visits still count', async ({ page, context, request }) => {
+  await page.goto('/index.html');
+  const vid = await visitorId(page);
+  await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 1);
+  await page.evaluate(() => tidesight('consent', false));
+  expect([...new Set(await traces(page, context))]).toEqual(['ts_ok']); // the choice itself
+  const tag = 'refused' + Date.now();
+  await page.goto('/index.html?tag=' + tag);
+  const hits = await waitForHits(request, { site: 'example' }, (h) => h.some((x) => x.type === 'pageview' && String(x.data.url).includes(tag)));
+  expect(hits.find((x) => String(x.data.url).includes(tag)).visitor_id).toBeNull();
+  expect([...new Set(await traces(page, context))]).toEqual(['ts_ok']);
+});
+
 test('the server cookie restores the visitor id', async ({ page, context, request }) => {
   await page.goto('/index.html?site=scookie');
   const vid = await visitorId(page);

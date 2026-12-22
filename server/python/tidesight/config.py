@@ -84,6 +84,7 @@ PRIVACY_DEFAULTS: Dict[str, Any] = {
     "honour_dnt": False,
     "honour_gpc": False,
     "drop_fingerprint": False,
+    "cookieless": False,
 }
 
 RETENTION_DEFAULTS: Dict[str, Any] = {
@@ -522,7 +523,7 @@ class Config:
         privacy = dict(self.privacy)
         privacy.update(d_privacy)
         privacy.update(s_privacy)
-        if privacy.get("drop_fingerprint"):
+        if privacy.get("drop_fingerprint") or privacy.get("cookieless"):
             for f in ("fingerprint", "canvas_fingerprint", "webgl_fingerprint", "audio_fingerprint",
                       "font_fingerprint"):
                 features[f] = False
@@ -600,6 +601,7 @@ class Config:
             "download_extensions": s["download_extensions"],
             "dnt": bool(site.privacy.get("honour_dnt")),
             "gpc": bool(site.privacy.get("honour_gpc")),
+            "cookieless": bool(site.privacy.get("cookieless")),
             "max_kb": self.server["max_payload_kb"],  # the tracker keeps each request under this size
         }
         digest = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("utf-8")).hexdigest()[:12]

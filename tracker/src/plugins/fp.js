@@ -172,7 +172,7 @@ register('fp', (api) => {
     if (fp) { const all = JSON.stringify([out.c, out.gl, out.au, out.fo, out.x]); out.h = H(all) + H('.' + all); }
     const key = api.sid() + '.' + H(JSON.stringify(out));
     let ss = null;
-    try { ss = w.sessionStorage; if (ss.getItem('ts_fp') === key) return; } catch (e) { /* storage blocked */ }
+    try { ss = api.tab(); if (ss && ss.getItem('ts_fp') === key) return; } catch (e) { /* storage blocked */ }
     out.ms = Math.round(ms);
     api.send('fp', out);
     try { if (ss) ss.setItem('ts_fp', key); } catch (e) { /* storage blocked */ }

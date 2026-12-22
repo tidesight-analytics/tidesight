@@ -110,6 +110,14 @@ privacy.honour_dnt = true
 features.fingerprint = false
 features.bot_signals = false
 
+[sites.bare]
+origins = ["http://127.0.0.1:8788"]
+privacy.cookieless = true
+features.adblock = true
+features.mouse_moves = true
+features.dom_snapshots = true
+features.replay = true
+
 [sites.scookie]
 origins = ["http://127.0.0.1:8788"]
 server_cookie_domain = "127.0.0.1"
