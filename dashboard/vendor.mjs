@@ -51,7 +51,28 @@ function project(lon, lat) {
   const y = t * (A1 + A2 * t2 + t6 * (A3 + A4 * t2));
   return [Math.round((x + XMAX) * SCALE * 10) / 10, Math.round((YMAX - y) * SCALE * 10) / 10];
 }
-function ring(coords) {
+// A ring that crosses the 180th meridian (Russia, Fiji) is cut there, one piece for each side of the map: drawn as it
+// is, its outline would run across the whole map and back, as a band. Each piece is closed along the map's edge.
+function cut(coords) {
+  const pieces = [[]];
+  coords.slice(0, -1).forEach((a, i) => {
+    const b = coords[i + 1];
+    pieces[pieces.length - 1].push(a);
+    if (Math.abs(a[0] - b[0]) <= 180 || (a[1] < -89 && b[1] < -89)) return; // (the South Pole is a line of its own)
+    const side = Math.sign(a[0]), run = 360 - Math.abs(a[0] - b[0]);
+    const lat = run ? a[1] + ((b[1] - a[1]) * (180 - Math.abs(a[0]))) / run : a[1];
+    pieces[pieces.length - 1].push([180 * side, lat]);
+    pieces.push([[-180 * side, lat]]);
+  });
+  if (pieces.length === 1) return [coords];
+  pieces[0] = pieces.pop().concat(pieces[0]); // the ring starts in the middle of a piece
+  return pieces.map((piece) => {
+    const [lon, from] = piece[piece.length - 1], to = piece[0][1], n = Math.ceil(Math.abs(to - from));
+    for (let i = 1; i <= n; i++) piece.push([lon, from + ((to - from) * i) / n]); // the edge of the map is a curve
+    return piece;
+  });
+}
+function outline(coords) {
   let d = '', last = '';
   for (const [lon, lat] of coords) {
     const [x, y] = project(lon, lat);
@@ -69,7 +90,7 @@ for (const f of geo.features) {
   const key = id || (f.properties.name === 'Kosovo' ? 'XK' : null);
   if (!key) continue;
   const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
-  const d = polys.map((poly) => poly.map(ring).join('')).join('');
+  const d = polys.map((poly) => poly.flatMap(cut).map(outline).join('')).join('');
   result.countries[key] = { n: f.properties.name, d };
 }
 writeFileSync(join(out, 'world.json'), JSON.stringify(result));

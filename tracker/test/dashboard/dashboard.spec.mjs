@@ -387,6 +387,21 @@ test('properties: add one, change its settings and goals, delete it', async ({ p
   await expect(page.locator('.notice.warn', { hasText: id })).toBeVisible();
 });
 
+test('no country is drawn across the whole map', async ({ page }) => {
+  await open(page, '#/geo');
+  await expect(page.locator('.map svg path').first()).toBeAttached();
+  // Russia and Fiji lie on both sides of the 180th meridian: an outline that is not cut there is a band over the map.
+  // (Antarctica's edge along the South Pole does cross it.)
+  const wide = await page.evaluate(async () => {
+    const world = await (await fetch('vendor/world.json')).json();
+    return Object.entries(world.countries).filter(([cc, c]) => cc !== 'AQ' && c.d.split('Z').filter(Boolean).some((ring) => {
+      const xs = ring.slice(1).split('L').map((pt) => Number(pt.split(',')[0]));
+      return xs.some((x, i) => Math.abs(x - xs[(i + 1) % xs.length]) > 150);
+    })).map(([cc]) => cc);
+  });
+  expect(wide).toEqual([]);
+});
+
 test('segments: save the filters, apply them again', async ({ page }) => {
   const n = String(Date.now() % 1000000); // segments outlive a run: a fresh name and filters each time
   const name = 'Mobile visits ' + n;
