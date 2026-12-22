@@ -3,9 +3,17 @@ import { send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { state } from '../state.js';
-import { confirm, toast } from '../ui.js';
+import { confirm, poll, redraw, redrawAfter, toast } from '../ui.js';
 
 export async function render(root, ctx) {
+  let again = false; // the page is shown: from now on a failure must not take a card away
+  const draw = (into) => content(into, ctx, again, () => redrawAfter(root, draw), () => redraw(root, draw));
+  await draw(root);
+  again = true;
+}
+
+// `refresh` draws the page again after a change; `retry` does it too, but fails when the server does not answer.
+async function content(root, ctx, again, refresh, retry) {
   const st = await ctx.rawApi('status', {});
   const files = card({ title: 'Storage', span: 6 });
   table(files.body, [{ key: 'name', label: 'Database' }, { key: 'mb', label: 'Size', num: true, format: (v) => v + ' MB' }],
@@ -51,11 +59,8 @@ export async function render(root, ctx) {
   if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, root.firstChild);
   if (state.me && state.me.admin && state.me.auth !== 'none') {
     let up = null;
-    try { up = await ctx.rawApi('update'); } catch (e) { /* not available: no card */ }
-    if (up) {
-      const refresh = () => { root.replaceChildren(); render(root, ctx); };
-      root.insertBefore(updateCard(up, refresh, () => ctx.rawApi('update')).root, root.firstChild);
-    }
+    try { up = await ctx.rawApi('update'); } catch (e) { if (again && e.status !== 403 && e.status !== 404) throw e; /* else not available: no card */ }
+    if (up) root.insertBefore(updateCard(up, refresh, retry, () => ctx.rawApi('update')).root, root.firstChild);
   }
 }
 
@@ -127,7 +132,7 @@ function checkNow(refresh) {
 // Updates: the latest release (looked for once a day by jobs.py cron), and installing it in place. The install runs in
 // a process of its own, started when an admin asks (else by the next scheduled job run), never in the web request; the
 // previous code is kept for a rollback.
-function updateCard(up, refresh, fetchState) {
+function updateCard(up, refresh, retry, fetchState) {
   const c = card({ title: 'Updates', span: 12 });
   // A notice: its text, then its buttons, apart on the right.
   const say = (cls, iconName, ...parts) => {
@@ -166,14 +171,8 @@ function updateCard(up, refresh, fetchState) {
         ' (if it does not start, the next scheduled job run installs it, within a few minutes).', button('Cancel', () => send('DELETE', 'update')));
     }
     // Look again while it waits or installs, as long as this card is shown, and show how it went.
-    let tries = 0;
-    const again = () => setTimeout(async () => {
-      if (!c.root.isConnected) return;
-      let now = null;
-      try { now = await fetchState(); } catch (e) { /* the server may be switching to the new code: look again */ }
-      if (settled(now, up) || ++tries > 300) refresh(); else again();
-    }, 4000);
-    again();
+    // The server may be switching to the new code: a call that fails is made again.
+    poll(c.root, 4000, async () => { if (settled(await fetchState(), up)) await retry(); });
   } else if (up.available) {
     const notes = up.release_url ? el('a', { href: up.release_url, rel: 'noopener', text: 'What is new' }) : null;
     const go = el('button', { type: 'button', class: 'btn primary small', text: 'Update to ' + up.latest, disabled: up.git || null });

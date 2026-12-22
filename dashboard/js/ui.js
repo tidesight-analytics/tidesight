@@ -276,6 +276,36 @@ export function debounce(fn, ms = 250) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+// Call `fn` every `ms` for as long as `node` is on the page and the page is ready (main.js: not signed out). One timer,
+// never two calls at once; hidden pages wait; a call that fails is made again at the next turn. `fn` ends it by
+// answering false. Returns the function that stops it.
+export function poll(node, ms, fn) {
+  let timer = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  const turn = async () => {
+    if (!node.isConnected || document.body.dataset.shell !== 'ready') { timer = null; return; }
+    const mine = timer;
+    let more = true;
+    if (document.visibilityState === 'visible') try { more = (await fn()) !== false; } catch (e) { /* at the next turn */ }
+    if (timer === mine) timer = more ? setTimeout(turn, ms) : null; // not stopped meanwhile
+  };
+  timer = setTimeout(turn, ms);
+  return stop;
+}
+
+// Draw a page again: `draw(into)` makes the new content first, which then replaces what `root` shows. A failure (the
+// promise is rejected) leaves the page as it was, never blank.
+export async function redraw(root, draw) {
+  const fresh = el('div');
+  await draw(fresh);
+  root.replaceChildren(...fresh.childNodes);
+}
+
+// The same after a change that went through: a failure to read the page again is said, not thrown.
+export const redrawAfter = (root, draw) => redraw(root, draw).catch(() => {
+  toast('Done, but this page could not be read again. Reload it to see the change.', { kind: 'error' });
+});
+
 // A list of short texts edited as chips (domains, paths): Enter or comma adds, Backspace removes the last.
 export function tagInput(values, { placeholder = '', validate, normalize, onChange, disabled } = {}) {
   let items = [...values];

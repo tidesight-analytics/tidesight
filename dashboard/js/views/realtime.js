@@ -1,11 +1,9 @@
 // Realtime: who is on the site right now (raw hits of the last minutes, refreshed every 10 seconds).
 import { barList, card, columnChart, el, table } from '../charts.js';
 import * as fmt from '../fmt.js';
-
-let timer = null;
+import { poll } from '../ui.js';
 
 export async function render(root, ctx) {
-  clearInterval(timer);
   const now = card({ title: 'Visitors right now', span: 4 });
   const chart = card({ title: 'Pageviews per minute', span: 8, tableToggle: true });
   const pages = card({ title: 'Active pages', span: 6 });
@@ -38,8 +36,5 @@ export async function render(root, ctx) {
     }
   };
   await draw();
-  timer = setInterval(() => {
-    if (!location.hash.startsWith('#/realtime')) { clearInterval(timer); return; }
-    if (document.visibilityState === 'visible') draw().catch(() => {});
-  }, 10000);
+  poll(root, 10000, draw);
 }

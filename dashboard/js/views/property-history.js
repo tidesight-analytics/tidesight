@@ -5,7 +5,7 @@ import { send, upload } from '../api.js';
 import { card, el, icon } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { hrefFor } from '../state.js';
-import { confirm, copyText, field, toast } from '../ui.js';
+import { confirm, copyText, field, poll, toast } from '../ui.js';
 
 const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 const step = (title, ...body) => el('li', {}, el('b', { text: title }), ...body.map((b) => (typeof b === 'string' ? el('p', { text: b }) : b)));
@@ -29,7 +29,7 @@ export async function historyImports(root, ctx, p) {
       : 'They fill the days before Tidesight’s own data starts.') + ' Importing the same days again replaces them.' }));
   const table = el('div');
   list.body.appendChild(table);
-  let timer = null;
+  let stop = () => {};
   const draw = () => {
     table.replaceChildren();
     if (!info.jobs.length) { table.appendChild(el('div', { class: 'empty small', text: 'Nothing imported yet.' })); return; }
@@ -55,13 +55,10 @@ export async function historyImports(root, ctx, p) {
     }
     table.appendChild(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
       el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody));
-    clearTimeout(timer);
+    stop();
     if (info.jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
       table.appendChild(el('p', { class: 'note', text: 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));
-      timer = setTimeout(async () => {
-        if (!document.body.contains(table)) return;
-        try { info = await ctx.rawApi('history', { site: p.id }); draw(); } catch (e) { /* next time */ }
-      }, 15000);
+      stop = poll(table, 15000, async () => { info = await ctx.rawApi('history', { site: p.id }); draw(); });
     }
   };
   draw();
