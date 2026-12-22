@@ -1,0 +1,200 @@
+<?php
+/** Views per post: a sortable column in the lists, a counter and a list of popular posts for the website. */
+
+namespace Tidesight\WP;
+
+final class Posts
+{
+    const META = '_tidesight_views'; // pageviews in the last 30 days, brought up to date by sync()
+
+    public static function start(): void
+    {
+        add_action('admin_init', function () {
+            if (!Store::get('column') || !current_user_can('tidesight_view')) {
+                return;
+            }
+            foreach (get_post_types(['public' => true]) as $type) {
+                if ($type !== 'attachment') {
+                    add_filter("manage_{$type}_posts_columns", [self::class, 'column']);
+                    add_action("manage_{$type}_posts_custom_column", [self::class, 'cell'], 10, 2);
+                    add_filter("manage_edit-{$type}_sortable_columns", function (array $c): array {
+                        return $c + ['tidesight' => ['tidesight', true]];
+                    });
+                }
+            }
+            add_action('pre_get_posts', [self::class, 'sort']);
+            add_action('load-edit.php', function () {
+                self::sync(2);
+            });
+        });
+    }
+
+    public static function path(\WP_Post $post): string
+    {
+        return (string)(wp_parse_url((string)get_permalink($post), PHP_URL_PATH) ?: '/');
+    }
+
+    public static function column(array $columns): array
+    {
+        $new = [];
+        foreach ($columns as $k => $v) {
+            if ($k === 'date') {
+                $new['tidesight'] = '<span title="' . esc_attr__('Views in the last 30 days', 'tidesight') . '">' . esc_html__('Views', 'tidesight') . '</span>';
+            }
+            $new[$k] = $v;
+        }
+        return $new + ['tidesight' => esc_html__('Views', 'tidesight')];
+    }
+
+    public static function cell(string $column, int $id): void
+    {
+        if ($column !== 'tidesight') {
+            return;
+        }
+        $post = get_post($id);
+        if (!$post || $post->post_status !== 'publish') {
+            echo '—';
+            return;
+        }
+        $filters = wp_json_encode([['dim' => 'page', 'op' => 'is', 'values' => [self::path($post)]]], JSON_UNESCAPED_SLASHES);
+        printf('<a href="%s">%s</a>', esc_url(Page::url('pages?site=' . rawurlencode((string)Store::get('site')) . '&period=30d&filters=' . rawurlencode($filters))), esc_html(number_format_i18n((int)get_post_meta($id, self::META, true))));
+    }
+
+    public static function sort(\WP_Query $q): void
+    {
+        if (is_admin() && $q->is_main_query() && $q->get('orderby') === 'tidesight') {
+            // Posts nobody saw have no number: they come as zero, not left out.
+            $q->set('meta_query', ['relation' => 'OR', 'tidesight' => ['key' => self::META, 'compare' => 'EXISTS', 'type' => 'NUMERIC'], ['key' => self::META, 'compare' => 'NOT EXISTS']]);
+            $q->set('orderby', ['tidesight' => $q->get('order') ?: 'DESC', 'date' => 'DESC']);
+        }
+    }
+
+    /** Copies each post's views from Tidesight to WordPress, at most every 15 minutes, for about $seconds. */
+    public static function sync(float $seconds): void
+    {
+        if (!Stats::ready() || get_transient('tidesight_synced')) {
+            return;
+        }
+        set_transient('tidesight_synced', 1, 15 * MINUTE_IN_SECONDS);
+        $until = microtime(true) + $seconds;
+        $known = get_option('tidesight_paths');
+        $known = is_array($known) ? $known : [];
+        $views = [];
+        $learnt = false;
+        for ($offset = 0; $offset < 10000; $offset += 1000) {
+            $page = Stats::about('breakdown', 30, ['dim' => 'page', 'sort' => 'pageviews', 'dir' => 'desc', 'limit' => 1000, 'offset' => $offset]);
+            $rows = $page['rows'] ?? [];
+            foreach ($rows as $r) {
+                $path = rawurldecode((string)$r['value']);
+                if (!isset($known[$path])) {
+                    if (microtime(true) > $until) {
+                        delete_transient('tidesight_synced'); // the rest next time
+                        break 2;
+                    }
+                    $known[$path] = url_to_postid(home_url(self::under($path)));
+                    $learnt = true;
+                }
+                if ($known[$path] > 0) {
+                    $views[$known[$path]] = ($views[$known[$path]] ?? 0) + (int)$r['pageviews'];
+                }
+            }
+            if (count($rows) < 1000) {
+                break;
+            }
+        }
+        if ($learnt) {
+            update_option('tidesight_paths', array_slice($known, -20000, null, true), false);
+        }
+        global $wpdb;
+        $now = [];
+        foreach ($wpdb->get_results($wpdb->prepare("SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s", self::META)) as $m) { // phpcs:ignore WordPress.DB
+            $now[(int)$m->post_id] = (int)$m->meta_value;
+        }
+        foreach ($views as $id => $n) {
+            if (($now[$id] ?? null) !== $n) {
+                update_post_meta($id, self::META, $n);
+            }
+        }
+        foreach (array_diff_key($now, $views) as $id => $n) {
+            delete_post_meta($id, self::META);
+        }
+    }
+
+    /** The path without the folder WordPress is in, which home_url() puts back. */
+    private static function under(string $path): string
+    {
+        $base = rtrim((string)wp_parse_url(home_url('/'), PHP_URL_PATH), '/');
+        return $base !== '' && strncmp($path, $base . '/', strlen($base) + 1) === 0 ? substr($path, strlen($base)) : $path;
+    }
+
+    /** A post has a new address (0: they all do): what was learnt about its paths is out of date. */
+    public static function moved(int $id = 0): void
+    {
+        $known = get_option('tidesight_paths');
+        if ($id === 0 || !is_array($known)) {
+            delete_option('tidesight_paths');
+            return;
+        }
+        unset($known[rawurldecode(self::path(get_post($id)))]);
+        update_option('tidesight_paths', array_filter($known, function ($to) use ($id) {
+            return $to !== $id;
+        }), false);
+    }
+
+    // -- on the website ----------------------------------------------------------------------------------------------
+
+    public static function blocks(): void
+    {
+        add_shortcode('tidesight_views', [self::class, 'views']);
+        add_shortcode('tidesight_popular', [self::class, 'popular']);
+        add_action('permalink_structure_changed', function () {
+            self::moved();
+        });
+        add_action('post_updated', function (int $id, \WP_Post $after, \WP_Post $before) {
+            if ($after->post_name !== $before->post_name || $after->post_status !== $before->post_status) {
+                self::moved($id);
+            }
+        }, 10, 3);
+        register_block_type('tidesight/popular', [
+            'api_version' => 3, 'title' => __('Popular posts', 'tidesight'), 'category' => 'widgets', 'icon' => 'chart-bar',
+            'description' => __('The posts your visitors read most in the last 30 days.', 'tidesight'),
+            'attributes' => ['count' => ['type' => 'integer', 'default' => 5], 'views' => ['type' => 'boolean', 'default' => false], 'type' => ['type' => 'string', 'default' => 'post']],
+            'supports' => ['html' => false, 'align' => true, 'color' => true, 'typography' => ['fontSize' => true], 'spacing' => ['margin' => true, 'padding' => true]],
+            'editor_script_handles' => ['tidesight-block'],
+            'render_callback' => function (array $a): string {
+                $list = self::popular(['count' => $a['count'], 'views' => $a['views'] ? 'yes' : 'no', 'type' => $a['type']]);
+                return $list === '' ? '' : '<div ' . get_block_wrapper_attributes() . '>' . $list . '</div>';
+            },
+        ]);
+    }
+
+    public static function editor(): void
+    {
+        if (is_admin()) {
+            wp_register_script('tidesight-block', plugins_url('assets/block.js', TIDESIGHT_FILE), ['wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-server-side-render', 'wp-i18n'], Store::version(), true);
+        }
+    }
+
+    /** [tidesight_views]: this post's views in the last 30 days. */
+    public static function views($attributes): string
+    {
+        $a = shortcode_atts(['id' => get_the_ID()], $attributes, 'tidesight_views');
+        return '<span class="tidesight-views">' . esc_html(number_format_i18n((int)get_post_meta((int)$a['id'], self::META, true))) . '</span>';
+    }
+
+    /** [tidesight_popular count="5" type="post" views="yes"]: the most read posts of the last 30 days. */
+    public static function popular($attributes): string
+    {
+        $a = shortcode_atts(['count' => 5, 'type' => 'post', 'views' => 'no'], $attributes, 'tidesight_popular');
+        $types = array_values(array_filter(array_map('trim', explode(',', (string)$a['type'])), 'is_post_type_viewable'));
+        $posts = $types ? get_posts(['post_type' => $types, 'numberposts' => max(1, min(50, (int)$a['count'])), 'meta_key' => self::META, 'orderby' => 'meta_value_num', // phpcs:ignore WordPress.DB
+            'order' => 'DESC', 'has_password' => false]) : [];
+        $out = '';
+        foreach ($posts as $p) {
+            $n = (int)get_post_meta($p->ID, self::META, true);
+            $out .= '<li><a href="' . esc_url((string)get_permalink($p)) . '">' . esc_html(get_the_title($p)) . '</a>'
+                . ($a['views'] === 'yes' ? ' <span class="tidesight-views">' . esc_html(number_format_i18n($n)) . '</span>' : '') . '</li>';
+        }
+        return $out === '' ? '' : '<ol class="tidesight-popular">' . $out . '</ol>';
+    }
+}

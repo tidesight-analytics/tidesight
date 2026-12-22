@@ -1,0 +1,14 @@
+/* The dashboard inside wp-admin. WordPress's dark menu is right next to it and says where one is: the dashboard's own
+   column is light, narrower, and has no name on it. */
+.in-wordpress { --rail: 204px; }
+.in-wordpress body { background-image: none; }
+.in-wordpress .shell { background: none; }
+.in-wordpress .rail { --deep-ink: var(--ink); --deep-muted: var(--muted); --foam: var(--s1); background: var(--surface); border-right: 1px solid var(--border); padding: 14px 10px 14px; }
+.in-wordpress .brand, .in-wordpress #rail-user { display: none; }
+.in-wordpress .rail-foot { justify-content: space-between; }
+.in-wordpress .site-btn { background: none; border-color: var(--border); }
+.in-wordpress .site-btn:hover, .in-wordpress .nav a:hover, .in-wordpress .theme-btn:hover { background: var(--hover); }
+.in-wordpress .nav a[aria-current="page"] { background: var(--hover); font-weight: 600; }
+.in-wordpress .theme-btn { border-color: var(--border); }
+.in-wordpress .main { padding: 18px 26px 48px; }
+@media (max-width: 880px) { .in-wordpress .rail { padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--border); } .in-wordpress .main { padding: 14px 14px 40px; } }

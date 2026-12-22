@@ -1,0 +1,129 @@
+<?php
+/** Tidesight itself, called from WordPress: its API, and its jobs. */
+
+namespace Tidesight\WP;
+
+use Tidesight\App\Engine;
+
+final class Stats
+{
+    /** @var WebApp|null */
+    private static $app = null;
+    /** @var string */
+    private static $of = '';
+
+    public static function engine(): void
+    {
+        require_once dirname(TIDESIGHT_FILE) . '/Engine.php';
+    }
+
+    /** What this host's PHP lacks, in words. Empty: nothing. */
+    public static function missing(): array
+    {
+        self::engine();
+        return Engine::missing();
+    }
+
+    public static function ready(): bool
+    {
+        return Store::get('site') !== '' && is_file(Store::config()) && !self::missing();
+    }
+
+    /** Calls $work with Tidesight loaded. What goes wrong is logged, shown in Site Health, and answered with null. */
+    public static function run(callable $work)
+    {
+        self::engine();
+        try {
+            Engine::load(dirname(TIDESIGHT_FILE));
+            return Engine::run($work);
+        } catch (\Throwable $e) {
+            $text = get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine();
+            error_log('Tidesight: ' . $text);
+            set_transient('tidesight_error', ['at' => time(), 'text' => $text], WEEK_IN_SECONDS);
+            return null;
+        }
+    }
+
+    /**
+     * One request to Tidesight's API for $user: [status, headers, body as an iterable of strings], or null. To call inside
+     * run(), as long as the body is being read.
+     */
+    public static function request(string $method, string $endpoint, string $query, ?string $body, string $user, bool $admin, string $type = 'application/json'): array
+    {
+        $config = Store::config();
+        if (self::$app === null || self::$of !== $config) {
+            Engine::modules(['tidesight.wsgi']);
+            self::$app = Engine::app($config, WebApp::class);
+            self::$of = $config;
+        }
+        self::$app->who = $user;
+        self::$app->manages = $admin;
+        $server = ['HTTP_X_TIDESIGHT' => '1', 'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => $type,
+            'REMOTE_ADDR' => (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 'SERVER_NAME' => 'wordpress', 'SERVER_PORT' => is_ssl() ? '443' : '80',
+            'HTTP_HOST' => (string)wp_parse_url(home_url(), PHP_URL_HOST), 'HTTPS' => is_ssl() ? 'on' : ''];
+        if ($body === null && isset($_SERVER['CONTENT_LENGTH'])) {
+            $server['CONTENT_LENGTH'] = (string)$_SERVER['CONTENT_LENGTH'];
+        }
+        $answer = Engine::ask(self::$app, $method, '/dashboard/api/' . $endpoint, $query, $server, $body);
+        if ($method !== 'GET' && $answer[0] < 400) {
+            Engine::resolve($config, Engine::json($config)); // a property changed: the tracker hears of it
+        }
+        return $answer;
+    }
+
+    /** The API for the plugin itself: the decoded answer, or null (also when it refuses: self::$refused says why). */
+    public static function ask(string $method, string $endpoint, array $params = [], ?array $body = null): ?array
+    {
+        self::$refused = '';
+        return self::run(function () use ($method, $endpoint, $params, $body) {
+            $query = [];
+            foreach ($params as $k => $v) {
+                $query[] = rawurlencode($k) . '=' . rawurlencode(is_array($v) ? (string)wp_json_encode($v) : (string)$v);
+            }
+            list($status, , $chunks) = self::request($method, $endpoint, implode('&', $query), $body === null ? '' : (string)wp_json_encode($body), 'WordPress', true);
+            $text = '';
+            foreach ($chunks as $c) {
+                $text .= $c;
+            }
+            $data = json_decode($text, true);
+            if ($status >= 400) {
+                self::$refused = is_array($data) && isset($data['error']) ? (string)$data['error'] : 'HTTP ' . $status;
+                return null;
+            }
+            return is_array($data) ? $data : null;
+        });
+    }
+
+    /** @var string */
+    public static $refused = '';
+
+    /** A question about this website's property, for the last $days days. */
+    public static function about(string $endpoint, int $days = 30, array $params = []): ?array
+    {
+        $today = current_datetime();
+        return self::ask('GET', $endpoint, $params + ['site' => Store::get('site'), 'to' => $today->format('Y-m-d'),
+            'from' => $today->modify('-' . max(0, $days - 1) . ' days')->format('Y-m-d')]);
+    }
+
+    /** What the jobs do, for about $seconds, if it is time; once the answer has gone where PHP can do that. */
+    public static function work(float $seconds = 0): ?array
+    {
+        self::engine();
+        if ($seconds <= 0) {
+            $door = Setup::api(true);
+            Engine::later(Store::data(), 'jobs', 60, $door . 'jobs', false, function (float $s) {
+                self::work($s);
+            });
+            return null;
+        }
+        return self::run(function () use ($seconds) {
+            return Engine::work(Store::config(), $seconds, Engine::json(Store::config()));
+        });
+    }
+
+    /** When the jobs last ran (a time), or 0. */
+    public static function worked(): int
+    {
+        return (int)@filemtime(Store::data() . '/.jobs-last');
+    }
+}

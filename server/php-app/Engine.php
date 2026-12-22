@@ -145,6 +145,28 @@ final class Engine
     const FROM_SERVER = ['CONTENT_TYPE', 'CONTENT_LENGTH', 'REMOTE_ADDR', 'SERVER_NAME', 'SERVER_PORT', 'SERVER_PROTOCOL', 'SCRIPT_NAME',
         'DOCUMENT_ROOT', 'SCRIPT_FILENAME', 'HTTPS'];
 
+    /** The resolved configuration that goes with $config. Its name changes with the folder: a site that moved makes its own. */
+    public static function json(string $config, string $folder = ''): string
+    {
+        return ($folder !== '' ? $folder : dirname($config)) . '/tidesight-' . substr(md5(str_replace('\\', '/', $config)), 0, 8) . '.json';
+    }
+
+    /** One of the tracker's requests (/collect, /chunk, /p.gif, /config.js, /ts.js…), answered by the PHP connector (server/php). */
+    public static function collect(string $json, string $path, string $query): void
+    {
+        define('TIDESIGHT_CONFIG', $json);
+        $_SERVER['PATH_INFO'] = $path;
+        $_SERVER['QUERY_STRING'] = $query;
+        require_once __DIR__ . '/collector/tidesight.php';
+        \Tidesight\run(__DIR__);
+    }
+
+    /** Whether $path is one the connector answers. */
+    public static function collects(string $path): bool
+    {
+        return in_array($path, ['/collect', '/chunk', '/p.gif', '/config.js', '/config.json'], true) || strncmp($path, '/ts', 3) === 0;
+    }
+
     /** Sends an answer of ask() to the browser. */
     public static function send(array $answer): void
     {

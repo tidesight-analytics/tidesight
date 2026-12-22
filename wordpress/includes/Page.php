@@ -1,0 +1,334 @@
+<?php
+/** Tidesight in wp-admin: the dashboard, its API, and the plugin's settings. */
+
+namespace Tidesight\WP;
+
+final class Page
+{
+    /** @var string */
+    private static $hook = '';
+
+    public static function start(): void
+    {
+        add_action('admin_menu', [self::class, 'menu']);
+        add_action('admin_init', [self::class, 'settings']);
+        add_action('admin_notices', [self::class, 'notices']);
+        add_action('admin_enqueue_scripts', [self::class, 'assets']);
+        add_action('wp_ajax_tidesight', [self::class, 'api']);
+        add_action('wp_ajax_tidesight_nonce', [self::class, 'nonce']);
+        add_action('wp_ajax_tidesight_tool', [self::class, 'tool']);
+        add_action('admin_init', [self::class, 'privacy']);
+        add_filter('plugin_action_links_' . plugin_basename(TIDESIGHT_FILE), [self::class, 'links']);
+    }
+
+    public static function url(string $hash = ''): string
+    {
+        return admin_url('admin.php?page=tidesight') . ($hash !== '' ? '#/' . $hash : '');
+    }
+
+    public static function menu(): void
+    {
+        $icon = 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><g fill="none" stroke="#a7aaad" stroke-width="1.7" stroke-linecap="round">'
+            . '<path d="M2 11.5c2-1.8 4-1.8 6 0s4 1.8 6 0 3-1.6 4 0"/><path d="M3.5 15.5c1.7-1.4 3.4-1.4 5 0s3.4 1.4 5 0 2.4-1.2 3.4 0"/></g><circle cx="10" cy="5" r="2.6" fill="#a7aaad"/></svg>');
+        self::$hook = (string)add_menu_page(__('Statistics', 'tidesight'), 'Tidesight', 'tidesight_view', 'tidesight', [self::class, 'dashboard'], $icon, 3);
+        add_submenu_page('tidesight', __('Statistics', 'tidesight'), __('Statistics', 'tidesight'), 'tidesight_view', 'tidesight', [self::class, 'dashboard']);
+        add_submenu_page('tidesight', __('Tidesight settings', 'tidesight'), __('Settings', 'tidesight'), 'tidesight_manage', 'tidesight-settings', [self::class, 'form']);
+    }
+
+    public static function links(array $links): array
+    {
+        $ours = ['<a href="' . esc_url(self::url()) . '">' . esc_html__('Statistics', 'tidesight') . '</a>'];
+        if (current_user_can('tidesight_manage')) {
+            $ours[] = '<a href="' . esc_url(admin_url('admin.php?page=tidesight-settings')) . '">' . esc_html__('Settings', 'tidesight') . '</a>';
+        }
+        return array_merge($ours, $links);
+    }
+
+    // -- the dashboard -----------------------------------------------------------------------------------------------
+
+    /** What the scripts of assets/ need to reach the API (assets/api.js). */
+    public static function access(): array
+    {
+        return ['ajax' => admin_url('admin-ajax.php', 'relative'), 'nonce' => wp_create_nonce('tidesight'), 'site' => Store::get('site'), 'page' => self::url(),
+            'tracking' => true, 'version' => Store::version()];
+    }
+
+    public static function assets(string $hook): void
+    {
+        if ($hook !== self::$hook) {
+            return;
+        }
+        remove_all_actions('admin_notices'); // the page is the dashboard, from edge to edge
+        remove_all_actions('all_admin_notices');
+        wp_enqueue_style('tidesight-page', plugins_url('assets/page.css', TIDESIGHT_FILE), [], Store::version());
+        wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), true);
+        wp_enqueue_script('tidesight-page', plugins_url('assets/page.js', TIDESIGHT_FILE), ['tidesight-api'], Store::version(), true);
+        wp_add_inline_script('tidesight-page', 'window.tidesightAccess=' . wp_json_encode(self::access() + [
+            'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'),
+            'text' => [
+                'waiting' => __('Waiting for the first visit. Yours do not count while you are signed in: open your website in a private window, or let the next visitor do it.', 'tidesight'),
+                'open' => __('Open my website', 'tidesight'),
+                'cached' => __('Visitors still get pages from before Tidesight, kept by a cache. Empty your website\'s cache once (your cache plugin or your host\'s panel has the button), then check again.', 'tidesight'),
+                'blocked' => __('Your website does not receive visits: something in front of it refuses them (a security plugin, or your host\'s firewall). Site Health says more.', 'tidesight'),
+                'again' => __('Check again', 'tidesight'),
+                'health' => __('Site Health', 'tidesight'),
+                'expired' => __('You are signed out of WordPress. Sign in again, then reload this page.', 'tidesight'),
+            ], 'health' => admin_url('site-health.php'),
+        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ';', 'before');
+    }
+
+    public static function dashboard(): void
+    {
+        if (!Stats::ready()) {
+            Setup::prepare(true);
+        }
+        if (!Stats::ready()) {
+            $error = get_transient('tidesight_error');
+            echo '<div class="wrap"><h1>Tidesight</h1><div class="notice notice-error"><p>', esc_html(Stats::missing() ? Setup::lacks() : (string)($error['text'] ?? '')), '</p></div></div>';
+            return;
+        }
+        // The dashboard's own page, in a frame: its styles and WordPress's never meet. Same address, so it is one page to the browser.
+        $src = Setup::local(plugins_url('dashboard/wordpress.html', TIDESIGHT_FILE)) . '?ver=' . rawurlencode(Store::version());
+        echo '<h1 class="screen-reader-text">', esc_html__('Statistics', 'tidesight'), '</h1><div id="tidesight-state" hidden></div>',
+            '<iframe id="tidesight" title="', esc_attr__('Statistics', 'tidesight'), '" data-src="', esc_url($src), '" allow="clipboard-write; fullscreen"></iframe>';
+    }
+
+    // -- the API -----------------------------------------------------------------------------------------------------
+
+    /**
+     * Tidesight's API for the people WordPress lets in: admin-ajax.php?action=tidesight&r=<endpoint?query>[&m=<method>].
+     * The question and the body travel in base64, and the status in a header next to a plain 200: firewalls take filters for
+     * attacks, and some servers put pages of their own in place of an answer that is not a 200.
+     */
+    public static function api(): void
+    {
+        nocache_headers();
+        if (!current_user_can('tidesight_view')) {
+            self::reply(403, ['error' => __('You may not see the statistics of this website.', 'tidesight')]);
+        }
+        $nonce = (string)($_SERVER['HTTP_X_TIDESIGHT_NONCE'] ?? $_GET['_wpnonce'] ?? ''); // phpcs:ignore WordPress.Security
+        if (!wp_verify_nonce($nonce, 'tidesight')) {
+            self::reply(403, ['error' => __('This page is too old: reload it.', 'tidesight'), 'nonce' => true]);
+        }
+        $r = explode('?', self::unpack((string)($_GET['r'] ?? '')), 2); // phpcs:ignore WordPress.Security
+        $method = $_SERVER['REQUEST_METHOD'] === 'POST' ? strtoupper((string)($_GET['m'] ?? 'POST')) : 'GET'; // phpcs:ignore WordPress.Security
+        if (!preg_match('/^[a-z_]+$/', $r[0]) || !in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+            self::reply(404, ['error' => 'unknown endpoint']);
+        }
+        $type = (string)($_SERVER['CONTENT_TYPE'] ?? '');
+        $file = strpos($type, 'zip') !== false;     // an export of another tool: the file itself is the body
+        $body = $method === 'GET' ? '' : ($file ? null : self::unpack((string)wp_unslash($_POST['b'] ?? ''))); // phpcs:ignore WordPress.Security
+        $done = Stats::run(function () use ($method, $r, $body, $type, $file) {
+            $answer = Stats::request($method, $r[0], $r[1] ?? '', $body, wp_get_current_user()->user_login, current_user_can('tidesight_manage'), $file ? $type : 'application/json');
+            while (ob_get_level() > 0) { // what other plugins printed, and buffers that would hold a long export in memory
+                ob_end_clean();
+            }
+            header('X-Tidesight-Status: ' . $answer[0]);
+            $answer[0] = 200;
+            \Tidesight\App\Engine::send($answer);
+            return true;
+        });
+        if ($done === null) {
+            self::reply(500, ['error' => __('Tidesight met an error: Site Health shows it.', 'tidesight')]);
+        }
+        Stats::work();
+        exit;
+    }
+
+    private static function unpack(string $s): string
+    {
+        return (string)base64_decode(strtr($s, '-_', '+/'));
+    }
+
+    private static function reply(int $status, array $data): void
+    {
+        header('X-Tidesight-Status: ' . $status);
+        header('Content-Type: application/json; charset=utf-8');
+        echo wp_json_encode($data);
+        exit;
+    }
+
+    /** A page left open for more than a day asks for a new key; the browser's session with WordPress is what answers for it. */
+    public static function nonce(): void
+    {
+        nocache_headers();
+        self::reply(200, ['nonce' => current_user_can('tidesight_view') ? wp_create_nonce('tidesight') : '']);
+    }
+
+    /** Buttons of the settings page, and what the dashboard page finds out about how visits arrive (assets/page.js). */
+    public static function tool(): void
+    {
+        check_ajax_referer('tidesight');
+        if (!current_user_can('tidesight_manage')) {
+            self::reply(403, ['error' => __('Only administrators can do this.', 'tidesight')]);
+        }
+        switch ((string)($_POST['do'] ?? '')) {
+            case 'route': // the browser found that the small file does not answer, and that WordPress does
+                Store::set(['door' => 'route']);
+                self::reply(200, ['cleared' => Caches::clear()]);
+                break;
+            case 'caches':
+                self::reply(200, ['cleared' => Caches::clear()]);
+                break;
+            case 'report':
+                self::reply(200, ['sent' => Report::send('weekly', wp_get_current_user()->user_email)]);
+        }
+        self::reply(404, ['error' => 'unknown tool']);
+    }
+
+    // -- messages ----------------------------------------------------------------------------------------------------
+
+    public static function notices(): void
+    {
+        if (!current_user_can('tidesight_manage')) {
+            return;
+        }
+        $screen = get_current_screen();
+        $here = $screen && in_array($screen->id, ['plugins', 'dashboard'], true) || $screen && strpos($screen->id, 'tidesight') !== false;
+        if (!$here) {
+            return;
+        }
+        if (get_transient('tidesight_welcome') && $screen->id === 'plugins') {
+            delete_transient('tidesight_welcome');
+            echo '<div class="notice notice-success is-dismissible"><p>', wp_kses_post(sprintf(
+                /* translators: %1$s, %2$s: the links' addresses */
+                __('Tidesight is counting your visitors, without cookies. <a href="%1$s">Open the statistics</a> or <a href="%2$s">look at the settings</a>.', 'tidesight'),
+                esc_url(self::url()), esc_url(admin_url('admin.php?page=tidesight-settings'))
+            )), '</p></div>';
+        }
+        $trouble = Health::trouble();
+        if ($trouble !== '') {
+            echo '<div class="notice notice-error"><p><strong>Tidesight:</strong> ', esc_html($trouble), ' <a href="', esc_url(admin_url('site-health.php')), '">',
+                esc_html__('Site Health', 'tidesight'), '</a></p></div>';
+        }
+    }
+
+    // -- settings ----------------------------------------------------------------------------------------------------
+
+    public static function settings(): void
+    {
+        register_setting('tidesight', Store::OPTION, ['type' => 'array', 'sanitize_callback' => [self::class, 'clean']]);
+        add_filter('option_page_capability_tidesight', function () {
+            return 'tidesight_manage';
+        });
+    }
+
+    /** The form's values over the current ones; what is not on the form stays. */
+    public static function clean($in): array
+    {
+        $now = Store::all();
+        if (!is_array($in) || empty($in['form'])) { // Store::set() itself
+            return is_array($in) ? array_intersect_key($in + $now, Store::DEFAULTS) : $now;
+        }
+        $roles = array_keys(wp_roles()->roles);
+        $new = $now;
+        foreach (['geo', 'bar', 'widget', 'column', 'box', 'forms', 'shop', 'erase'] as $k) {
+            $new[$k] = !empty($in[$k]);
+        }
+        foreach (['view', 'skip'] as $k) {
+            $new[$k] = array_values(array_intersect($roles, array_map('strval', (array)($in[$k] ?? []))));
+        }
+        $new['cookies'] = in_array($in['cookies'] ?? '', ['never', 'consent', 'always'], true) ? $in['cookies'] : $now['cookies'];
+        $new['report'] = in_array($in['report'] ?? '', ['never', 'weekly', 'monthly'], true) ? $in['report'] : $now['report'];
+        $to = array_filter(array_map('sanitize_email', preg_split('/[\s,;]+/', (string)($in['report_to'] ?? ''))));
+        $new['report_to'] = implode(', ', $to);
+        add_action('update_option_' . Store::OPTION, function ($old, $saved) {
+            Store::forget();
+            Setup::configure();
+            if (($old['cookies'] ?? '') !== $saved['cookies']) {
+                Stats::ask('PUT', 'property', ['site' => $saved['site']], ['privacy' => ['cookieless' => $saved['cookies'] !== 'always']]);
+            }
+            if (array_intersect_key($old, ['cookies' => 1, 'forms' => 1]) != array_intersect_key($saved, ['cookies' => 1, 'forms' => 1])) {
+                Caches::clear();
+            }
+        }, 10, 2);
+        return $new;
+    }
+
+    public static function form(): void
+    {
+        $s = Store::all();
+        $name = Store::OPTION;
+        $check = function (string $key, string $label, string $help = '') use ($s, $name) {
+            printf('<p><label><input type="checkbox" name="%s[%s]" value="1" %s> %s</label>%s</p>', esc_attr($name), esc_attr($key), checked(!empty($s[$key]), true, false),
+                esc_html($label), $help !== '' ? '<br><span class="description" style="margin-left:26px;display:inline-block">' . wp_kses_post($help) . '</span>' : '');
+        };
+        $radio = function (string $key, array $choices) use ($s, $name) {
+            foreach ($choices as $value => $c) {
+                printf('<p><label><input type="radio" name="%s[%s]" value="%s" %s> %s</label>%s</p>', esc_attr($name), esc_attr($key), esc_attr($value), checked($s[$key], $value, false),
+                    esc_html($c[0]), isset($c[1]) ? '<br><span class="description" style="margin-left:26px;display:inline-block">' . esc_html($c[1]) . '</span>' : '');
+            }
+        };
+        $roles = function (string $key, bool $fixed) use ($s, $name) {
+            foreach (wp_roles()->get_names() as $role => $label) {
+                $admin = $fixed && $role === 'administrator';
+                printf('<label style="margin-right:16px"><input type="checkbox" name="%s[%s][]" value="%s" %s %s> %s</label>', esc_attr($name), esc_attr($key), esc_attr($role),
+                    checked($admin || in_array($role, (array)$s[$key], true), true, false), $admin ? 'disabled' : '', esc_html(translate_user_role($label)));
+            }
+        };
+        $row = function (string $title, callable $body) {
+            echo '<tr><th scope="row">', esc_html($title), '</th><td>';
+            $body();
+            echo '</td></tr>';
+        };
+        echo '<div class="wrap"><h1>', esc_html__('Tidesight settings', 'tidesight'), '</h1><p>', wp_kses_post(sprintf(
+            /* translators: %s: a link's address */
+            __('What Tidesight does in WordPress. What it records, goals, search engines, imports from other tools and public pages are in <a href="%s">the property\'s settings</a>.', 'tidesight'),
+            esc_url(self::url('property?site=' . rawurlencode($s['site'])))
+        )), '</p><form action="options.php" method="post">';
+        settings_fields('tidesight');
+        echo '<input type="hidden" name="', esc_attr($name), '[form]" value="1"><table class="form-table" role="presentation">';
+        $row(__('Cookies', 'tidesight'), function () use ($radio) {
+            $radio('cookies', [
+                'never' => [__('Never', 'tidesight'), __('Nothing is kept in visitors\' browsers. Someone who comes back another day counts as a new visitor.', 'tidesight')],
+                'consent' => [__('Once a visitor accepts statistics in your consent banner', 'tidesight'), __('Everybody is counted; those who accept are recognised when they come back. Works with banners that support the WP Consent API (Complianz, CookieYes, Cookiebot…).', 'tidesight')],
+                'always' => [__('Always', 'tidesight'), __('The most precise. In many countries, visitors must be asked first.', 'tidesight')],
+            ]);
+        });
+        $row(__('Do not count', 'tidesight'), function () use ($roles) {
+            $roles('skip', false);
+            echo '<p class="description">', esc_html__('Visits of people signed in with these roles.', 'tidesight'), '</p>';
+        });
+        $row(__('Who sees the statistics', 'tidesight'), function () use ($roles) {
+            $roles('view', true);
+            echo '<p class="description">', esc_html__('Only administrators change settings.', 'tidesight'), '</p>';
+        });
+        $row(__('Countries and cities', 'tidesight'), function () use ($check) {
+            $check('geo', __('Find out where visitors come from', 'tidesight'), __('Downloads free location databases (about 60 MB, renewed every two weeks) from <a href="https://github.com/sapics/ip-location-db" target="_blank" rel="noopener">ip-location-db</a>: GeoLite2 by MaxMind and <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a>. Addresses are looked up on your own server; no visitor data goes anywhere.', 'tidesight'));
+        });
+        $row(__('In WordPress', 'tidesight'), function () use ($check) {
+            $check('bar', __('The current page\'s visits in the toolbar, on the website', 'tidesight'));
+            $check('widget', __('A summary on the WordPress dashboard', 'tidesight'));
+            $check('column', __('A Views column in the lists of posts and pages', 'tidesight'));
+            $check('box', __('A post\'s visits next to its editor', 'tidesight'));
+        });
+        $row(__('Events', 'tidesight'), function () use ($check) {
+            $check('forms', __('Messages sent with form plugins', 'tidesight'), __('Contact Form 7, WPForms, Gravity Forms, Elementor, Fluent Forms, Ninja Forms, Formidable, Forminator: event <code>generate_lead</code>.', 'tidesight'));
+            $check('shop', __('WooCommerce: products added to the cart, checkouts and orders with their amount', 'tidesight'), __('Events <code>add_to_cart</code>, <code>begin_checkout</code>, <code>purchase</code>. No names or addresses.', 'tidesight'));
+        });
+        $row(__('Report by email', 'tidesight'), function () use ($radio, $s, $name) {
+            $radio('report', ['never' => [__('Never', 'tidesight')], 'weekly' => [__('Every Monday', 'tidesight')], 'monthly' => [__('On the first of the month', 'tidesight')]]);
+            printf('<p><label>%s <input type="text" class="regular-text" name="%s[report_to]" value="%s" placeholder="%s"></label></p>', esc_html__('To:', 'tidesight'), esc_attr($name),
+                esc_attr($s['report_to']), esc_attr((string)get_option('admin_email')));
+            echo '<p class="description">', esc_html__('It also tells you when visits stop arriving.', 'tidesight'), '</p>';
+        });
+        $row(__('When the plugin is deleted', 'tidesight'), function () use ($check) {
+            $check('erase', __('Delete the statistics too', 'tidesight'), __('Otherwise they stay, and are there again if you reinstall Tidesight.', 'tidesight'));
+        });
+        echo '</table>';
+        submit_button();
+        echo '</form></div>';
+    }
+
+    public static function privacy(): void
+    {
+        if (!function_exists('wp_add_privacy_policy_content')) {
+            return;
+        }
+        $kept = Store::get('cookies') === 'never'
+            ? __('It keeps nothing in your browser: no cookies, no identifiers.', 'tidesight')
+            : (Store::get('cookies') === 'consent' ? __('If you accept statistics, it keeps a random identifier in your browser (ts_vid, for up to 400 days, and ts_ses), to recognise your next visits; you can take your agreement back at any time. Otherwise it keeps nothing there.', 'tidesight')
+                : __('It keeps a random identifier in your browser (ts_vid, for up to 400 days, and ts_ses), to recognise your next visits.', 'tidesight'));
+        wp_add_privacy_policy_content('Tidesight Analytics', wp_kses_post('<p>' . __('We count visits with Tidesight, which runs on this website\'s own server: what it records is sent to no other company. It records the pages you view, the site you came from, your browser, device and screen size, your approximate location, and what you do on a page (clicks, scrolling, time spent, errors). IP addresses are shortened before they are stored, unless this website\'s owner chose otherwise.', 'tidesight') . ' ' . $kept . '</p>'));
+    }
+}

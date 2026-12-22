@@ -52,7 +52,7 @@ final class Front
     {
         require_once __DIR__ . '/Engine.php';
         list($path, $query, $this->before) = $this->route();
-        if (in_array($path, ['/collect', '/chunk', '/p.gif', '/config.js', '/config.json'], true) || strncmp($path, '/ts', 3) === 0) {
+        if (Engine::collects($path)) {
             $json = $this->resolved();
             if ($json !== null) {
                 $this->collect($json, $path, $query);
@@ -112,10 +112,10 @@ final class Front
         return [$path === '' ? '/' : $path, $query, $before];
     }
 
-    /** The resolved configuration the connector reads. Its name changes with the folder: a moved site makes its own. */
+    /** The resolved configuration the connector reads. */
     private function json(): string
     {
-        return $this->data . '/tidesight-' . substr(md5($this->config), 0, 8) . '.json';
+        return Engine::json($this->config, $this->data);
     }
 
     private function resolved(): ?string
@@ -133,11 +133,7 @@ final class Front
 
     private function collect(string $json, string $path, string $query): void
     {
-        define('TIDESIGHT_CONFIG', $json);
-        $_SERVER['PATH_INFO'] = $path;
-        $_SERVER['QUERY_STRING'] = $query;
-        require_once __DIR__ . '/collector/tidesight.php';
-        \Tidesight\run(__DIR__);
+        Engine::collect($json, $path, $query);
         if ($path === '/collect') {
             $this->jobs(true);
         }
