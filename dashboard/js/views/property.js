@@ -7,10 +7,10 @@ import { editForm } from '../form.js';
 import * as fmt from '../fmt.js';
 import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, route } from '../state.js';
-import { confirm, copyText, field, segmented, tagInput, toast, toggle } from '../ui.js';
+import { confirm, copyText, field, poll, segmented, tagInput, toast, toggle } from '../ui.js';
 import { historyImports } from './property-history.js';
 import { searchEngines } from './property-search.js';
-import { cleanDomain, statusOf, validDomain, zoneSelect } from './properties.js';
+import { address, refusals, statusOf, validDomain, zoneSelect } from './properties.js';
 
 const TABS = [
   { key: 'general', label: 'General' }, { key: 'tracking', label: 'Tracking code' }, { key: 'goals', label: 'Goals' },
@@ -107,9 +107,9 @@ function general(root, ctx, p, { disabled, form }) {
   const c = card({ title: 'General', span: 12 });
   const name = el('input', { class: 'input wide', value: p.name, placeholder: p.domains[0] || p.id, maxlength: 100, disabled: disabled || null });
   name.addEventListener('input', () => form.edit({ name: name.value.trim() }));
-  const domains = tagInput(p.origins.map((o) => o.replace(/^https:\/\//, '')), {
+  const domains = tagInput(p.origins.map((o) => (o === '*' ? o : address(o))), {
     placeholder: 'Add a domain and press Enter', disabled,
-    normalize: (v) => { const http = /^http:\/\//i.test(v); const d = cleanDomain(v); return http ? 'http://' + d : d; },
+    normalize: address,
     validate: (v) => (validDomain(v) || v === '*' ? null : '“' + v + '” is not a domain (example.com, *.example.com, localhost:3000)'),
     onChange: (v) => form.edit({ origins: v }, v.length ? '' : 'Keep at least one domain to save.'),
   });
@@ -152,7 +152,7 @@ export function snippetBlock(p, publicUrl) {
   const block = (title, code, help) => el('div', { class: 'snippet' }, el('div', { class: 'snippet-head' }, el('b', { text: title }), el('span', { class: 'spacer' }), copyButton(code)),
     el('pre', { class: 'code', text: code }), help ? el('p', { class: 'note', text: help }) : null);
   return el('div', { class: 'snippets' },
-    block('Tracking code', tag, 'Loads the core (about 8 KB) and only the plugins this property switches on.'),
+    block('Tracking code', tag, 'Loads the core (about 9 KB) and only the plugins this property switches on.'),
     block('Or have your AI agent add it', prompt, 'Paste this into Claude Code, Codex, Cursor… in the website’s project.'),
     el('details', { class: 'advanced' }, el('summary', { text: 'Other ways to install' }),
       block('One file with every plugin', all, 'One request instead of several; larger.'),
@@ -173,29 +173,34 @@ async function tracking(root, ctx, p, { disabled, form }) {
   else code.body.append(el('p', {}, 'Add this tag to the ', el('code', { text: '<head>' }), ' of every page:'), snippetBlock(p, ctx.me && ctx.me.public_url));
   root.appendChild(code.root);
   const live = card({ title: 'What arrives', span: 5 });
+  root.appendChild(live.root);
+  arrivals(live.body, p, form);
+  const box = live.body;
+  if (!p.last_hit) poll(box, 5000, async () => { // turns green by itself
+    const now = await ctx.rawApi('property', { site: p.id });
+    if (now.last_hit || (now.rejected_origins || []).length !== (p.rejected_origins || []).length) { box.replaceChildren(); arrivals(box, now, form); p = now; }
+    return !now.last_hit;
+  });
+}
+
+function arrivals(root, p, form) {
   const st = statusOf(p);
-  live.body.append(el('div', { class: 'wait-box ' + (st.cls === 'ok' ? 'ok' : '') }, icon(st.cls === 'ok' ? 'check' : 'info'),
+  root.append(el('div', { class: 'wait-box ' + (st.cls === 'ok' ? 'ok' : '') }, icon(st.cls === 'ok' ? 'check' : 'info'),
     el('div', {}, el('b', { text: st.text }), el('div', { class: 'note', text: p.last_hit ? 'Last hit ' + fmt.when(p.last_hit) + ' (' + fmt.ago(p.last_hit) + ')' : 'No hit received yet.' }))));
   const chartBox = el('div');
-  live.body.append(el('div', { class: 'note', text: 'Hits stored per day (UTC), last 14 days' }), chartBox);
+  root.append(el('div', { class: 'note', text: 'Hits stored per day (UTC), last 14 days' }), chartBox);
   columnChart(chartBox, { labels: (p.hits_series || []).map((x) => x.day), values: (p.hits_series || []).map((x) => x.hits), height: 120,
     labelFormat: (d) => fmt.day(d), name: 'Hits' });
   const flagged = Object.entries(p.flagged_7d || {});
   if (flagged.length) {
-    live.body.appendChild(el('div', { class: 'note', text: 'Refused or flagged in the last 7 days:' }));
-    live.body.appendChild(el('ul', { class: 'flag-list' }, ...flagged.map(([k, n]) => el('li', {}, el('b', { text: fmt.num(n) }), ' ' + (FLAG_TEXT[k] || k)))));
+    root.appendChild(el('div', { class: 'note', text: 'Refused or flagged in the last 7 days:' }));
+    root.appendChild(el('ul', { class: 'flag-list' }, ...flagged.map(([k, n]) => el('li', {}, el('b', { text: fmt.num(n) }), ' ' + (FLAG_TEXT[k] || k)))));
   }
-  for (const r of p.rejected_origins || []) {
-    const allow = el('button', { type: 'button', class: 'btn small', disabled: disabled || null, text: 'Allow' });
-    allow.addEventListener('click', () => form.save({ origins: p.origins.concat([r.origin]) }, r.origin + ' allowed'));
-    live.body.appendChild(el('div', { class: 'notice warn' }, icon('alert'),
-      el('span', {}, fmt.plural(r.requests, 'request') + ' from ', el('code', { text: r.origin }), ' were refused: it is not one of the domains.'), allow));
-  }
+  root.append(...refusals(p, (origin) => form.save({ origins: p.origins.concat([origin]) }, origin + ' is accepted from now on')));
   const refused = Object.entries(p.refused_today || {});
   if (refused.length) {
-    live.body.appendChild(el('div', { class: 'note', text: 'Refused today: ' + refused.map(([k, n]) => fmt.num(n) + ' ' + k.replace(/_/g, ' ')).join(', ') }));
+    root.appendChild(el('div', { class: 'note', text: 'Refused today: ' + refused.map(([k, n]) => fmt.num(n) + ' ' + k.replace(/_/g, ' ')).join(', ') }));
   }
-  root.appendChild(live.root);
 }
 
 // ---- goals ------------------------------------------------------------------------------------------------------------

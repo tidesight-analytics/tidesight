@@ -1,5 +1,5 @@
 // Adding a property: once it is created, nothing creates it again.
-import { api, expect, json, open, test } from './helpers.mjs';
+import { api, at, expect, json, open, test } from './helpers.mjs';
 
 test.use({ allowed: /status of 503/ });
 
@@ -24,6 +24,57 @@ test('a property created while the list cannot be read is created once', async (
   await expect(page.locator('#site-picker')).toContainText('once.example');
   expect(await made(page, 'once.example')).toEqual(['once-example']);
   await remove(page, ['once-example']);
+});
+
+// A website that is being made: http:// on this computer. It moved to another port meanwhile.
+test('visits from an address the property does not list are named, and allowed with a click', async ({ page, request }) => {
+  const visit = async (origin) => {
+    const now = Date.now();
+    const r = await request.post(at(0, '/collect'), { headers: { Origin: origin, 'Content-Type': 'text/plain' },
+      data: JSON.stringify({ v: 1, site: 'localhost', events: [{ t: 'pageview', id: 'v' + now, ts: now, pid: 'p' + now, url: origin + '/' }] }) });
+    expect(r.status()).toBe(204);
+  };
+  await open(page, '#/properties');
+  await fill(page, 'localhost:4321');
+  await page.getByRole('button', { name: 'Create property' }).click();
+  await expect(page.locator('.wizard')).toContainText('Waiting for the first visit');
+  await visit('http://localhost:9999');
+  await expect(page.locator('.wizard .notice')).toContainText('http://localhost:9999');
+  await page.locator('.wizard').getByRole('button', { name: 'Allow' }).click();
+  await expect(page.locator('.wizard .notice')).toHaveCount(0);
+  await expect(page.locator('.wizard')).toContainText('Waiting for the first visit');
+  await visit('http://localhost:9999');
+  await expect(page.locator('.wizard .wait-box.ok')).toContainText('Data is arriving');
+  expect((await api(page, 'GET', 'property?site=localhost'))[1].origins).toEqual(['http://localhost:4321', 'http://localhost:9999']);
+  await page.getByRole('button', { name: 'Open its reports' }).click();
+  await expect(page.locator('#view')).toContainText('The first visit has arrived');
+  await open(page, '#/property?site=localhost&tab=general');
+  await expect(page.locator('.field', { hasText: 'Domains' })).toContainText('http://localhost:4321');
+  await remove(page, ['localhost']);
+});
+
+test('a period without visits is not a property without visits', async ({ page }) => {
+  await open(page, '#/overview?site=demo&from=2020-01-01&to=2020-01-31');
+  await expect(page.locator('.tile').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page.locator('#view .wait-box')).toHaveCount(0);
+});
+
+test('the tracking code\'s page turns green by itself', async ({ page, request }) => {
+  await open(page, '#/properties');
+  await fill(page, 'http://soon.example');
+  await page.getByRole('button', { name: 'Create property' }).click();
+  await expect(page.locator('.wizard')).toContainText('Waiting for the first visit');
+  await page.keyboard.press('Escape');
+  await open(page, '#/overview?site=soon-example');
+  await expect(page.locator('#view')).toContainText('No visit yet');
+  await page.locator('#view').getByRole('link', { name: 'Tracking code' }).click();
+  await expect(page.locator('.card', { hasText: 'What arrives' })).toContainText('No hit received yet');
+  const now = Date.now();
+  await request.post(at(0, '/collect'), { headers: { Origin: 'http://soon.example', 'Content-Type': 'text/plain' },
+    data: JSON.stringify({ v: 1, site: 'soon-example', events: [{ t: 'pageview', id: 'v' + now, ts: now, pid: 'p1', url: 'http://soon.example/' }] }) });
+  await expect(page.locator('.card', { hasText: 'What arrives' })).toContainText('Receiving data', { timeout: 15000 });
+  await remove(page, ['soon-example']);
 });
 
 test('closing the dialog while the property is being created still lists it', async ({ page }) => {

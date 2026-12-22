@@ -703,7 +703,7 @@ pre.code { white-space: pre-wrap; word-break: break-all; background: var(--deep)
 
 .wizard-steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 0 0 18px; }
 .wizard-steps li { flex: 1; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--surface-sunk); color: var(--muted); font-size: 13px; }
-.wizard-steps li .n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); font-size: 12px; font-weight: 600; }
+.wizard-steps li .n { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--border); font-size: 12px; font-weight: 600; }
 .wizard-steps li.on { background: var(--wash-strong); color: var(--ink); font-weight: 600; }
 .wizard-steps li.on .n { background: var(--s1); color: #fff; border-color: var(--s1); }
 .wizard-steps li.done .n { background: var(--good); color: #fff; border-color: var(--good); }
@@ -721,6 +721,7 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .wait-box.ok { background: var(--good-wash); }
 .wait-box > svg { width: 20px; height: 20px; color: var(--s1); }
 .wait-box.ok > svg { color: var(--good); }
+.wait-box.warn { background: var(--warn-wash); } .wait-box.warn > svg { color: var(--s4); }
 .pulse { width: 12px; height: 12px; border-radius: 50%; background: var(--s1); flex: none; animation: pulse 1.4s ease-out infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(42, 120, 214, 0.5); } 100% { box-shadow: 0 0 0 12px rgba(42, 120, 214, 0); } }
 .snippets { display: flex; flex-direction: column; gap: 12px; }

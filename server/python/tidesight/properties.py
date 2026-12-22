@@ -209,12 +209,16 @@ def valid_origin(origin: str) -> bool:
     return "." in host or host == "localhost"
 
 
+# This computer and those of a home or office network, whose pages have no HTTPS.
+LOCAL_RE = re.compile(r"(localhost|127\.[0-9.]+|10\.[0-9.]+|192\.168\.[0-9.]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9.]+|\[::1\])(:[0-9]+)?(/.*)?", re.I)
+
+
 def origin_from_domain(domain: str) -> str:
     """An origin (https://host) from what someone typed: a domain, a URL, or a wildcard (*.example.com). The result
     may still be invalid: check it with ORIGIN_RE."""
     d = domain.strip()
     if "://" not in d:
-        d = "https://" + d
+        d = ("http://" if LOCAL_RE.fullmatch(d) else "https://") + d
     scheme, rest = d.split("://", 1)
     host = rest.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].strip().lower().rstrip(".")
     if "@" in host:  # user:password@host

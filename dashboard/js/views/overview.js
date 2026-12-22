@@ -1,15 +1,40 @@
 // Overview: KPI tiles (choose the charted metric), the trend with the comparison period and annotations, then the
 // main breakdowns, each linking to its full report.
-import { send } from '../api.js';
+import { HOST, send } from '../api.js';
 import { barList, card, el, heatTable, icon, sparkline, table, worldMap } from '../charts.js';
 import { metric, pinnedValue, WEEKDAYS } from '../dims.js';
 import { hint, newest } from '../dom.js';
 import { registerReport } from '../export.js';
 import * as fmt from '../fmt.js';
-import { dialog, field, segmented, toast } from '../ui.js';
-import { breakdownCard, bucketFormat, drawTrend, importedNote, intervalsFor, renderBreakdown, seriesValue, statTile } from '../widgets.js';
+import { hrefFor } from '../state.js';
+import { dialog, field, poll, segmented, toast } from '../ui.js';
+import { breakdownCard, bucketFormat, drawTrend, importedNote, intervalsFor, placesNote, renderBreakdown, seriesValue, statTile } from '../widgets.js';
 
 const TILES = ['visitors', 'sessions', 'pageviews', 'views_per_session', 'bounce_rate', 'avg_duration'];
+
+// A property that never had a visit: said, with what to do; and drawn again by itself once the first one is in the reports.
+function firstVisit(ctx) {
+  const box = el('div', { class: 'span-12', hidden: true });
+  const say = (kind, head, text, link) => {
+    box.hidden = false;
+    box.replaceChildren(el('div', { class: 'wait-box ' + kind }, kind ? icon(kind === 'ok' ? 'check' : 'alert') : el('span', { class: 'pulse' }),
+      el('div', {}, el('b', { text: head }), el('div', { class: 'note' }, text, link ? el('a', { href: hrefFor('property', { site: ctx.site, tab: 'tracking' }), text: link }) : null))));
+  };
+  const look = async () => {
+    const p = await ctx.rawApi('property', { site: ctx.site });
+    if (!p.last_hit) {
+      const r = (p.rejected_origins || [])[0];
+      if (r) say('warn', 'Visits are refused', 'They come from ' + r.origin + ', which is not one of this property’s domains. ', 'Allow it');
+      else say('', 'No visit yet', 'They show here once the tag is on the site’s pages. ', 'Tracking code');
+      return true;
+    }
+    if ((await ctx.rawApi('overview', { site: ctx.site, from: ctx.from, to: ctx.to })).totals.sessions) { ctx.go('overview', {}, true); return false; }
+    say('ok', 'The first visit has arrived', 'It shows here within a few minutes.');
+    return true;
+  };
+  look().then((more) => { if (more) poll(box, 10000, look); }).catch(() => {});
+  return box;
+}
 
 export async function render(root, ctx) {
   const interval = ctx.params.get('interval') || undefined;
@@ -20,6 +45,11 @@ export async function render(root, ctx) {
   const keys = TILES.filter((k) => totals[k] !== undefined).concat(ctx.goal ? ['conversions', 'conversion_rate'] : []);
   const selected = keys.includes(ctx.params.get('metric')) ? ctx.params.get('metric') : keys[0];
   const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) : 'vs the previous ' + fmt.plural(fmt.daysBetween(ctx.from, ctx.to) + 1, 'day');
+
+  if (ctx.siteInfo && !ctx.siteInfo.first_day && !ctx.public && !(HOST && HOST.tracking)) {
+    if (totals.sessions) ctx.siteInfo.first_day = ctx.from; // the list of properties was read before
+    else root.appendChild(firstVisit(ctx));
+  }
 
   const main = card({ title: '', span: 12, tableToggle: true, className: 'overview-main' });
   main.head.remove(); // the tiles open the card; the table toggle sits with the chart's controls
@@ -98,6 +128,8 @@ export async function render(root, ctx) {
         } else {
           await renderBreakdown(ctx, geo.body, null, { dim: k, label: k });
         }
+        const note = placesNote();
+        if (note) geo.body.prepend(note);
       } catch (e) {
         geo.body.replaceChildren(el('div', { class: 'empty', text: e.message }));
       } finally {

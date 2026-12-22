@@ -101,10 +101,18 @@ export function zoneSelect(value) {
   if (value && !zones.includes(value)) sel.appendChild(el('option', { value, text: value, selected: true }));
   return sel;
 }
-export function cleanDomain(text) {
+function cleanDomain(text) {
   let d = String(text || '').trim().toLowerCase();
   d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/\.$/, '');
   return d;
+}
+// Pages of this computer, or of one in the same network, have no HTTPS.
+const LOCAL_RE = /^(localhost|127\.[\d.]+|10\.[\d.]+|192\.168\.[\d.]+|172\.(1[6-9]|2\d|3[01])\.[\d.]+|\[::1\])(:\d+)?$/;
+// An address as a property lists it: https:// goes without saying, except where nobody would expect it.
+export function address(text) {
+  const d = cleanDomain(text), scheme = (/^\s*(https?):\/\//i.exec(text || '') || [])[1];
+  if (LOCAL_RE.test(d)) return (scheme ? scheme.toLowerCase() : 'http') + '://' + d;
+  return (scheme && scheme.toLowerCase() === 'http' ? 'http://' : '') + d;
 }
 export const DOMAIN_RE = /^(\*\.)?([a-z0-9¡-￿]([a-z0-9¡-￿-]{0,61}[a-z0-9¡-￿])?)(\.[a-z0-9¡-￿]([a-z0-9¡-￿-]{0,61}[a-z0-9¡-￿])?)*(:\d{1,5})?$|^\[[0-9a-f:.]+\](:\d{1,5})?$/;
 // A host with a dot (example.com), localhost, or an IP: what a property may list.
@@ -127,6 +135,20 @@ const PRESETS = [
   { id: 'complete', title: 'Everything', points: ['Everything in Standard', 'Session replays (10% of visits, inputs masked)', 'Mouse movement heatmaps',
     'Copy and paste events, long tasks'] },
 ];
+
+// The addresses whose visits a property refuses, as it does not list them, each with a button that adds it: allow(origin) does.
+export function refusals(p, allow) {
+  return (p.rejected_origins || []).map((r) => {
+    const b = el('button', { type: 'button', class: 'btn small', disabled: p.can_edit ? null : true, text: 'Allow' });
+    b.addEventListener('click', async () => {
+      b.disabled = true;
+      try { await allow(r.origin); } catch (e) { toast(e.message, { kind: 'error', timeout: 6000 }); }
+      b.disabled = false;
+    });
+    return el('div', { class: 'notice warn' }, icon('alert'),
+      el('span', {}, fmt.plural(r.requests, 'request') + ' from ', el('code', { text: r.origin }), ' refused: it is not one of the property’s domains.'), b);
+  });
+}
 
 function addWizard(ctx, listing, { id: presetId } = {}) {
   let step = 1;
@@ -164,8 +186,9 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
     wwwRow.querySelector('.www-text').textContent = 'Also www.' + base;
     subsRow.querySelector('.subs-text').textContent = 'And every subdomain (*.' + base + ')';
     subsRow.hidden = !d || d.startsWith('*.') || /^[\d.]+(:\d+)?$/.test(d) || d.startsWith('localhost');
-    name.placeholder = base || 'Defaults to the domain';
-    if (!idTouched) idIn.placeholder = base ? slug(base) : 'auto';
+    const bare = base.replace(/:\d+$/, ''); // as the server names it
+    name.placeholder = bare || 'Defaults to the domain';
+    if (!idTouched) idIn.placeholder = bare ? slug(bare) : 'auto';
   };
   domain.addEventListener('input', () => { err.hidden = true; updateHints(); });
   updateHints();
@@ -185,7 +208,8 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
     const out = [dm];
     if (!wwwRow.hidden && www.checked) out.push('www.' + base);
     if (!subsRow.hidden && subs.checked) out.push('*.' + base);
-    return out;
+    const scheme = address(domain.value).slice(0, -dm.length);
+    return out.map((o) => scheme + o);
   };
   const drawStep = () => {
     steps.replaceChildren(...['Website', 'Data collection', 'Tracking code'].map((t, i) => el('li', { class: i + 1 === step ? 'on' : i + 1 < step ? 'done' : '' },
@@ -195,7 +219,7 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
     if (step === 1) {
       body.append(
         field('Website address', el('div', {}, domain, el('div', { class: 'checks' }, wwwRow, subsRow)),
-          'The domain whose pages will send visits (a subdomain like blog.example.com works too). Only these domains are accepted.', { wide: true }),
+          'The domain whose pages will send visits (a subdomain like blog.example.com works too), with http:// in front if they have no HTTPS. Only these domains are accepted.', { wide: true }),
         el('div', { class: 'row-2' }, field('Name (optional)', name, 'How this property is listed; the domain otherwise.'),
           field('Time zone', zone, 'Days in reports start at midnight in this zone.')),
         el('details', { class: 'advanced' }, el('summary', { text: 'Advanced' }),
@@ -208,11 +232,17 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       next.textContent = 'Create property';
     } else {
       const status = el('div', { class: 'wait-box' });
+      const refused = el('div');
       const setWaiting = (p) => {
         status.replaceChildren();
-        if (p && p.last_hit) {
+        refused.replaceChildren(...p.last_hit ? [] : refusals(p, async (origin) => {
+          await send('PUT', 'property', { origins: p.origins.concat([origin]) }, { site: p.id });
+          setWaiting(await ctx.rawApi('property', { site: p.id }));
+          toast(origin + ' is accepted from now on: load its page again.');
+        }));
+        if (p.last_hit) {
           status.className = 'wait-box ok';
-          status.append(icon('check'), el('div', {}, el('b', { text: 'Data is arriving.' }), el('div', { class: 'note', text: 'First hit received ' + fmt.ago(p.last_hit) + '. Reports fill in as the enrichment job runs (every few minutes).' })));
+          status.append(icon('check'), el('div', {}, el('b', { text: 'Data is arriving.' }), el('div', { class: 'note', text: 'First hit received ' + fmt.ago(p.last_hit) + '. Reports follow within a few minutes.' })));
         } else {
           status.className = 'wait-box';
           status.append(el('span', { class: 'pulse' }), el('div', {}, el('b', { text: 'Waiting for the first visit…' }),
@@ -221,7 +251,7 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       };
       setWaiting(created);
       body.append(el('p', {}, 'Paste this tag into the ', el('code', { text: '<head>' }), ' of every page of ', el('b', { text: created.label }), ':'),
-        snippetBlock(created, state.me && state.me.public_url), status);
+        snippetBlock(created, state.me && state.me.public_url), status, refused);
       const id = created.id;
       poll(status, 4000, async () => { const p = await ctx.rawApi('property', { site: id }); setWaiting(p); return !p.last_hit; });
       next.textContent = 'Open its reports';

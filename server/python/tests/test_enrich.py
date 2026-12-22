@@ -212,7 +212,7 @@ def test_full_pipeline(world):
     first_px = s[sorted(px, key=lambda k: s[k]["started_at"])[0]]
     assert first_px["pageviews"] == 2 and first_px["has_js"] == 0 and first_px["entry_path"] == "/nojs"
 
-    assert s["nope/sessD1"]["site_ok"] == 0
+    assert s["nope/sessD1-refused"]["site_ok"] == 0
     assert s["example/sessE1"]["internal"] == 1
 
     db = derived_path(world.data_dir)

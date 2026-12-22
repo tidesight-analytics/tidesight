@@ -31,9 +31,11 @@ from .util import b36, jdump, num, status_code, to_int, to_str, url_parts
 
 log = logging.getLogger("tidesight.enrich")
 
-PIPELINE_VERSION = 3  # bump when hit processing changes
+PIPELINE_VERSION = 4  # bump when hit processing changes
 REBUILDS_IN_SLICES = False  # True: a rebuild keeps to max_seconds too, and the next run goes on (PHP, which hosts stop)
 DAY_MS = 86400000
+
+REFUSED = "-refused"  # ends the keys of what came from an address the property did not list, or was refused otherwise
 
 # Hit types copied to the typed tables.
 CLICK_TYPES = ("click", "rage", "dead", "errclick")
@@ -435,6 +437,8 @@ class Enricher:
             pkey = "%s/px%d" % (site_id, row["hit_id"])
         else:
             pkey = None
+        if not row["site_ok"]:  # refused: a visit of its own, or the visitor's accepted hits would be left out with it
+            skey, pkey = skey + REFUSED, pkey and pkey + REFUSED
         ms = sd = None
         fp = None
         extra: Optional[Dict[str, Any]] = None

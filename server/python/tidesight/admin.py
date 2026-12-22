@@ -555,7 +555,9 @@ class Admin:
                         if origin:
                             origins[origin] += 1
                 out["flagged_7d"] = dict(statuses)
-                out["rejected_origins"] = [{"origin": o, "requests": n} for o, n in origins.most_common(10)]
+                site = cfg.site(site_id)  # not those it lists by now
+                out["rejected_origins"] = [{"origin": o, "requests": n} for o, n in origins.most_common(20)
+                                           if site is None or not site.origin_allowed(o)][:10]
         except sqlite3.Error:
             pass
         finally:

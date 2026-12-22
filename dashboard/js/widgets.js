@@ -1,5 +1,5 @@
 // Reusable dashboard pieces built on charts.js: breakdown cards, KPI tiles, the trend chart.
-import { fileUrl } from './api.js';
+import { fileUrl, HOST } from './api.js';
 import { barList, card, el, lineChart, table } from './charts.js';
 import { DIM_LABEL, DRILL_NOUN, drillDim, labelFor as dimLabel, metric, pinnedValue, prefixFor as dimPrefix } from './dims.js';
 import { hint, icon, newest } from './dom.js';
@@ -115,6 +115,12 @@ export function statTile({ label, value, delta, spark, pressed, onClick, help, c
 }
 
 // What a report says of the history imported from another tool (docs/history.md), or null.
+// Why there is no country: the program around the dashboard has not allowed the location databases.
+export function placesNote() {
+  return HOST && HOST.places ? el('div', { class: 'notice' }, icon('info'), el('span', {}, 'Countries and cities need the location databases, which are not downloaded yet: ',
+    el('a', { href: HOST.places, target: '_top', text: 'allow it in ' + HOST.name + '’s settings' }), '.')) : null;
+}
+
 export function importedNote(info) {
   if (!info) return null;
   if (info.applied) {

@@ -1,10 +1,13 @@
 // Locations: a choropleth of visitors by country with city dots, then the countries, regions, cities, languages,
 // time zones and networks report.
-import { card, worldMap } from '../charts.js';
+import { card, el, worldMap } from '../charts.js';
 import * as fmt from '../fmt.js';
+import { placesNote } from '../widgets.js';
 import { reportPage } from './report-page.js';
 
 export async function render(root, ctx) {
+  const note = placesNote();
+  if (note) root.appendChild(el('div', { class: 'span-12' }, note));
   const map = card({ title: 'Visitors by country', span: 12, info: 'Click a country to filter every report by it and see its regions.' });
   root.appendChild(map.root);
   const geo = await ctx.api('geo', {}, { compare: false });
