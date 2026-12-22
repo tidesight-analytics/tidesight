@@ -339,6 +339,11 @@ final class time
         $this->tzinfo = $tzinfo;
     }
 
+    public function utcoffset()
+    {
+        return $this->tzinfo === null ? null : $this->tzinfo->utcoffset(null);
+    }
+
     public function isoformat(): string
     {
         return \sprintf('%02d:%02d:%02d', $this->hour, $this->minute, $this->second) . ($this->microsecond ? \sprintf('.%06d', $this->microsecond) : '');

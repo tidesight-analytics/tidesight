@@ -136,7 +136,7 @@ final class ClassDriver
         } catch (\Throwable $e) {
             throw new OperationalError('unable to open database file');
         }
-        $this->db->enableExceptions(false);
+        $this->db->enableExceptions(true);       // warnings are deprecated since PHP 8.3
         $this->db->busyTimeout((int)($timeout * 1000));
     }
 
@@ -147,15 +147,22 @@ final class ClassDriver
 
     public function exec(string $sql): void
     {
-        if (@$this->db->exec($sql) === false) {
+        try {
+            $this->db->exec($sql);
+        } catch (\Exception $e) {
             $this->fail();
         }
     }
 
     public function prepare(string $sql)
     {
-        $s = @$this->db->prepare($sql);
-        return $s === false ? $this->fail() : $s;
+        try {
+            return $this->db->prepare($sql) ?: $this->fail();
+        } catch (OperationalError $e) {
+            throw $e;
+        } catch (\Exception $e) {
+            $this->fail();
+        }
     }
 
     public function run($s, array $params, string $sql)
@@ -177,7 +184,11 @@ final class ClassDriver
                 throw new InterfaceError('Error binding parameter ' . $k . ': type \'' . P\type_($v)->__name__ . "' is not supported");
             }
         }
-        $r = @$s->execute();
+        try {
+            $r = $s->execute();
+        } catch (\Exception $e) {
+            $r = false;
+        }
         if ($r === false) {
             $e = failure($this->db->lastErrorCode(), $this->db->lastErrorMsg());
             $s->reset();
@@ -197,7 +208,11 @@ final class ClassDriver
 
     public function fetch($s, $r, string $sql)
     {
-        $row = @$r->fetchArray(\SQLITE3_NUM);
+        try {
+            $row = $r->fetchArray(\SQLITE3_NUM);
+        } catch (\Exception $e) {
+            $this->fail();
+        }
         if ($row === false) {
             $code = $this->db->lastErrorCode();
             if ($code !== 0 && $code !== 100 && $code !== 101) {
@@ -215,7 +230,11 @@ final class ClassDriver
 
     public function done($s, $r): void
     {
-        @$s->reset();
+        try {
+            $s->reset();
+        } catch (\Exception $e) {
+            return;             // it repeats the error of the statement's last step, already reported
+        }
     }
 
     public function changes($s): int

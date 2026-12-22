@@ -131,6 +131,17 @@ final class PyModule
 final class Patch
 {
     public static $fn = [];
+    private static $on = [];       // methods replaced on one object: "id.method" => [the object, the function]
+
+    public static function set($object, string $method, $fn): void
+    {
+        self::$on[\spl_object_id($object) . '.' . $method] = [$object, $fn];
+    }
+
+    public static function of($object, string $method)
+    {
+        return self::$on[\spl_object_id($object) . '.' . $method][1] ?? null;
+    }
 
     /** A function as a value: the one in its place now, or itself. */
     public static function now(string $full, string $real)
@@ -1491,7 +1502,7 @@ function idx($o, $k)
         if (!\is_int($k)) {
             throw new TypeError_('string indices must be integers');
         }
-        $n = \mb_strlen($o, 'UTF-8');
+        $n = slen($o);
         $i = $k < 0 ? $k + $n : $k;
         if ($i < 0 || $i >= $n) {
             throw new IndexError_('string index out of range');
@@ -1573,7 +1584,7 @@ function slice($o, $a, $b, $step = null)
         if ($a === null && \is_int($b) && $b >= $len) {
             return $o;
         }
-        $n = \mb_strlen($o, 'UTF-8');
+        $n = slen($o);
         list($at, $count) = bounds($n, $a, $b);
         return $n === $len ? (string)\substr($o, $at, $count) : \mb_substr($o, $at, $count, 'UTF-8');
     }
@@ -2046,10 +2057,22 @@ function min_($items, $key = null, $default = DEF)
     return best($items, $key, $default, -1, 'min');
 }
 
+/** The characters of a text. A loop over its positions asks for the same text again and again. */
+function slen(string $s): int
+{
+    static $last = '';
+    static $n = 0;
+    if ($s !== $last) {
+        $last = $s;
+        $n = \mb_strlen($s, 'UTF-8');
+    }
+    return $n;
+}
+
 function len_($x): int
 {
     if (\is_string($x)) {
-        return \mb_strlen($x, 'UTF-8');
+        return slen($x);
     }
     if ($x instanceof PyList || $x instanceof PyTuple) {
         return \count($x->a);
@@ -2780,6 +2803,7 @@ final class LruCache
     private $fn;
     private $max;
     private $c = [];
+    private $hits = 0;
     private $misses = 0;
 
     public function __construct($fn, $max)
@@ -2796,6 +2820,7 @@ final class LruCache
         $k = \count($args) === 1 && \is_string($args[0]) ? enc($args[0]) : enc(new PyTuple($args));
         if (isset($this->c[$k]) || \array_key_exists($k, $this->c)) {
             $v = $this->c[$k];
+            $this->hits++;
             if (\count($this->c) * 2 > $this->max) {      // near the limit, the order of use starts to matter
                 unset($this->c[$k]);
                 $this->c[$k] = $v;
@@ -2813,12 +2838,12 @@ final class LruCache
     public function cache_clear(): void
     {
         $this->c = [];
-        $this->misses = 0;
+        $this->hits = $this->misses = 0;
     }
 
     public function cache_info()
     {
-        return object_of(['maxsize' => $this->max, 'currsize' => \count($this->c), 'misses' => $this->misses]);
+        return object_of(['hits' => $this->hits, 'maxsize' => $this->max, 'currsize' => \count($this->c), 'misses' => $this->misses]);
     }
 }
 

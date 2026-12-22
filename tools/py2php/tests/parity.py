@@ -10,6 +10,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -25,6 +26,7 @@ CODE = os.path.join(REPO, "server", "python")
 PYTHON_SIDE = r"""
 import base64, io, json, sys, time, traceback
 now = float(sys.argv[3]); time.time = lambda: now
+gmtime = time.gmtime; time.gmtime = lambda s=None: gmtime(now if s is None else s)
 sys.path.insert(0, sys.argv[1])
 from tidesight import jobs, wsgi
 t = time.perf_counter()
@@ -35,7 +37,7 @@ for path, query in json.load(sys.stdin):
     t = time.perf_counter()
     got = {}
     env = {"REQUEST_METHOD": "GET", "PATH_INFO": path, "QUERY_STRING": query, "SERVER_NAME": "stats.example.com", "SERVER_PORT": "443",
-           "REMOTE_ADDR": "203.0.113.9", "wsgi.url_scheme": "https", "wsgi.input": io.BytesIO(), "wsgi.errors": sys.stderr, "HTTP_HOST": "stats.example.com"}
+           "REMOTE_ADDR": "203.0.113.9", "wsgi.url_scheme": "https", "wsgi.input": io.BytesIO(), "wsgi.errors": sys.stderr, "HTTP_HOST": "localhost"}
     body = b"".join(app(env, lambda s, h, e=None: got.update(s=s)))
     out.append([path + "?" + query, got["s"], base64.b64encode(body).decode(), time.perf_counter() - t])
 json.dump(out, open(sys.argv[4], "w"))
@@ -65,7 +67,7 @@ foreach (json_decode(stream_get_contents(STDIN)) as $q) {
     $t = microtime(true);
     $got = null;
     $env = TsPy\d(['REQUEST_METHOD' => 'GET', 'PATH_INFO' => $q[0], 'QUERY_STRING' => $q[1], 'SERVER_NAME' => 'stats.example.com', 'SERVER_PORT' => '443',
-        'REMOTE_ADDR' => '203.0.113.9', 'wsgi.url_scheme' => 'https', 'wsgi.input' => new TsPy\io\BytesIO(), 'wsgi.errors' => TsPy\sys\_G::$stderr, 'HTTP_HOST' => 'stats.example.com']);
+        'REMOTE_ADDR' => '203.0.113.9', 'wsgi.url_scheme' => 'https', 'wsgi.input' => new TsPy\io\BytesIO(), 'wsgi.errors' => TsPy\sys\_G::$stderr, 'HTTP_HOST' => 'localhost']);
     $body = '';
     try {
         foreach (TsPy\iter($app($env, function ($s, $h, $e = null) use (&$got) { $got = $s; })) as $b) $body .= $b->b;
@@ -195,15 +197,20 @@ def main() -> int:
         for x, y in zip(a[1:], b[1:]):
             if x[:3] == y[:3]:
                 continue
+            p, q = (re.sub(rb'"derived.db": [\d.]+', b"", base64.b64decode(r[2])) for r in (x, y))  # the file's size
+            if x[1] == y[1] and p == q:
+                continue
             bad += 1
             if bad <= args.show:
-                p, q = base64.b64decode(x[2]), base64.b64decode(y[2])
                 try:
                     why = first_difference(json.loads(p), json.loads(q)) or "same values, other bytes: %r / %r" % next(
                         ((p[max(0, i - 40):i + 20], q[max(0, i - 40):i + 20]) for i in range(min(len(p), len(q))) if p[i] != q[i]), (p[-40:], q[-40:]))
                 except ValueError:
                     why = "%r / %r" % (p[:200], q[:200])
                 print("answer differs: %s\n    %s / %s  %s" % (x[0][:200], x[1], y[1], why[:500]))
+        for x in a[1:]:
+            if not x[1].startswith("200"):
+                print("  %s: %s %s" % (x[1], x[0].split("/")[-1][:80], base64.b64decode(x[2])[:120].decode()))
         ok = sum(1 for x in a[1:] if x[1].startswith("200"))
         print("API: %d answers (%d of status 200), %d differ; Python %.1f s, PHP %.1f s, slowest in PHP: %s" % (
             len(a) - 1, ok, bad, sum(x[3] for x in a[1:]), sum(x[3] for x in b[1:]),

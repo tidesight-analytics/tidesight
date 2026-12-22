@@ -443,6 +443,7 @@ class Translator:
     def __init__(self, modules: Dict[str, Module], runtime: RuntimeIndex, patchable: Set[str] = frozenset(),
                  native: Optional[Set[str]] = None) -> None:
         self.modules, self.rt, self.patchable = modules, runtime, set(patchable)
+        self.replaced_methods: Set[str] = set()  # methods that a test replaces on one object
         self.native = native or set()
         self.methods: Dict[str, List[Tuple[ClassInfo, ast.FunctionDef]]] = {}
         self.attr_names: Set[str] = set()
@@ -1113,6 +1114,10 @@ class Translator:
         self.emit("{")
         if patch:
             self.patch_lines(patch, "$this, ")
+        if name in self.replaced_methods and prefix == "$this->":
+            self.emit("    if (($_p = P\\Patch::of($this, %s)) !== null) {" % php_str(name))
+            self.emit("        return $_p(...\\func_get_args());")
+            self.emit("    }")
         self.out += body
         self.emit("}")
         self.emit("")

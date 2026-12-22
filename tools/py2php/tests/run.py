@@ -27,7 +27,9 @@ TESTS = os.path.join(py2php.REPO, "server", "python", "tests")
 # and the demo is made by tools/demo.py.
 # Tests of what PHP does not have: the optional C and Python packages, integers past 64 bits.
 NOT_FOR_PHP = {
-    "test_mmdb": ("test_extension", "test_open_reader_environment_switch", "test_every_data_type_round_trips"),
+    "test_mmdb": ("test_extension", "test_open_reader_environment_switch", "test_every_data_type_round_trips",
+                  "test_open_reader_prefers_the_extension"),  # Python's C extension
+    "test_toml": ("test_excessive_nesting",),  # PHP functions call each other until the memory is used up
     "test_ua": ("test_fake_uap", "test_pure_env"),
 }
 LEFT_OUT = {"test_fcgi", "test_updates", "test_conformance", "test_demo", "mp_helpers", "mmdb_writer"}
@@ -78,6 +80,18 @@ class TestTranslator(py2php.Translator):
     def mark(self, m: ast.expr) -> str:
         return str(self.ex(m if isinstance(m, ast.Call) else ast.copy_location(ast.Call(func=m, args=[], keywords=[]), m)
                            if ast.unparse(m) == "pytest.fixture" else m))
+
+    def e_BinOp(self, node: ast.BinOp) -> py2php.Ex:
+        if self.in_tests() and ast.unparse(node) == "10 ** 400":  # too large for PHP, even as a float: sent as it is
+            return py2php.Ex("new \\TsPy\\pytest\\Digits('1' . \\str_repeat('0', 400))", "", True)
+        return super().e_BinOp(node)
+
+    def s_Assign(self, node: ast.Assign) -> None:
+        t = node.targets[0]
+        if self.in_tests() and isinstance(t, ast.Attribute) and t.attr in self.replaced_methods:
+            self.emit("P\\Patch::set(%s, %s, %s);" % (self.ex(t.value), py2php.php_str(t.attr), self.ex(node.value)))
+            return
+        super().s_Assign(node)
 
     def e_Call(self, node: ast.Call) -> py2php.Ex:
         if isinstance(node.func, ast.Name) and node.func.id == "str" and self.in_tests() and isinstance(node.args[0], ast.BinOp):
@@ -153,6 +167,18 @@ def replaced(modules: Dict[str, py2php.Module]) -> Set[str]:
     return {x for x in out if x.startswith("tidesight.")}
 
 
+def methods_replaced(modules: Dict[str, py2php.Module]) -> Set[str]:
+    """The methods that tests replace on one object: store.write_request = busy."""
+    out: Set[str] = set()
+    for m in modules.values():
+        for node in ast.walk(m.tree):
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Attribute) and ast.unparse(node.targets[0]).count(".") > 1:
+                functions = {n.name for n in ast.walk(m.tree) if isinstance(n, ast.FunctionDef)}
+                if isinstance(node.value, ast.Lambda) or isinstance(node.value, ast.Name) and node.value.id in functions:
+                    out.add(node.targets[0].attr)
+    return out
+
+
 def build(out: str) -> List[str]:
     tests = [(n[:-3], os.path.join(TESTS, n)) for n in sorted(os.listdir(TESTS)) if n.endswith(".py") and n[:-3] not in LEFT_OUT]
     modules = {name: py2php.Module(name, path) for name, path in tests}
@@ -162,6 +188,7 @@ def build(out: str) -> List[str]:
 
     def translator(*args: Any, **kw: Any) -> TestTranslator:
         made.append(TestTranslator(*args, **kw))
+        made[-1].replaced_methods = methods_replaced(modules)
         return made[-1]
 
     py2php.build(out, replaced(modules), tests, translator, [os.path.join(HERE, "runtime")])

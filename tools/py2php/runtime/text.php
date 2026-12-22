@@ -10,7 +10,13 @@ const SPACE_CLASS = '[\s\x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{202
 
 function ascii(string $s): bool
 {
-    return \mb_strlen($s, 'UTF-8') === \strlen($s) && !\preg_match('/[\x80-\xff]/', $s);
+    static $last = '';
+    static $is = true;
+    if ($s !== $last) {
+        $last = $s;
+        $is = \mb_strlen($s, 'UTF-8') === \strlen($s) && !\preg_match('/[\x80-\xff]/', $s);
+    }
+    return $is;
 }
 
 /** repr(float): the shortest digits that give the number back, in Python's layout. */

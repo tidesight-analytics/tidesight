@@ -94,6 +94,9 @@ final class Encoder
             }
             return $this->join('[', $out, ']', $depth);
         }
+        if (\is_object($v) && \method_exists($v, '_json')) {
+            return $v->_json();
+        }
         if ($this->default !== null) {
             return $this->text(($this->default)($v), $depth + 1);
         }

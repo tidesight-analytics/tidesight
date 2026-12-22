@@ -20,6 +20,22 @@ final class _G
     public static $imports = [];           // module => [name => [module, name]]
 }
 
+/** An integer that PHP cannot hold, in JSON. */
+final class Digits
+{
+    private $digits;
+
+    public function __construct(string $digits)
+    {
+        $this->digits = $digits;
+    }
+
+    public function _json(): string
+    {
+        return $this->digits;
+    }
+}
+
 final class Mark
 {
     public $kind;

@@ -422,7 +422,8 @@ abstract class RawIOBase extends Base
     protected function pull(int $n)
     {
         $b = new P\PyBytearray(\str_repeat("\0", $n));
-        return \substr($b->b, 0, (int)$this->readinto($b));
+        $got = (int)$this->readinto($b);        // first: it fills $b
+        return \substr($b->b, 0, $got);
     }
 }
 

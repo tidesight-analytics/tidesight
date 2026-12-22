@@ -29,6 +29,13 @@ try {
     exit(1);
 }
 TsPy\pytest\Runner::watch();
+if (getenv("TS_TRACE")) {
+    $was = TsPy\Exc::$watch;
+    TsPy\Exc::$watch = function ($e) use ($was) {
+        fwrite(STDERR, get_class($e) . ": " . $e->getMessage() . "\n" . $e->getTraceAsString() . "\n");
+        $was($e);
+    };
+}
 (new TsPy\pytest\Runner($module))->run($argv[4] ?? '', $say);
 foreach (TsPy\pytest\Runner::$swallowed as $why => $_) {
     $say('(hidden)', 'hidden', $why, 0);
