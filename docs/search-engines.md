@@ -32,7 +32,7 @@ You need a Google account that can open your site in [Search Console](https://se
    JSON → Create**. Your browser downloads a `.json` file.
    *If Google says key creation is disabled by an organization policy* (Google Workspace accounts), create the project
    with a personal Google account instead, or ask your Workspace admin to allow keys for this project.
-5. **Give the key file to Tidesight.** In the dashboard: **Properties → (your property) → Settings → Search
+5. **Give the key file to Tidesight.** In the dashboard: **Settings (under the property picker) → Search
    engines → Google Search Console**. Choose the file (or paste its content) and click **Connect**. Tidesight checks it
    with Google and shows the service account's address, e.g. `tidesight@my-project.iam.gserviceaccount.com`.
 6. **Let it read your site.** In [Search Console](https://search.google.com/search-console), choose your site, then

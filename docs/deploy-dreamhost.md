@@ -191,7 +191,7 @@ Why links and no email? No mail server to configure, no address stored, nothing 
 
 ## 8. Add the tracker to your site
 
-The dashboard shows each property's tracking code (Properties → the property → Tracking code), and turns green when the first hit arrives. In the `<head>` of every page:
+The dashboard shows each property's tracking code (**Settings**, under the property picker → Tracking code), and turns green when the first hit arrives. In the `<head>` of every page:
 
 ```html
 <script async src="https://stats.example.com/ts.js" data-site="example"></script>

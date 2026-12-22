@@ -20,6 +20,7 @@ One TOML file configures the collector, the jobs and the dashboard. Start from `
 | `synchronous` | `"normal"` | `"normal"` or `"full"`. |
 | `busy_timeout_ms` | `10000` | How long a writer waits for the database lock. With `spool_fallback`, a write that fails sends the next 30 seconds of writes straight to the spool, so requests do not each wait for a lock held by a long job. |
 | `max_payload_kb` | `64` | Largest `/collect` body on the wire (the tracker keeps its requests under it). |
+| `firewall` | `false` | `true` when a firewall that inspects what is sent (ModSecurity) stands in front: the tracker then sends everything as a form from the start ([`protocol.md`](protocol.md), "Behind a firewall"), instead of finding out by a refused request. The PHP edition and the WordPress plugin set it. |
 | `max_chunk_kb` | `1024` | Largest `/chunk` body. |
 | `max_decompressed_kb` | `256` | Largest body after gzip decompression (the tracker's batches stay under 60 KB). |
 | `max_events_per_request` | `200` | Events of a batch stored as hits; a longer batch answers 400 and keeps its raw body. |

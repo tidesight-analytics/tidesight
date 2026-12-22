@@ -53,6 +53,7 @@ SERVER_DEFAULTS: Dict[str, Any] = {
     "rate_limit_key": "remote_addr",   # or a request header name, e.g. "cf-connecting-ip"
     "rate_limit_proxies": [],          # CIDRs (or "cloudflare") whose rate_limit_key header is believed
     "rate_limit_ipv6_prefix": 64,      # an IPv6 client is its /64: one host can use a whole /64
+    "firewall": False,                 # one that inspects bodies is in front: the tracker sends forms from the start
     "min_free_disk_mb": 512,           # below this much free space, writes answer 503
     "cors": "reflect",                 # reflect | allowed
     "accept_ch": True,
@@ -624,6 +625,8 @@ class Config:
             "cookieless": bool(site.privacy.get("cookieless")),
             "max_kb": self.server["max_payload_kb"],  # the tracker keeps each request under this size
         }
+        if self.server["firewall"]:
+            cfg["form"] = 1
         digest = hashlib.sha256(json.dumps(cfg, sort_keys=True).encode("utf-8")).hexdigest()[:12]
         cfg["cv"] = digest
         return cfg

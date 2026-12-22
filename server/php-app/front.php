@@ -22,6 +22,7 @@ const CONFIG_TEMPLATE = <<<'TOML'
 data_dir = "."                  # where the databases are, from this file's folder: never readable from the web
 log_file = "tidesight.log"
 min_free_disk_mb = 100
+firewall = true                 # many hosts have one: what the website's pages send is made to pass
 
 TOML;
 

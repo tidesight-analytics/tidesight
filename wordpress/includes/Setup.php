@@ -192,6 +192,7 @@ final class Setup
             'log_file = ' . $q($dir . '/tidesight.log'),
             'allow_data_in_web_root = true   # the plugin checks that the folder is private (Site Health)',
             'min_free_disk_mb = 50',
+            'firewall = true                 # many hosts have one: what the pages send is made to pass',
             'journal_mode = ' . (Engine::network($dir) ? '"delete"           # a disk shared over a network' : '"wal"'),
             '',
             '[enrich]',

@@ -74,7 +74,7 @@ test.describe('session replay', () => {
     const rows = await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'replay'));
     expect(rows[0].seq).toBe(0);
     expect(seen.slice(0, 2)).toEqual(['refused', 'form']);
-    expect(+(await page.evaluate(() => localStorage.getItem('ts_form')))).toBeGreaterThan(Date.now());
+    await expect.poll(async () => +(await page.evaluate(() => localStorage.getItem('ts_form')))).toBeGreaterThan(Date.now());
   });
 
   test('rrweb chunks: one recording, ordered, compressed, masked', async ({ page, request }) => {

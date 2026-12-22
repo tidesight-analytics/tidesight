@@ -358,6 +358,7 @@
       size += n + 1;
     });
     out();
+    if (beacon && !disk()) memQ.splice(0).forEach((env) => send(env, 1)); // nothing keeps them for the next page
   };
   const gz = (s) => {
     try {
@@ -368,7 +369,8 @@
   };
   // A firewall in front of the collector (ModSecurity, on many shared hosts) can take a compressed batch, or a title with
   // SQL-like words, for an attack, and answer with a page of its own. A batch that failed goes out again as a form
-  // field in base64, which passes (docs/protocol.md); where that worked, the next ones do so at once, for a day.
+  // field in base64, which passes (docs/protocol.md); where that worked, the next ones do so at once, for a day. A
+  // collector that knows of its firewall says so in its configuration (`form`).
   let form = +lsGet('ts_form') > now() ? 1 : 0;
   const learn = (f) => { if (f !== form) { form = f; keep('ts_form', f ? now() + 864e5 : null); } };
   const field = (a) => {
@@ -402,13 +404,12 @@
     try { return !!nav.sendBeacon(url, body); } catch (e) { return false; }
   };
   const send = (env, beacon) => {
-    const body = JSON.stringify(env);
+    const body = JSON.stringify(env), f = form ^ (env.try % 2); // sent again: the other way
     if (nav.onLine === false) return store(env);
     if (beacon || !w.fetch) {
-      if (!unloadSend(endpoint(), form ? asForm(body) : body, cfg.server_cookie, () => store(env))) store(env);
+      if (!unloadSend(endpoint(), f ? asForm(body) : body, cfg.server_cookie, () => store(env))) store(env);
       return;
     }
-    const f = form ^ (env.try % 2); // sent again: the other way
     gz(body).then((b) => (f ? wrap(b) : b))
       .then((b) => post(endpoint(), b, cfg.server_cookie))
       .then((r) => {
@@ -667,6 +668,7 @@
       if (!c || typeof c !== 'object') return;
       cfg = merge(c);
       cfgLoaded = 1;
+      if (cfg.form) form = 1;
       dayFmt = null;
       if (consent === '1' || !cfg.cookieless) { keep('ts_cfg_' + siteId, JSON.stringify({ at: now(), c })); keepUad(); } else forget();
       if (started) loadPlugins(); else start();

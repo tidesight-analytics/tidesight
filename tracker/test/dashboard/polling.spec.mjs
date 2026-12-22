@@ -89,6 +89,7 @@ test('status: stays on screen while the server restarts, then shows how the upda
   let up = under, down = false;
   await page.route('**/api/update', (r) => r.fulfill(json(up)));
   await page.route('**/api/status**', (r) => (down ? r.fulfill({ status: 500, contentType: 'text/plain', body: 'starting' }) : r.continue()));
+  await page.route(/\/api\/\?r=/, (r) => r.fulfill({ status: 500, contentType: 'text/plain', body: 'starting' })); // asked again as behind a firewall: no better
   await signIn(page);
   await open(page, '#/status', AUTH);
   await expect(page.locator('#view')).toContainText('Installing Tidesight 9.9.9');

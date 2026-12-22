@@ -474,6 +474,15 @@ def test_chunk_unknown_kind_and_too_large(make_harness):
     assert r.code == 413
 
 
+def test_config_says_when_a_firewall_is_in_front(make_harness):
+    h = make_harness()
+    before = h.call("GET", "/config.json", query="site=example").json()
+    assert "form" not in before
+    h.cfg.server["firewall"] = True
+    after = h.call("GET", "/config.json", query="site=example").json()
+    assert after["form"] == 1 and after["cv"] != before["cv"]
+
+
 def test_config_js_and_json(harness):
     r = harness.call("GET", "/config.js", query="site=example")
     assert r.code == 200 and r.headers["content-type"].startswith("application/javascript")

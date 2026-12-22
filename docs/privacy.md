@@ -76,7 +76,7 @@ Replay chunks are keyed by `visitor_id` and `session_id` in `replay.db` (`DELETE
 
 ## Deleting a whole property's data
 
-In the dashboard, Properties → the property → Delete → "Delete its data": the property is removed at once, and the next `jobs.py cron` run deletes everything stored under its id (raw requests and hits, archives included, recordings, derived rows, its segments and notes), in short transactions. The deletion is noted before the property goes, so data never stays behind without a request: if anything fails half-way, the property is still there to delete again. The Properties page lists the deletions that wait. From the command line, once the site is no longer configured:
+In the dashboard, the property's **Settings** → Delete → "Delete its data": the property is removed at once, and the next `jobs.py cron` run deletes everything stored under its id (raw requests and hits, archives included, recordings, derived rows, its segments and notes), in short transactions. The deletion is noted before the property goes, so data never stays behind without a request: if anything fails half-way, the property is still there to delete again. The Properties page lists the deletions that wait. From the command line, once the site is no longer configured:
 
 ```sh
 python3 -m tidesight.jobs --config ~/stats.example.com/tidesight.toml purge-site OLD_ID            # dry run: what would go

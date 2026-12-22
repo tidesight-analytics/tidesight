@@ -514,10 +514,39 @@ test('a firewall that refuses compressed batches gets them as a form field, from
   expect(named(hits, 'long_one')[0].data.p.text).toBe('é>?~ select * from users '.repeat(20));
   expect(seen).toContain('gzip');
   expect(seen).toContain('form');
+  await expect.poll(async () => +(await page.evaluate(() => localStorage.getItem('ts_form')))).toBeGreaterThan(Date.now()); // the page knows
   const before = seen.length;
   await page.evaluate(() => { tidesight('track', 'next_one', { text: 'z'.repeat(490), more: 'x'.repeat(490), rest: 'y'.repeat(490) }); tidesight('flush'); });
   await waitForHits(request, { vid }, (h) => named(h, 'next_one').length === 1);
   expect(new Set(seen.slice(before))).toEqual(new Set(['form']));
+});
+
+const asForm = async (r) => ((await r.request().allHeaders())['content-type'] || '').includes('form');
+const refuse = (r) => r.fulfill({ status: 403, contentType: 'text/html', body: '<h1>Forbidden</h1>' });
+
+test('a visitor who leaves before a refused batch was sent again is counted, though nothing is kept in the browser', async ({ page, request }) => {
+  await page.addInitScript(() => { window.tidesightConfig = { cookieless: 1 }; });
+  const seen = [];
+  await page.route(/:8787\/config\.js/, async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace('"cookieless":false', '"cookieless":true') }); });
+  await page.route(/:8787\/collect\?/, async (r) => { const form = await asForm(r); seen.push(form); return form ? r.continue() : refuse(r); });
+  const mark = 'left-' + Date.now();
+  const refused = page.waitForEvent('requestfailed', (r) => r.url().includes('/collect?'));
+  await page.goto('/index.html?site=core&utm_campaign=' + mark);
+  await refused;
+  await page.evaluate(() => 0); // the page has heard of it; it would try again two seconds later
+  await page.goto('/page2.html?site=none');
+  await expect.poll(async () => (await getHits(request, { site: 'core' })).filter((h) => h.type === 'pageview' && h.url.includes(mark)).length).toBe(1);
+  expect(seen[0]).toBe(false);
+});
+
+test('a collector that knows of its firewall gets forms from the start', async ({ page, request }) => {
+  const seen = [];
+  await page.route(/:8787\/config\.js/, async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace('"max_kb":', '"form":1,"max_kb":') }); });
+  await page.route(/:8787\/collect\?/, async (r) => { const form = await asForm(r); seen.push(form); return form ? r.continue() : refuse(r); });
+  await page.goto('/index.html?site=core');
+  const vid = await visitorId(page);
+  await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 1);
+  expect(new Set(seen)).toEqual(new Set([true]));
 });
 
 test('a full batch still fits as a form, in a browser that cannot compress', async ({ page, request }) => {
