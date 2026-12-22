@@ -634,8 +634,9 @@ class Translator:
     s_ImportFrom = s_Import
 
     def s_Return(self, node: ast.Return) -> None:
-        if node.value is None:
-            self.emit("return;" if self.scope.function().generator else "return null;")
+        fn = self.scope.function()
+        if node.value is None:  # a constructor returns nothing (deprecated since PHP 8.6)
+            self.emit("return;" if fn.generator or getattr(fn.node, "name", "") == "__init__" else "return null;")
         else:
             self.emit("return %s;" % self.ex(node.value))
 

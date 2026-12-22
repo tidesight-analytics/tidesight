@@ -15,6 +15,7 @@ if (isset($bad)) {
 }
 require $dir . '/runtime/core.php';
 TsPy\enter();
+TsPy\Settings::$strict = true;
 TsPy\Loader::$core = $dir . '/core/';
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir . '/core', FilesystemIterator::SKIP_DOTS)) as $f) {
     $m = str_replace(['\\', '/'], '.', substr($f, strlen($dir . '/core/'), -4));

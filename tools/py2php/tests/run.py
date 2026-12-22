@@ -227,6 +227,7 @@ def main() -> int:
     ap.add_argument("--no-build", action="store_true", help="run what is already translated")
     ap.add_argument("--show", type=int, default=20, help="failures shown in full")
     args = ap.parse_args()
+    args.out = os.path.abspath(args.out)
     began = time.time()
     if args.no_build:
         names = sorted(n[:-4] for n in os.listdir(os.path.join(args.out, "core", "tests")) if n.startswith("test_"))

@@ -349,7 +349,7 @@ function ord_($c): int
     if (len_($c) !== 1) {
         throw new TypeError_('ord() expected a character, but string of length ' . len_($c) . ' found');
     }
-    return \ord($c) < 128 ? \ord($c) : \mb_ord($c, 'UTF-8');
+    return \strlen($c) === 1 ? \ord($c) : \mb_ord($c, 'UTF-8');
 }
 
 // ---- methods of str and bytes -------------------------------------------------------------------------------------

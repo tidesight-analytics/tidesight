@@ -17,6 +17,7 @@ final class Settings
     const INI = ['precision' => '17', 'serialize_precision' => '-1', 'pcre.backtrack_limit' => '10000000'];
     public static $depth = 0;
     public static $was = [];
+    public static $strict = false;          // the tests: what PHP deprecates is an error
 }
 
 function enter(): void
@@ -347,8 +348,8 @@ function on_php_error($severity, $message, $file = '', $line = 0)
     if (!(\error_reporting() & $severity)) {
         return false;                       // silenced with @: the caller checks the result
     }
-    if ($severity === \E_DEPRECATED || $severity === \E_USER_DEPRECATED) {
-        return false;
+    if (!Settings::$strict && ($severity === \E_DEPRECATED || $severity === \E_USER_DEPRECATED)) {
+        return true;                        // said by a newer PHP: neither printed in an answer nor logged at each visit
     }
     $where = ' (' . \basename($file) . ':' . $line . ')';
     if (\strpos($message, 'ndefined variable') !== false) {
