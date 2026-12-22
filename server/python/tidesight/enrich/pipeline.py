@@ -50,7 +50,8 @@ class Enricher:
         self.replay_path = os.path.join(self.data_dir, "replay.db")
         self.derived_file = derived_file or derived_path(self.data_dir)
         e = cfg.enrich
-        self.geo = GeoLookup(e["geo_dir"] or os.path.join(self.data_dir, "geo"))
+        geo_dir = os.path.join(self.data_dir, "geo")  # not there until something is downloaded, if ever
+        self.geo = GeoLookup(e["geo_dir"] or (geo_dir if os.path.isdir(geo_dir) else None))
         self.crawlers = bots.load_crawler_list(e["bot_list"]) if e["bot_list"] else []
         self.internal_nets = networks(tuple(e["internal_ips"]))
         self.trusted = tuple(e["trusted_proxies"])
