@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 
 import pytest
 
 from conftest import query_db
 from test_enrich import Traffic, T0, make_config, pv
+from tidesight.api import Api
 from tidesight.enrich import pipeline
 from tidesight.enrich.db import derived_path
 from tidesight.maintenance import archive, privacy_clean, purge_site
@@ -69,7 +71,30 @@ def test_visits_after_every_raw_visit_expired(traffic):
     assert privacy_clean(cfg, apply_retention=True, apply=False, now_ms=T0 + 60 * DAY)["steps"]["retention"]["raw_requests"] == 0
     pipeline.run(cfg)
     visits(traffic, "example", 2, T0 + 60 * DAY)
+    assert min(r["id"] for r in raw(cfg, "SELECT id FROM raw_hits WHERE request_id > 0")) > 5
     assert pipeline.run(cfg)["hits"] == 2
+
+
+def test_visits_after_the_fingerprints_were_deleted(traffic):
+    cfg = traffic.cfg
+    visits(traffic, "example", 2)
+    traffic.batch(T0 + 9000, "visitor000001", "sess000001", [dict(pv("f1", "p1", "https://example.com/", T0 + 9000), t="fp")])
+    last = raw(cfg, "SELECT MAX(id) AS n FROM raw_hits")[0]["n"]
+    assert privacy_clean(cfg, drop_fingerprint=True, apply=True, backup_first=False)["steps"]["fingerprint"]["fp_hits"] == 1
+    visits(traffic, "example", 1)
+    assert raw(cfg, "SELECT MAX(id) AS n FROM raw_hits")[0]["n"] > last + 1
+
+
+def test_the_last_hit_is_a_visitor_s(traffic):
+    cfg = traffic.cfg
+    told = lambda: [f(*a)["last_hit"] for f, a in ((Api(cfg)._freshness, ()), (Api(cfg).ep_status, ({}, False)))]  # noqa: E731
+    visits(traffic, "example", 3)
+    before = told()
+    visits(traffic, "shop", 3, T0 - DAY)
+    purge_site(cfg, "shop", apply=True)
+    assert told() == before and before[0] == before[1] < time.time() * 1000 - DAY
+    purge_site(cfg, "example", apply=True)
+    assert told() == [None, None]
 
 
 def test_numbers_that_an_earlier_version_gave_twice(traffic):
@@ -86,6 +111,32 @@ def test_numbers_that_an_earlier_version_gave_twice(traffic):
     done = pipeline.run(cfg)
     assert done["rebuilt"] and counted(cfg) == 7
     assert "rebuilt" not in pipeline.run(cfg)
+
+
+def test_a_backup_put_back_is_read_again_in_slices(traffic, monkeypatch):
+    cfg = traffic.cfg
+    cfg.enrich["batch_size"] = 3
+    monkeypatch.setattr(pipeline, "REBUILDS_IN_SLICES", True)
+    visits(traffic, "example", 12)
+    path = os.path.join(cfg.data_dir, "events.db")
+    kept = sqlite3.connect(":memory:")
+    with sqlite3.connect(path) as conn:
+        conn.backup(kept)
+    conn.close()
+    visits(traffic, "example", 8)
+    while pipeline.run(cfg, max_seconds=0)["hits"]:
+        pass
+    assert counted(cfg) == 20
+    monkeypatch.setattr(pipeline, "PIPELINE_VERSION", 998)  # and a rebuild had gone further than the backup does
+    for _ in range(5):
+        pipeline.run(cfg, max_seconds=0)
+    with sqlite3.connect(path) as conn:
+        kept.backup(conn)
+    conn.close()
+    visits(traffic, "example", 2)
+    for _ in range(8):
+        pipeline.run(cfg, max_seconds=0)
+    assert counted(cfg) == 14 and "rebuilt" not in pipeline.run(cfg, max_seconds=0)
 
 
 def test_the_archive_never_writes_over_what_it_holds(traffic):

@@ -13,7 +13,7 @@ import pytest
 
 from conftest import query_db
 from test_history import plausible_zip
-from tidesight import history, properties
+from tidesight import history, jobs, properties
 from tidesight import searchengines as se
 from tidesight.config import load
 from tidesight.maintenance import purge_site
@@ -302,7 +302,7 @@ def test_an_import_that_waited_does_not_undo_a_later_one(shop, stop):
     cfg, matomo = shop
     matomo.fail[stop] = (503, b"")
     first = ask(cfg)
-    history.run(cfg, max_seconds=60)
+    assert list(jobs._cron_history(cfg, 60)[str(first)]) == ["retrying"]  # it waits: the schedule did not fail
     j = history.jobs(cfg, "shop")[0]
     assert (j["status"], j["state"]) == ("running", "retrying") and j["retry_at"] > time.time() * 1000 and "503" in j["error"]
     matomo.fail.clear()

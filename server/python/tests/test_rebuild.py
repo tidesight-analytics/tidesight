@@ -46,6 +46,9 @@ pipeline.run(Config(raw, path))
 """
 
 
+NOW = pipeline.PIPELINE_VERSION
+
+
 @pytest.fixture
 def old(world, monkeypatch):  # noqa: F811
     """Derived data made by an earlier version, in batches of three hits; what a rebuild must give is in `expected`."""
@@ -163,7 +166,7 @@ def test_damage_found_on_the_way_is_not_gone_on_with(old, tmp_path, monkeypatch)
 
 def test_a_rebuild_no_longer_needed_is_forgotten(old, tmp_path, monkeypatch):
     kill(old, tmp_path, "batch", 5)
-    monkeypatch.setattr(pipeline, "PIPELINE_VERSION", 3)  # the setting that asked for it was put back
+    monkeypatch.setattr(pipeline, "PIPELINE_VERSION", NOW)  # the setting that asked for it was put back
     assert "rebuilt" not in pipeline.run(old) and leftovers(old) == []
 
 

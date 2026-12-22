@@ -127,7 +127,7 @@ def _dummy_hash() -> str:
     return _DUMMY_HASH[0]
 
 
-MEMORY_LASTS = True  # whether a process answers more than one request. Not in PHP: what it counted is gone with the answer
+MEMORY_LASTS = True  # whether a process answers more than one request. Not in PHP, nor as CGI: what it counted is gone with the answer
 
 
 class SharedThrottle:

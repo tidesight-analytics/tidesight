@@ -96,6 +96,8 @@ def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict
     since, started = doc.get("unfinished_since"), doc.get("started_at")
     if not started:
         name = "never"
+    elif isinstance(since, int) and since == started and now - since > CRON_QUIET_MS and _rebuilding_now(cfg, now):
+        name = "running"
     elif STARTED_BY == "schedule" and isinstance(started, int) and now - started > CRON_STOPPED_MS:
         name = "stopped"
     elif isinstance(since, int):
@@ -104,6 +106,13 @@ def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict
         name = "failed" if any(s.get("state") == "failed" for s in steps.values()) else "ok"
     return {"state": name, "started_by": STARTED_BY, "started_at": started, "finished_at": doc.get("finished_at"),
             "steps": steps}
+
+
+def _rebuilding_now(cfg: Config, now: int) -> bool:
+    """Whether a rebuild is going on, which may take hours: where one program starts the runs one after the other (serve.py),
+    none begins in the meantime."""
+    alive = derived(cfg).get("updated_at")
+    return isinstance(alive, int) and now - alive < CRON_QUIET_MS
 
 
 # ---------------------------------------------------------------------------

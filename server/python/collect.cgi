@@ -20,7 +20,10 @@ sys.path.insert(0, CODE)
 
 from wsgiref.handlers import CGIHandler  # noqa: E402
 
+from tidesight import auth  # noqa: E402
 from tidesight.wsgi import application  # noqa: E402
+
+auth.MEMORY_LASTS = False
 
 if __name__ == "__main__":
     CGIHandler().run(application)

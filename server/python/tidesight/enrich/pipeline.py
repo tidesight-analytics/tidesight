@@ -101,7 +101,7 @@ class Enricher:
         rebuilding = rebuild or (state["version"] is not None and state["version"] != version)
         if not rebuilding and state["last_id"] and self._numbers_given_again(state["last_id"]):
             log.warning("hits were numbered from the start again after a deletion: computing the reports again from all of them")
-            rebuild = rebuilding = True
+            rebuilding = True
         if rebuilding:
             conn.close()
             target = self.derived_file + NEXT_SUFFIX
@@ -136,8 +136,9 @@ class Enricher:
         return stats
 
     def _numbers_given_again(self, last_id: int) -> bool:
-        """Whether the last hit's number is below what was processed: before maintenance._hold_numbers(), deleting the last
-        rows of events.db let SQLite give their numbers to new hits, which looked processed."""
+        """Whether the last hit's number is below what was processed: a backup of events.db was put back; or its last rows were
+        deleted by a version without maintenance._hold_numbers(), and SQLite gave their numbers to new hits, which looked
+        processed."""
         reader = RawReader(self.data_dir)
         try:
             return reader.last() < last_id
@@ -147,12 +148,13 @@ class Enricher:
     def _open_next(self, path: str, version: str, from_zero: bool) -> sqlite3.Connection:
         """The database a rebuild fills. One that was stopped (a host that limits how long a program runs, a reboot)
         goes on where it was: each batch was committed with its watermark, and what follows the batches can be done
-        twice. Not if it was made by another version, or if the rebuild is asked for by hand."""
+        twice. Not if it was made by another version, or from other raw data, or if the rebuild is asked for by hand."""
         if not from_zero and os.path.exists(path):
             conn = None
             try:
                 conn = open_derived(path)
-                if get_state(conn, "enrich")["version"] == version:
+                state = get_state(conn, "enrich")
+                if state["version"] == version and not self._numbers_given_again(state["last_id"] or 0):
                     return conn
             except sqlite3.DatabaseError as exc:
                 log.warning("the rebuild that was stopped cannot be gone on with: %s", exc)

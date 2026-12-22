@@ -572,8 +572,8 @@ def _run_job(cfg: Config, conn: sqlite3.Connection, jid: int, deadline: float) -
         if exc.transient:
             conn.execute("UPDATE history_jobs SET status = 'running', error = ?, retry_at = ? WHERE id = ? AND created_at = ?",
                          (str(exc), _now_ms() + RETRY_MS, jid, row["created_at"]))
-        else:
-            _end(cfg, conn, row, "failed", str(exc))
+            return {"retrying": str(exc)}
+        _end(cfg, conn, row, "failed", str(exc))
         return {"error": str(exc)}
     except sqlite3.OperationalError:  # locked, a full disk: nothing was written, and the next run goes on
         raise

@@ -90,6 +90,12 @@ def _json_or(raw: Optional[str], default: Any) -> Any:
         return default
 
 
+def _last_hit(events: sqlite3.Connection) -> Optional[int]:
+    """When the last hit arrived. Not the one maintenance._hold_numbers() puts in, which has no request."""
+    row = events.execute("SELECT received_at FROM raw_hits WHERE request_id > 0 ORDER BY id DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
 class Budget:
     """What one API call may decode of stored, client-sent JSON: bytes and objects (memory follows the number of
     objects: a megabyte of `[{},{},…]` is a third of a million dicts)."""
@@ -261,7 +267,7 @@ class Api:
         ev = self._conn("events.db")
         if ev is not None:
             try:
-                out["last_hit"] = ev.execute("SELECT MAX(received_at) FROM raw_hits WHERE id = (SELECT MAX(id) FROM raw_hits)").fetchone()[0]
+                out["last_hit"] = _last_hit(ev)
             except sqlite3.Error:
                 pass
             finally:
@@ -284,7 +290,7 @@ class Api:
         ev = self._conn("events.db")
         if ev is not None:
             try:
-                out["last_hit"] = ev.execute("SELECT MAX(id) AS id, MAX(received_at) AS at FROM raw_hits").fetchone()[1]
+                out["last_hit"] = _last_hit(ev)
                 out["flagged_today"] = ev.execute(
                     "SELECT site_status, COUNT(*) FROM raw_requests WHERE received_at > ? AND site_status != 'ok' "
                     "GROUP BY site_status", (int(time.time() * 1000) - 86400000,)).fetchall()
