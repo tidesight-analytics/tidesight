@@ -1,5 +1,5 @@
 // Lazily loads the vendored rrweb player (session replay, DOM snapshots).
-let loading = null;
+let loading = null; // kept once it worked: a failed download is asked for again
 
 export function loadPlayer() {
   if (loading) return loading;
@@ -16,9 +16,10 @@ export function loadPlayer() {
       const Player = mod && (mod.default || mod);
       if (typeof Player === 'function') resolve(Player); else reject(new Error('rrweb player failed to load'));
     };
-    script.onerror = () => reject(new Error('rrweb player failed to load'));
+    script.onerror = () => { script.remove(); css.remove(); reject(new Error('rrweb player failed to load')); };
     document.head.appendChild(script);
   });
+  loading.catch(() => { loading = null; });
   return loading;
 }
 

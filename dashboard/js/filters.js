@@ -203,8 +203,8 @@ export async function loadSegments(ctx, force = false) {
   try {
     const res = await ctx.rawApi('segments', { site: ctx.site });
     state.segments = { site: ctx.site, list: res.segments || [] };
-  } catch (e) {
-    state.segments = { site: ctx.site, list: [] };
+  } catch (e) { // not "no segment": what was known stays, and the next look asks again
+    return state.segments && state.segments.site === ctx.site ? state.segments.list : [];
   }
   return state.segments.list;
 }
