@@ -44,10 +44,7 @@ final class Setup
      */
     private static function place(): string
     {
-        return md5(implode('|', array_map(function (string $dir): string {
-            $dir = Store::slashes((string)(realpath($dir) ?: $dir));
-            return DIRECTORY_SEPARATOR === '\\' ? strtolower($dir) : $dir;
-        }, [ABSPATH, WP_CONTENT_DIR, Store::uploads(), dirname(TIDESIGHT_FILE)])));
+        return md5(implode('|', array_map([Store::class, 'real'], [ABSPATH, WP_CONTENT_DIR, Store::uploads(), dirname(TIDESIGHT_FILE)])));
     }
 
     /** The site's addresses, as its settings give them: plugins for several languages change home_url() from page to page. */
@@ -88,14 +85,7 @@ final class Setup
         if (Stats::missing()) {
             return false;
         }
-        $set = [];
-        if (Store::get('name') === '') {
-            $set['name'] = 'site-data-' . bin2hex(random_bytes(2));
-        }
-        if (Store::get('dir') === '') {
-            $set['dir'] = '.ht.' . bin2hex(random_bytes(16));
-        }
-        Store::set($set);
+        self::names();
         $problem = self::folder();
         if ($problem !== '') {
             set_transient('tidesight_error', ['at' => time(), 'text' => $problem], WEEK_IN_SECONDS);
@@ -107,6 +97,9 @@ final class Setup
         }
         if (Store::get('version') !== Store::version() || Store::get('place') !== self::place()) { // not for a new address alone
             self::scripts();
+            if (Store::get('version') === '' || Store::get('place') !== self::place()) { // activated again, or another host
+                Store::set(['refused' => false]);
+            }
             self::door();
         }
         if (!wp_next_scheduled('tidesight_hourly')) {
@@ -117,6 +110,38 @@ final class Setup
         delete_transient('tidesight_error');
         Stats::work(5); // makes the databases, so that the statistics open on "no visits yet"
         return true;
+    }
+
+    /** The names of this website's file and private folder: made once, found again, and never those of another website. */
+    private static function names(): void
+    {
+        if (Store::get('dir') !== '' && Store::owner(Store::uploads() . '/' . Store::get('dir')) === 'other') { // a copy that shares the original's uploads
+            self::remove_door();
+            Store::set(['dir' => '', 'name' => '', 'at' => '', 'site' => '']);
+        }
+        if (Store::get('dir') === '') {
+            $newest = 0;
+            $set = ['dir' => '.ht.' . bin2hex(random_bytes(16))];
+            foreach (@scandir(Store::uploads()) ?: [] as $d) { // the database was restored from before the plugin was installed
+                $file = Store::uploads() . '/' . $d . '/tidesight.toml';
+                if (preg_match('/^\.ht\.[0-9a-f]{32}$/D', $d) && is_file($file) && in_array(Store::owner(dirname($file)), ['this', 'nobody'], true) && filemtime($file) > $newest) {
+                    $newest = filemtime($file);
+                    $set['dir'] = $d;
+                }
+            }
+            Store::set($set);
+            foreach (glob(ABSPATH . 'site-data-*.php') ?: [] as $file) {
+                if (self::own_door($file)) {
+                    Store::set(['name' => basename($file, '.php')]);
+                }
+            }
+        }
+        while (Store::get('name') === '') {
+            $name = 'site-data-' . bin2hex(random_bytes(4));
+            if (!file_exists(ABSPATH . $name . '.php')) { // the sites of a network share the folder of these files
+                Store::set(['name' => $name]);
+            }
+        }
     }
 
     /** The private folder, and what tells each web server to keep its files to itself. */
@@ -142,12 +167,14 @@ final class Setup
                 return sprintf(__('Tidesight cannot write in %s: give WordPress the right to write there, as for uploading images.', 'tidesight'), $dir);
             }
         }
+        Store::mark($dir);
         return '';
     }
 
     /** tidesight.toml. The property, and what people set in the dashboard, are in properties.json, next to it. */
     public static function configure(): void
     {
+        Stats::engine();
         $q = function (string $s): string {
             return '"' . addcslashes($s, "\\\"") . '"';
         };
@@ -163,9 +190,9 @@ final class Setup
             'log_file = ' . $q($dir . '/tidesight.log'),
             'allow_data_in_web_root = true   # the plugin checks that the folder is private (Site Health)',
             'min_free_disk_mb = 50',
+            'journal_mode = ' . (Engine::network($dir) ? '"delete"           # a disk shared over a network' : '"wal"'),
             '',
             '[enrich]',
-            'geo_dir = ' . $q($dir . '/geo'),
             'geo_dbip = ["asn"]              # GeoLite2 has the cities: 125 MB less in uploads and in backups',
             'geo_refresh_days = ' . (Store::get('geo') ? 14 : 0),
             '',
@@ -187,6 +214,14 @@ final class Setup
     private static function property(): bool
     {
         $hosts = self::hosts();
+        if (Store::get('site') === '') { // found again with its folder
+            foreach (Stats::ask('GET', 'properties')['properties'] ?? [] as $p) {
+                if (array_intersect((array)($p['origins'] ?? []), $hosts)) {
+                    Store::set(['site' => $p['id']]);
+                    break;
+                }
+            }
+        }
         $id = Store::get('site');
         if ($id !== '' && ($now = Stats::ask('GET', 'property', ['site' => $id])) !== null) {
             $new = array_values(array_diff($hosts, (array)($now['origins'] ?? [])));
@@ -263,6 +298,12 @@ final class Setup
         return Store::slashes(ABSPATH) . '/' . Store::get('name') . '.php';
     }
 
+    /** Whether that file is this site's, and not another's of the network: it names the private folder. */
+    private static function own_door(string $file): bool
+    {
+        return Store::get('dir') !== '' && strpos((string)@file_get_contents($file), (string)Store::get('dir')) !== false;
+    }
+
     /**
      * The file that receives the visits, in the website's folder. It loads neither WordPress nor its plugins: a visit costs
      * the server a few milliseconds. Where it cannot be written or run, WordPress itself answers, at the same speed as a page.
@@ -281,8 +322,12 @@ final class Setup
             . "\$r = explode('&', isset(\$_SERVER['QUERY_STRING']) ? \$_SERVER['QUERY_STRING'] : '', 2);\n"
             . 'Tidesight\\WP\\hit(' . $rel(Store::data()) . ", strncmp(\$r[0], 'r=', 2) === 0 ? rawurldecode(substr(\$r[0], 2)) : '', isset(\$r[1]) ? \$r[1] : '', "
             . "\$_SERVER['SCRIPT_NAME'] . '?r=');\n";
+        if (Store::get('refused')) {
+            Store::set(['door' => 'route']);
+            return;
+        }
         $file = self::door_file();
-        $ours = is_file($file) ? strpos((string)@file_get_contents($file), 'Tidesight') !== false : true;
+        $ours = !is_file($file) || self::own_door($file);
         $written = $ours && (@file_get_contents($file) === $text || @file_put_contents($file, $text, LOCK_EX) === strlen($text));
         Store::set(['door' => $written ? 'file' : 'route']);
         if ($written && self::answers() === false) {
@@ -293,10 +338,22 @@ final class Setup
         }
     }
 
+    /**
+     * Once a day where WordPress answers visits itself: the small file is quicker, and what kept it from answering may have been
+     * only that the plugin's files were being replaced. Pages kept by a cache go on working, as WordPress still answers them.
+     */
+    public static function door_again(): void
+    {
+        if (Store::get('door') === 'route' && !Store::get('refused') && !get_transient('tidesight_door')) {
+            set_transient('tidesight_door', 1, DAY_IN_SECONDS);
+            self::door();
+        }
+    }
+
     public static function remove_door(): void
     {
         $file = self::door_file();
-        if (Store::get('name') !== '' && is_file($file) && strpos((string)@file_get_contents($file), 'Tidesight') !== false) {
+        if (Store::get('name') !== '' && is_file($file) && self::own_door($file)) {
             @unlink($file);
         }
     }

@@ -16,6 +16,7 @@ final class Store
         'at' => '',                 // where it was last, should the uploads folder change without it
         'site' => '',               // the id of this website's property
         'door' => '',               // 'file': the small file in the website's folder answers; 'route': WordPress does
+        'refused' => false,         // browsers cannot reach that file, whatever the server says (assets/page.js found out)
         'cookies' => 'never',       // never | consent | always: when a visitor may be recognised on another day
         'view' => ['administrator', 'editor'],
         'skip' => ['administrator', 'editor'],
@@ -29,12 +30,17 @@ final class Store
 
     /** @var array|null */
     private static $all = null;
+    /** @var bool the plugin itself is saving: anything else that writes the option is somebody's form (Page::clean()) */
+    public static $saving = false;
 
     public static function all(): array
     {
         if (self::$all === null) {
             $saved = get_option(self::OPTION);
             self::$all = (is_array($saved) ? $saved : []) + self::DEFAULTS;
+            foreach (['name' => '/^site-data-[0-9a-f]{4,16}$/D', 'dir' => '/^\.ht\.[0-9a-f]{32}$/D'] as $k => $form) { // they become paths
+                self::$all[$k] = preg_match($form, (string)self::$all[$k]) ? self::$all[$k] : '';
+            }
         }
         return self::$all;
     }
@@ -47,7 +53,12 @@ final class Store
     public static function set(array $values): void
     {
         self::$all = array_intersect_key($values + self::all(), self::DEFAULTS);
-        update_option(self::OPTION, self::$all, true);
+        self::$saving = true;
+        try {
+            update_option(self::OPTION, self::$all, true);
+        } finally {
+            self::$saving = false;
+        }
     }
 
     /** Another blog of a network has its own. */
@@ -60,7 +71,39 @@ final class Store
     public static function data(): string
     {
         $dir = self::uploads() . '/' . self::get('dir');
-        return self::get('at') === '' || self::get('at') === $dir || is_dir($dir) || !is_dir(self::get('at')) ? $dir : self::get('at');
+        $at = (string)self::get('at');
+        return $at === '' || $at === $dir || is_dir($dir) || !in_array(self::owner($at), ['this', 'nobody'], true) ? $dir : $at;
+    }
+
+    const MARK = 'website.json';
+
+    /**
+     * Whose a private folder is, as it says itself: 'this' website's; 'other', a website on this server that is still there (a
+     * copy of a website, made to try things, starts with the paths of the original, and must keep its hands off it); 'nobody'
+     * whose website is gone, or whose folder this one is a copy of; '' when it does not say.
+     */
+    public static function owner(string $dir): string
+    {
+        $m = json_decode((string)@file_get_contents($dir . '/' . self::MARK), true);
+        if (!is_array($m) || !isset($m['website'], $m['folder'])) {
+            return '';
+        }
+        if ($m['website'] === self::real(ABSPATH)) {
+            return 'this';
+        }
+        return $m['folder'] === self::real($dir) && is_file($m['website'] . '/wp-load.php') ? 'other' : 'nobody';
+    }
+
+    public static function mark(string $dir): void
+    {
+        file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    /** The same however it is written: on Windows, the command line and the web server differ in capitals. */
+    public static function real(string $dir): string
+    {
+        $dir = self::slashes((string)(realpath($dir) ?: $dir));
+        return DIRECTORY_SEPARATOR === '\\' ? strtolower($dir) : $dir;
     }
 
     /** The uploads folder, on this server even where a plugin keeps the media elsewhere (s3://…). */

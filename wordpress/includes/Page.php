@@ -64,7 +64,7 @@ final class Page
         wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), true);
         wp_enqueue_script('tidesight-page', plugins_url('assets/page.js', TIDESIGHT_FILE), ['tidesight-api'], Store::version(), true);
         wp_add_inline_script('tidesight-page', 'window.tidesightAccess=' . wp_json_encode(self::access() + [
-            'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'),
+            'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'), 'policy' => Stats::ready() ? Stats::policy() : '',
             'text' => [
                 'waiting' => __('Waiting for the first visit. Yours do not count while you are signed in: open your website in a private window, or let the next visitor do it.', 'tidesight'),
                 'open' => __('Open my website', 'tidesight'),
@@ -112,14 +112,18 @@ final class Page
         }
         $r = explode('?', self::unpack((string)($_GET['r'] ?? '')), 2); // phpcs:ignore WordPress.Security
         $method = $_SERVER['REQUEST_METHOD'] === 'POST' ? strtoupper((string)($_GET['m'] ?? 'POST')) : 'GET'; // phpcs:ignore WordPress.Security
-        if (!preg_match('/^[a-z_]+$/', $r[0]) || !in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        if (!preg_match('/^[a-z_]+$/D', $r[0]) || !in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
             self::reply(404, ['error' => 'unknown endpoint']);
         }
-        $type = (string)($_SERVER['CONTENT_TYPE'] ?? '');
-        $file = strpos($type, 'zip') !== false;     // an export of another tool: the file itself is the body
-        $body = $method === 'GET' ? '' : ($file ? null : self::unpack((string)wp_unslash($_POST['b'] ?? ''))); // phpcs:ignore WordPress.Security
-        $done = Stats::run(function () use ($method, $r, $body, $type, $file) {
-            $answer = Stats::request($method, $r[0], $r[1] ?? '', $body, wp_get_current_user()->user_login, current_user_can('tidesight_manage'), $file ? $type : 'application/json');
+        $body = $method === 'GET' ? '' : ($_FILES ? null : self::unpack((string)wp_unslash($_POST['b'] ?? ''))); // phpcs:ignore WordPress.Security
+        if ($r[0] === 'history' && $body && is_multisite() && !is_super_admin()) { // those who run one site of a network do not reach into the server's own
+            $url = (string)(((array)json_decode($body, true))['url'] ?? '');
+            if ($url !== '' && !wp_http_validate_url(strpos($url, '://') === false ? 'https://' . $url : $url)) {
+                self::reply(400, ['error' => __('This address cannot be used here: only the network\'s administrators can import from the server\'s own network.', 'tidesight')]);
+            }
+        }
+        $done = Stats::run(function () use ($method, $r, $body) { // no body: a file, another tool's export
+            $answer = Stats::request($method, $r[0], $r[1] ?? '', $body, wp_get_current_user()->user_login, current_user_can('tidesight_manage'));
             while (ob_get_level() > 0) { // what other plugins printed, and buffers that would hold a long export in memory
                 ob_end_clean();
             }
@@ -167,7 +171,7 @@ final class Page
         }
         switch ((string)($_POST['do'] ?? '')) {
             case 'route': // the browser found that the small file does not answer, and that WordPress does
-                Store::set(['door' => 'route']);
+                Store::set(['door' => 'route', 'refused' => true]);
                 self::reply(200, ['cleared' => Caches::clear()]);
                 break;
             case 'caches':
@@ -228,12 +232,18 @@ final class Page
         });
     }
 
-    /** The form's values over the current ones; what is not on the form stays. */
+    /**
+     * The form's values over the current ones; what is not on the form stays. On a network, those who run one site must not
+     * reach the names of files and folders this way: only Store::set() writes them.
+     */
     public static function clean($in): array
     {
         $now = Store::all();
-        if (!is_array($in) || empty($in['form'])) { // Store::set() itself
+        if (Store::$saving) {
             return is_array($in) ? array_intersect_key($in + $now, Store::DEFAULTS) : $now;
+        }
+        if (!is_array($in) || empty($in['form'])) {
+            return $now;
         }
         $roles = array_keys(wp_roles()->roles);
         $new = $now;

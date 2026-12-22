@@ -86,6 +86,9 @@ final class Posts
             $rows = $page['rows'] ?? [];
             foreach ($rows as $r) {
                 $path = rawurldecode((string)$r['value']);
+                if (strlen($path) > 400) { // no post has such an address, and anyone can send thousands of them
+                    continue;
+                }
                 if (!isset($known[$path])) {
                     if (microtime(true) > $until) {
                         delete_transient('tidesight_synced'); // the rest next time
@@ -103,7 +106,7 @@ final class Posts
             }
         }
         if ($learnt) {
-            update_option('tidesight_paths', array_slice($known, -20000, null, true), false);
+            update_option('tidesight_paths', array_slice($known, -10000, null, true), false);
         }
         global $wpdb;
         $now = [];

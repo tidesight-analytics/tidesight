@@ -48,7 +48,7 @@ final class Stats
      * One request to Tidesight's API for $user: [status, headers, body as an iterable of strings], or null. To call inside
      * run(), as long as the body is being read.
      */
-    public static function request(string $method, string $endpoint, string $query, ?string $body, string $user, bool $admin, string $type = 'application/json'): array
+    public static function request(string $method, string $endpoint, string $query, ?string $body, string $user, bool $admin): array
     {
         $config = Store::config();
         if (self::$app === null || self::$of !== $config) {
@@ -61,12 +61,9 @@ final class Stats
         }
         self::$app->who = $user;
         self::$app->manages = $admin;
-        $server = ['HTTP_X_TIDESIGHT' => '1', 'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => $type,
+        $server = ['HTTP_X_TIDESIGHT' => '1', 'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
             'REMOTE_ADDR' => (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 'SERVER_NAME' => 'wordpress', 'SERVER_PORT' => is_ssl() ? '443' : '80',
             'HTTP_HOST' => (string)wp_parse_url(home_url(), PHP_URL_HOST), 'HTTPS' => is_ssl() ? 'on' : ''];
-        if ($body === null && isset($_SERVER['CONTENT_LENGTH'])) {
-            $server['CONTENT_LENGTH'] = (string)$_SERVER['CONTENT_LENGTH'];
-        }
         $answer = Engine::ask(self::$app, $method, '/dashboard/api/' . $endpoint, $query, $server, $body);
         if ($method !== 'GET' && $answer[0] < 400) {
             Engine::resolve($config, Engine::json($config)); // a property changed: the tracker hears of it
@@ -123,6 +120,26 @@ final class Stats
             Import::offer();
             return Engine::work(Store::config(), $seconds, Engine::json(Store::config()));
         });
+    }
+
+    /**
+     * What the dashboard's page may load (wsgi.content_security_policy()): recordings and page snapshots are sent by visitors,
+     * and must not make an administrator's browser call another server. Kept until the properties change.
+     */
+    public static function policy(): string
+    {
+        self::engine();
+        $made = @filemtime(Engine::json(Store::config())) . '-' . Store::version();
+        $kept = get_transient('tidesight_policy');
+        if (!is_array($kept) || $kept[0] !== $made) {
+            $text = self::run(function () {
+                Engine::modules(['tidesight.wsgi']);
+                return (string)\Tidesight\wsgi\content_security_policy(Engine::config(Store::config()));
+            });
+            $kept = [$made, $text === null ? "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'" : (string)preg_replace('/;\s*frame-ancestors[^;]*/', '', $text)];
+            set_transient('tidesight_policy', $kept, WEEK_IN_SECONDS);
+        }
+        return $kept[1];
     }
 
     /** When the jobs last ran (a time), or 0. */

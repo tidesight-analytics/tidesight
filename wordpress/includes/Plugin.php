@@ -95,7 +95,8 @@ final class Plugin
             return;
         }
         Stats::work(20);
-        Posts::sync(10);
+        Setup::door_again();
         Report::turn();
+        Posts::sync(10);
     }
 }

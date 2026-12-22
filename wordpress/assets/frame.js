@@ -6,6 +6,12 @@
   try { outer = parent !== window && parent.tidesightAccess ? parent : null; } catch (e) { /* another website */ }
   if (!outer) { document.documentElement.hidden = true; return; }
   const access = outer.tidesightAccess, api = window.tidesightApi(access);
+  if (access.policy) { // before the dashboard loads: what recordings sent by visitors may not do
+    const policy = document.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = access.policy;
+    document.head.prepend(policy);
+  }
   window.tidesightHost = {
     name: 'WordPress', site: access.site, tracking: true, fetch: api.fetch,
     work: () => fetch(access.ajax, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ action: 'tidesight_tool', do: 'import', _ajax_nonce: access.nonce }) }), // some of an import

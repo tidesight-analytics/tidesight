@@ -22,6 +22,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import urllib.error
@@ -165,7 +166,7 @@ class Check:
         out = self.cli("plugin", "activate", "tidesight")
         assert "Warning" not in out and "Notice" not in out, out
         o = self.option()
-        assert re.fullmatch(r"site-data-[0-9a-f]{4}", o["name"]) and re.fullmatch(r"\.ht\.[0-9a-f]{32}", o["dir"]) and o["site"], o
+        assert re.fullmatch(r"site-data-[0-9a-f]{8}", o["name"]) and re.fullmatch(r"\.ht\.[0-9a-f]{32}", o["dir"]) and o["site"], o
         assert o["door"] == "file" and os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")), o
         data = os.path.join(self.a.path, "wp-content", "uploads", o["dir"])
         assert os.path.isfile(os.path.join(data, "tidesight.toml")) and os.path.isfile(os.path.join(data, "properties.json")), os.listdir(data)
@@ -313,7 +314,9 @@ class Check:
         assert status in (200, 202, 204), (status, text)
         self.work()
         assert self.views() == before + 1
-        self.php("\\Tidesight\\WP\\Setup::door(); return 1;")
+        self.php("\\Tidesight\\WP\\Store::set(['refused' => true]); \\Tidesight\\WP\\Setup::door_again(); return 1;")
+        assert self.option()["door"] == "route", "what a browser found was forgotten"
+        self.php("\\Tidesight\\WP\\Store::set(['refused' => false]); delete_transient('tidesight_door'); \\Tidesight\\WP\\Setup::door_again(); return 1;")
         assert self.option()["door"] == "file"
 
     def check_an_update(self) -> None:
@@ -335,6 +338,50 @@ class Check:
         after = self.option()
         assert (after["site"], after["name"], after["dir"], after["door"]) == (before["site"], before["name"], before["dir"], "file"), after
         assert self.views() == views
+
+    def check_whose_folder(self) -> None:
+        """A website finds its statistics again when its database was restored, and a copy of a website keeps off the original's."""
+        o = self.option()
+        up = os.path.join(self.a.path, "wp-content", "uploads")
+        prepare = "\\Tidesight\\WP\\Store::forget(); return \\Tidesight\\WP\\Setup::prepare(true);"
+        assert self.php("delete_option('tidesight'); " + prepare) is True
+        again = self.option()
+        assert [again[k] for k in ("dir", "site", "name")] == [o[k] for k in ("dir", "site", "name")], again
+
+        original = tempfile.mkdtemp(prefix="tidesight-original-")
+        theirs = os.path.join(original, ".ht." + "0" * 32)
+        os.makedirs(theirs)
+        for f in (os.path.join(original, "wp-load.php"), os.path.join(theirs, "properties.json"), os.path.join(theirs, "events.db")):
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write("theirs")
+        mark = "file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s')])); "
+        path = theirs.replace("\\", "/")
+        mine = os.path.join(up, o["dir"]).replace("\\", "/")
+        fresh = ".ht." + "f" * 32
+        try:
+            # Its database came with it, so with the original's paths; its uploads did not.
+            self.php(mark % (path, original.replace("\\", "/"), path) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'version' => '']); return 1;" % (fresh, path))
+            assert self.php(prepare) is True
+            now = self.option()
+            assert now["dir"] == fresh and now["at"].endswith(fresh) and now["site"], now
+            assert sorted(os.listdir(theirs)) == ["events.db", "properties.json", "website.json"]
+            # Its uploads folder is the original's.
+            self.php(mark % (mine, original.replace("\\", "/"), mine) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
+            before = {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in ("properties.json", "tidesight.toml", "website.json")}
+            assert self.php(prepare) is True
+            now = self.option()
+            assert now["dir"] not in (o["dir"], "") and now["name"] != o["name"], now
+            assert before == {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in before}
+        finally:
+            self.php("\\Tidesight\\WP\\Setup::remove_door(); return 1;")
+            self.php(mark % (mine, "' . ABSPATH . '", mine) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
+                     % ("['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']" % (o["dir"], mine, o["site"], o["name"])))
+            for d in {fresh, now["dir"]} - {o["dir"]}:
+                shutil.rmtree(os.path.join(up, d), ignore_errors=True)
+            shutil.rmtree(original, ignore_errors=True)
+        back = self.option()
+        assert [back[k] for k in ("dir", "site", "name", "door")] == [o[k] for k in ("dir", "site", "name")] + ["file"], back
+        assert self.views() > 0
 
     def check_deletion(self) -> None:
         o = self.option()
