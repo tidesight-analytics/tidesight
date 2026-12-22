@@ -57,17 +57,28 @@ const NO_SITE_VIEWS = new Set(['properties', 'users', 'status']);
 // property being left, or no property at all.
 export const viewForSite = (view) => (NO_SITE_VIEWS.has(view) || view === 'session' || view === 'visitor' ? 'overview' : view);
 
+// The views this person can choose now: the menu and the command palette offer the same ones. (A view left out still
+// opens from a link; what may be read or changed is the server's decision.)
+export function offered(ctx) {
+  const admin = !!(state.me && state.me.admin);
+  return VIEWS.filter((v) => {
+    if (v.group || v.hidden) return false;
+    if (PUBLIC) return v.id === 'realtime' ? !!ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime') : PUBLIC_VIEWS.has(v.id);
+    if (v.id === 'goals') return ctx.goals.length > 0 || admin;
+    if (v.id === 'property') return !!ctx.site;
+    if (v.id === 'users') return admin && state.me.auth !== 'none';
+    return true;
+  });
+}
+
 // ---- rail ------------------------------------------------------------------------------------------
 function renderNav(ctx) {
   const nav = document.getElementById('nav');
+  const views = offered(ctx);
   nav.replaceChildren();
   for (const v of VIEWS) {
     if (v.group) { if (!PUBLIC) nav.appendChild(el('h3', { text: v.group })); continue; }
-    if (v.hidden || (PUBLIC && !PUBLIC_VIEWS.has(v.id))) continue;
-    if (PUBLIC && v.id === 'realtime' && !(ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime'))) continue;
-    if (v.id === 'goals' && !ctx.goals.length && !(state.me && state.me.admin)) continue;
-    if (v.id === 'property' && !ctx.site) continue;
-    if (v.id === 'users' && !(state.me && state.me.admin && state.me.auth !== 'none')) continue;
+    if (!views.includes(v)) continue;
     const a = el('a', { href: hrefFor(v.id), 'aria-current': ctx.view === v.id ? 'page' : null });
     const ic = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
     ic.appendChild(s('path', { d: v.icon, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
@@ -609,7 +620,7 @@ async function boot() {
   onReplace(render);
   window.addEventListener('hashchange', render);
   if (!PUBLIC) {
-    registerShortcuts({ render, views: VIEWS, viewForSite, toggleTheme,
+    registerShortcuts({ render, offered, viewForSite, toggleTheme,
       shift: (dir) => { const ctx = context(); const meta = VIEWS.find((v) => v.id === ctx.view) || {}; if (!meta.bar) shift(ctx, dir); } });
     // Keep "Updated … ago" honest on a long-open page.
     setInterval(() => { if (document.visibilityState === 'visible') refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 5 * 60000);
