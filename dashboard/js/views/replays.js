@@ -2,6 +2,7 @@
 import { card, el, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { loadPlayer, sanitizeEvents } from '../player.js';
+import { hrefFor } from '../state.js';
 import { labelFor } from '../widgets.js';
 
 export const attachFirst = true;
@@ -23,7 +24,17 @@ export async function render(root, ctx) {
       r.errors ? el('span', { class: 'badge', text: r.errors + ' errors' }) : null,
       r.rage_clicks ? el('span', { class: 'badge', text: r.rage_clicks + ' rage' }) : null].filter(Boolean)) },
   ], res.rows, { sortKey: null, exportName: ctx.site + '-recordings-' + ctx.from + '_' + ctx.to, onRowClick: (r) => ctx.go('replays', { session: r.session_key }),
-    empty: 'No recorded visits in this period. Session replay is off by default: enable features.replay (and its sample_rate) for the site.' });
+    empty: 'No recorded visits in this period.' });
+  if (!res.rows.length && !ctx.params.get('q')) await whyNone(c.body, ctx);
+}
+
+// Recording may be off, or nobody can be recorded: said where people look for the recordings.
+async function whyNone(body, ctx) {
+  const p = await ctx.rawApi('property', { site: ctx.site }).catch(() => null);
+  if (!p) return;
+  const to = (tab, text) => (p.can_edit ? el('a', { href: hrefFor('property', { tab }), text }) : text);
+  if (!p.features.replay) body.append(el('p', { class: 'note' }, 'Session replay is off. It is switched on in ', to('collection', 'Settings, Data collection'), '.'));
+  else if (p.privacy.cookieless) body.append(el('p', { class: 'note' }, 'This property keeps nothing in visitors’ browsers, so only those who accept cookies are recorded. See ', to('privacy', 'Settings, Privacy'), '.'));
 }
 
 async function renderPlayer(root, ctx, key) {

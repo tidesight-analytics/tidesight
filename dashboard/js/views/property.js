@@ -276,6 +276,8 @@ function collection(root, ctx, p, { disabled, form }) {
       c.body.appendChild(row);
     }
     root.appendChild(c.root);
+      if (key === 'replay' && p.privacy.cookieless) c.body.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', {}, 'Only visitors who accept cookies are recorded: this property keeps nothing in the others’ browsers (',
+        el('a', { href: hrefFor('property', { site: p.id, tab: 'privacy' }), text: 'Privacy' }), ').')));
   }
   const ex = card({ title: 'Pages not tracked', span: 12 });
   const paths = tagInput(p.exclude_paths, { placeholder: '/admin/*, /preview/*', disabled, onChange: (v) => form.edit({ exclude_paths: v }) });

@@ -19,6 +19,8 @@ export async function render(root, ctx) {
     format: (v) => fmt.pct(v),
     max: 1,
   });
+  if (ctx.siteInfo && ctx.siteInfo.cookieless) c.body.appendChild(Object.assign(document.createElement('p'), { className: 'note',
+    textContent: 'This property keeps nothing in visitors’ browsers: only those who accept cookies are recognised when they come back.' }));
   c.body.appendChild(Object.assign(document.createElement('p'), { className: 'note',
     textContent: 'Each row is the visitors first seen in that ' + unit.toLowerCase() + '; cells show the share who visited again in later ' + unit.toLowerCase() + 's.' }));
 }
