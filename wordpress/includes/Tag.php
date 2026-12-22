@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Tag
 {
     /** Tells the plugins that delay, merge or move scripts to leave this one alone: it is small, and late is lost. */

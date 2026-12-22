@@ -6,6 +6,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Updates
 {
     const LATEST = 'https://api.github.com/repos/tidesight-analytics/tidesight/releases/latest';

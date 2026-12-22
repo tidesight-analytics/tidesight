@@ -7,6 +7,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 use Tidesight\App\Engine;
 
 final class Import

@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Posts
 {
     const META = '_tidesight_views'; // pageviews in the last 30 days, brought up to date by sync()

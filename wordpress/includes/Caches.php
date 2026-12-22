@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Caches
 {
     /** Empties them, and returns the names of those that were there. */

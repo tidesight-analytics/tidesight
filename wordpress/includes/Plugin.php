@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Plugin
 {
     public static function start(): void

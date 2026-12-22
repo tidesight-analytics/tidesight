@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 final class Store
 {
     const OPTION = 'tidesight';

@@ -15,6 +15,7 @@ import argparse
 import base64
 import html
 import http.cookiejar
+import io
 import json
 import os
 import re
@@ -28,6 +29,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
@@ -236,6 +238,30 @@ class Check:
         status, _, page = self.admin.ask("/wp-admin/options.php", fields)
         assert status == 200 and "Settings saved" in page, (status, re.sub(r"<[^>]+>", " ", page)[:500])
         return page
+
+    def check_dashboard(self) -> None:
+        self._access = self._access or self.access()
+        page = self.admin.page("/wp-admin/admin.php?page=tidesight")
+        m = re.search(r'<iframe id="tidesight"[^>]*data-src="([^"]+)"', page)
+        assert m, "no frame on the statistics page"
+        status, _, text = Browser(self.url).ask(html.unescape(m.group(1)).split("#")[0])
+        assert status == 200 and "frame.js" in text and self._access["nonce"] not in text, status  # the page alone knows nothing
+        policy = self.access()["policy"]  # set by assets/frame.js
+        assert "default-src" in policy and "object-src 'none'" in policy and "'unsafe-eval'" not in policy, policy
+        # A file, here an export of Plausible, goes to Tidesight through WordPress as a file.
+        z = io.BytesIO()
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("imported_visitors_20250101_20250102.csv", "date,visitors,pageviews,bounces,visits,visit_duration\n2025-01-01,7,12,3,8,400\n2025-01-02,5,6,2,5,90\n")
+        body = b'--x1y2\r\nContent-Disposition: form-data; name="f"; filename="export.zip"\r\nContent-Type: application/zip\r\n\r\n' + z.getvalue() + b"\r\n--x1y2--\r\n"
+        site = self.option()["site"]
+        status, headers, text = self.admin.ask("/wp-admin/admin-ajax.php?action=tidesight&m=POST&r=" + pack("history_upload?site=" + site), body,
+                                               {"X-Tidesight-Nonce": self._access["nonce"], "Content-Type": "multipart/form-data; boundary=x1y2"})
+        assert headers.get("X-Tidesight-Status") in ("200", "201"), (status, headers.get("X-Tidesight-Status"), text[:400])
+        self.work()
+        s = self.api("overview", {"site": site, "from": "2025-01-01", "to": "2025-01-02"})
+        assert s[0] == 200 and s[1]["totals"]["pageviews"] == 18, s
+        jobs = self.api("history", {"site": site})[1]["jobs"]
+        assert self.api("history", {"site": site, "id": jobs[0]["id"]}, "DELETE")[0] == 200
 
     def check_settings(self) -> None:
         site = self.option()["site"]

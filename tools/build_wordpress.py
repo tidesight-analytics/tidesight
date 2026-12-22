@@ -55,6 +55,7 @@ def build(out: str, org: bool = False) -> str:
     edit(os.path.join(folder, "readme.txt"), lambda s: once(s, "Stable tag: 0.0.0\n", "Stable tag: %s\n" % version))
     if org:
         os.remove(os.path.join(folder, "includes", "Updates.php"))
+        os.remove(os.path.join(folder, "collector", "src", ".htaccess"))  # no hidden files there; its files print nothing by themselves
     else:
         edit(main, lambda s: once(s, " * Text Domain: tidesight\n", " * Text Domain: tidesight\n * Update URI: https://github.com/tidesight-analytics/tidesight\n"))
     with open(os.path.join(folder, "dashboard", "index.html"), encoding="utf-8") as fh:

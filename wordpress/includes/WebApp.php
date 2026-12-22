@@ -3,6 +3,8 @@
 
 namespace Tidesight\WP;
 
+defined('ABSPATH') || exit;
+
 use TsPy as P;
 
 final class WebApp extends \Tidesight\wsgi\App
