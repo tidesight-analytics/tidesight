@@ -10,6 +10,7 @@ account. For scripts and agents, nothing is asked with:
 
     python3 app/install.py --url https://stats.example.com --cron --yes
 
+It exits with 0 when all is in place, with 3 when only the cron lines are left to add, and with 1 when something is wrong.
 What is already there is kept as it is (configuration, data, cron lines): run it again at any time, for instance once the
 website's DNS or certificate is ready. --check only looks. docs/deploy-dreamhost.md describes each step by hand.
 """
@@ -124,6 +125,26 @@ def write(path, text, mode):
     os.chmod(path, mode)
 
 
+def of_the_host(rules):
+    """Whether an .htaccess holds only what a host's panel writes by itself, such as the choice of the PHP version."""
+    lines = [line.strip() for line in rules.splitlines()]
+    return all(re.match(r"(?i)</?IfModule|(AddHandler|AddType|SetHandler|suPHP_\w+|php_(value|flag|admin_\w+)|Options)\s", line) for line in lines if line and not line.startswith("#"))
+
+
+def another_website(web):
+    """What says that the folder serves a website already, or None."""
+    for name in ("wp-config.php", "index.php", "index.html", "index.htm", "index.shtml", "default.html"):
+        if os.path.exists(os.path.join(web, name)):
+            return name
+    path = os.path.join(web, ".htaccess")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            old = fh.read()
+        if "tidesight" not in old.lower() and "collect.cgi" not in old and not of_the_host(old):
+            return ".htaccess"
+    return None
+
+
 def configure(web, url):
     path = os.path.join(web, "tidesight.toml")
     data = os.path.join(web, "data")
@@ -164,12 +185,14 @@ def entry(web, kind):
     if os.path.exists(path):
         with open(path, encoding="utf-8", errors="replace") as fh:
             old = fh.read()
-        if old == rules:
+        if rules in old:
             return True
         if "tidesight" not in old.lower() and "collect.cgi" not in old:
-            stop("This folder has an .htaccess of its own (%s): it belongs to another website. Install Tidesight in a folder or a subdomain of its own." % path)
-        if kind == "fcgi" or old != first:
+            rules = old.rstrip() + "\n\n" + rules        # the host's lines (another_website() has looked): kept
+        elif kind == "fcgi" or first not in old:
             return False                # Tidesight's, edited by hand or for CGI: kept
+        else:
+            rules = old.replace(first, rules)
     write(path, rules, 0o644)
     return True
 
@@ -248,9 +271,16 @@ def check(web, url, install=True):
                     fh.write(before)
                 os.remove(os.path.join(web, "collect.cgi"))
     if not good:
-        say("\n%shealth does not answer yet: %s\n" % (url, text[:200] if status == 0 else "status %d" % status))
-        say("If the address is new, its DNS or its HTTPS certificate may not be ready. Once a browser opens it, run again:\n  %s %s"
-            % (sys.executable, os.path.join(CODE, "install.py")))
+        again = "  %s %s" % (sys.executable, os.path.join(CODE, "install.py"))
+        if status == 0:
+            say("\n%shealth does not answer yet: %s\n" % (url, text[:200]))
+            say("If the address is new, its DNS or its HTTPS certificate may not be ready. Once a browser opens it, run again:\n" + again)
+        elif status >= 500:
+            say("\n%shealth does not answer: the web server says %d. Its error log has the reason, or data/tidesight.log. See "
+                "Troubleshooting in docs/deploy-dreamhost.md, then run again:\n%s" % (url, status, again))
+        else:
+            say("\n%shealth does not answer: the web server says %d. Either that address leads to another folder than %s, or the server "
+                "does not obey the .htaccess in it (AllowOverride All). Then run again:\n%s" % (url, status, web, again))
         return False
     done("%shealth answers" % url)
     for name in ("tidesight.toml", "data/.htaccess", "app/install.py"):
@@ -298,6 +328,11 @@ def main(argv=None):
         sys.exit(0 if check(web, url, install=False) else 1)
     if web == CODE or not os.access(web, os.W_OK):
         stop("Unpack Tidesight in the website's folder (it makes app/ there), then run app/install.py.")
+    if not os.path.exists(toml):
+        other = another_website(web)
+        if other:
+            stop("This folder already holds another website (%s in %s). Install Tidesight in an empty folder, best a subdomain of its own. If the "
+                 "file is only the page your host puts in a new folder, delete it and run this again. Nothing was changed." % (other, web))
     configure(web, url)
     entry(web, "fcgi")
     if not os.path.exists(os.path.join(web, "robots.txt")):
@@ -306,11 +341,13 @@ def main(argv=None):
     done("the web server's files are in place")
     scheduled = schedule(web, a.cron, a.yes)
     ready = check(web, url)
-    say()
+    say("" if ready else "\nThen, once it answers:")
     subprocess.call([sys.executable, "-m", "tidesight.jobs", "--config", toml, "setup-link"], cwd=os.path.join(CODE, "server", "python"))
     if ready and scheduled:
         say("\nTidesight is installed. In the dashboard, add your website: it gives the line to put on its pages.")
-    sys.exit(0 if ready and scheduled else 1)
+    elif ready:
+        say("\nTidesight answers. One thing is left: the cron lines above. Then add your website in the dashboard: it gives the line to put on its pages.")
+    sys.exit((0 if scheduled else 3) if ready else 1)
 
 
 if __name__ == "__main__":
