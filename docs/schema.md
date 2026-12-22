@@ -122,7 +122,7 @@ elsewhere: never rebuilt, backed up nightly (Google keeps only 16 months).
 | `search_rows(site_id, engine, day, query, page, clicks, impressions, position)` | Google: one row per day, query and page (rare queries are not given). Bing: per week (the Saturday) and query with `page` `''`, or per week and page with `query` `''`. `position`: the engine's average position for the row. Index `(site_id, engine, day)`. |
 | `search_totals(site_id, engine, day, country, device, clicks, impressions, position)` | Per day, every search included: Google per country (ISO alpha-2, from Search Console's alpha-3) and device; Bing's daily totals with `country` and `device` `''` and no position. |
 | `search_days(site_id, engine, day, fetched_at, final, rows)` | Google's days imported (or found empty), and whether their figures are final (four days on): recent days are fetched again every 6 hours until then. |
-| `search_state(site_id, engine, target, last_run, last_ok, error, error_at, retry_at)` | Each import: the engine's site it reads (`target`; another one clears the property's figures), the last run and success, the last error and when to try again. |
+| `search_state(site_id, engine, target, last_run, last_ok, error, error_at, retry_at)` | Each import: the engine's site the stored figures come from (`target`; another one replaces them in the transaction that writes its first answer), the last run and success, the last error and when to try again. |
 
 ## history.db
 

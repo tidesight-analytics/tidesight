@@ -218,7 +218,10 @@ function importStatus(engine, st, target) {
   }
   if (st.error) {
     const retry = st.retry_at ? ' Next try ' + (st.retry_at > Date.now() ? 'in ' + fmt.duration(st.retry_at - Date.now()) : 'at the next scheduled run') + ' (or as soon as a setting here changes).' : '';
-    box.appendChild(el('div', { class: 'notice warn' }, icon('alert'), el('span', { text: st.error + retry })));
+    const kept = st.figures_of ? ' Until it works, the reports keep the figures of ' + st.figures_of + '.' : '';
+    box.appendChild(el('div', { class: 'notice warn' }, icon('alert'), el('span', { text: st.error + retry + kept })));
+  } else if (st.figures_of) {
+    box.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', { text: 'The next scheduled run imports the figures of this one, and they replace those of ' + st.figures_of + '.' })));
   }
   const lines = [];
   if (st.days) lines.push(fmt.plural(st.days, 'day') + ' of figures, ' + fmt.day(st.first_day, true) + ' to ' + fmt.day(st.last_day, true));

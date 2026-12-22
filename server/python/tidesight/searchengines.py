@@ -536,17 +536,13 @@ def _set_state(conn: sqlite3.Connection, site_id: str, engine: str, target: str,
 
 
 def _reset(conn: sqlite3.Connection, site_id: str, engine: str, target: str) -> None:
-    """A property now linked to another site of the engine: the figures of the previous one go."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        for table in ("search_rows", "search_totals", "search_days"):
-            conn.execute("DELETE FROM %s WHERE site_id = ? AND engine = ?" % table, (site_id, engine))
-        conn.execute("INSERT OR REPLACE INTO search_state(site_id, engine, target) VALUES (?, ?, ?)",
-                     (site_id, engine, target))
-        conn.execute("COMMIT")
-    except BaseException:
-        conn.execute("ROLLBACK")
-        raise
+    """A property now linked to another site of the engine: the figures of the previous one go. Called in the
+    transaction that writes the new site's first answer: a wrong link, or one without access, costs nothing (an engine
+    gives back 16 months at most), and the figures of two sites are never mixed."""
+    for table in ("search_rows", "search_totals", "search_days"):
+        conn.execute("DELETE FROM %s WHERE site_id = ? AND engine = ?" % table, (site_id, engine))
+    conn.execute("INSERT OR REPLACE INTO search_state(site_id, engine, target) VALUES (?, ?, ?)",
+                 (site_id, engine, target))
 
 
 def clear_retries(cfg: Config, engine: Optional[str] = None, site_id: Optional[str] = None) -> None:
@@ -578,9 +574,13 @@ def status(cfg: Config, site_id: str) -> Dict[str, Any]:
                                 "AND engine = ?", (site_id, engine)).fetchone()
             if not st and not span[2]:
                 continue
-            out[engine] = {"target": st.get("target"), "last_run": st.get("last_run"), "last_ok": st.get("last_ok"),
-                           "error": st.get("error"), "retry_at": st.get("retry_at"),
+            site = cfg.site(site_id)
+            wanted = str(site.settings.get(SETTINGS[engine]) or "") if site is not None else ""
+            out[engine] = {"target": wanted or st.get("target"), "last_run": st.get("last_run"),
+                           "last_ok": st.get("last_ok"), "error": st.get("error"), "retry_at": st.get("retry_at"),
                            "first_day": span[0], "last_day": span[1], "days": span[2]}
+            if wanted and span[2] and st.get("target") != wanted:  # linked to another site, which has not answered yet
+                out[engine]["figures_of"] = st.get("target")
             if engine == "google":
                 todo = conn.execute("SELECT COUNT(*) FROM search_days WHERE site_id = ? AND engine = 'google'",
                                     (site_id,)).fetchone()[0]
@@ -619,20 +619,21 @@ def run(cfg: Config, max_seconds: float = 30.0, site_id: Optional[str] = None, e
                 st = _state(conn, sid, eng)
                 if not force and st.get("retry_at") and st["retry_at"] > _now_ms():
                     continue
-                if st.get("target") != target:  # new, or linked to another site of the engine
-                    _reset(conn, sid, eng, target)
+                retarget = st.get("target") != target  # new, or linked to another site of the engine
                 try:
                     if eng not in clients:
                         clients[eng] = client(eng, creds[eng])
                     if eng == "google":
-                        done = _import_google(conn, clients[eng], sid, target, deadline, force)
+                        done = _import_google(conn, clients[eng], sid, target, deadline, force, retarget)
                     else:
-                        done = _import_bing(conn, clients[eng], sid, target, force)
+                        done = _import_bing(conn, clients[eng], sid, target, force, retarget)
                     if done is not None:
                         _set_state(conn, sid, eng, target, ok=True)
                         out["%s:%s" % (sid, eng)] = done
                 except SearchEngineError as exc:
-                    _set_state(conn, sid, eng, target, ok=False, error=exc)
+                    # Whose figures are stored stays true: the previous site's until the new one has answered.
+                    holds = _state(conn, sid, eng).get("target") or target
+                    _set_state(conn, sid, eng, holds, ok=False, error=exc)
                     out["%s:%s" % (sid, eng)] = {"error": str(exc)}
                     log.warning("search engine import %s:%s: %s", sid, eng, exc)
         finally:
@@ -665,13 +666,14 @@ def _google_row(r: Dict[str, Any], n_keys: int) -> Optional[Tuple[List[str], int
 
 
 def _import_google(conn: sqlite3.Connection, g: Google, site_id: str, target: str, deadline: float,
-                   force: bool) -> Optional[Dict[str, Any]]:
-    """Days not imported yet, newest first, and the recent days again while Google still changes them."""
+                   force: bool, retarget: bool = False) -> Optional[Dict[str, Any]]:
+    """Days not imported yet, newest first, and the recent days again while Google still changes them. `retarget`: the
+    figures stored are another site's, and go once this one has answered."""
     now = _now_ms()
     today = local_day(now, PACIFIC)
     days = _days_back(today, GOOGLE_HISTORY_DAYS)
     final_before = days[GOOGLE_FINAL_AFTER] if len(days) > GOOGLE_FINAL_AFTER else today
-    seen = {r["day"]: (r["fetched_at"], r["final"]) for r in conn.execute(
+    seen = {} if retarget else {r["day"]: (r["fetched_at"], r["final"]) for r in conn.execute(
         "SELECT day, fetched_at, final FROM search_days WHERE site_id = ? AND engine = 'google'", (site_id,))}
     need = [d for d in days if d not in seen
             or (not seen[d][1] and (force or now - seen[d][0] > GOOGLE_REFRESH_MS))]
@@ -690,6 +692,8 @@ def _import_google(conn: sqlite3.Connection, g: Google, site_id: str, target: st
         empty = [d for d in new if d not in with_data]
         conn.execute("BEGIN IMMEDIATE")
         try:
+            if retarget:
+                _reset(conn, site_id, "google", target)
             conn.executemany("INSERT OR REPLACE INTO search_days(site_id, engine, day, fetched_at, final, rows) "
                              "VALUES (?, 'google', ?, ?, ?, 0)",
                              [(site_id, d, now, 1 if d <= final_before else 0) for d in empty])
@@ -751,10 +755,11 @@ def _bing_rows(items: Iterable[Dict[str, Any]]) -> Dict[Tuple[str, str], List[fl
 
 
 def _import_bing(conn: sqlite3.Connection, b: Bing, site_id: str, target: str,
-                 force: bool) -> Optional[Dict[str, Any]]:
-    """Bing gives everything it has in each call: the days it returns replace those days."""
+                 force: bool, retarget: bool = False) -> Optional[Dict[str, Any]]:
+    """Bing gives everything it has in each call: the days it returns replace those days (`retarget`: every day stored,
+    which are another site's)."""
     st = _state(conn, site_id, "bing")
-    if not force and st.get("last_ok") and _now_ms() - st["last_ok"] < BING_REFRESH_MS:
+    if not force and not retarget and st.get("last_ok") and _now_ms() - st["last_ok"] < BING_REFRESH_MS:
         return None
     queries = _bing_rows(b.call("GetQueryStats", siteUrl=target))
     pages = _bing_rows(b.call("GetPageStats", siteUrl=target))
@@ -772,6 +777,8 @@ def _import_bing(conn: sqlite3.Connection, b: Bing, site_id: str, target: str,
 
     conn.execute("BEGIN IMMEDIATE")
     try:
+        if retarget:
+            _reset(conn, site_id, "bing", target)
         for day in sorted({d for d, _ in queries}):
             conn.execute("DELETE FROM search_rows WHERE site_id = ? AND engine = 'bing' AND day = ? AND query != ''",
                          (site_id, day))
