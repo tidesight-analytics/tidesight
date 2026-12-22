@@ -384,6 +384,7 @@ def test_a_visit_goes_on_once_its_address_is_allowed(tmp_path, monkeypatch):
 
 def test_a_backup_that_fails_leaves_the_good_ones(world, monkeypatch):
     from tidesight import maintenance
+    from tidesight.enrich.db import JobLock
     root = os.path.join(world.data_dir, "backups")
     good = os.path.basename(maintenance.backup(world, keep=2)["backup"])
 
@@ -398,10 +399,17 @@ def test_a_backup_that_fails_leaves_the_good_ones(world, monkeypatch):
             with pytest.raises(OSError):
                 maintenance.backup(world, keep=2)
     assert os.listdir(root) == [good]
-    os.mkdir(os.path.join(root, "20260101-000000.part"))  # one that was killed, long ago
-    os.utime(os.path.join(root, "20260101-000000.part"), (1e9, 1e9))
+    ago = lambda name, seconds: os.utime(os.path.join(root, name), (time.time() - seconds,) * 2)
+    for name in ("20260101-000000.part", "20260102-000000.part", "20260103-000000.part"):
+        os.mkdir(os.path.join(root, name))
+    working = JobLock(os.path.join(root, "20260102-000000.part"))  # another backup, that goes on
+    assert working.acquire()
+    ago("20260101-000000.part", 300)  # one that was killed
+    ago("20260102-000000.part", 300)
     again = os.path.basename(maintenance.backup(world, keep=2)["backup"])  # in the same second, perhaps
-    assert sorted(os.listdir(root)) == sorted([good, again]) and again != good
+    assert sorted(os.listdir(root)) == sorted([good, again, "20260102-000000.part", "20260103-000000.part"]) and again != good
+    assert not [f for f in os.listdir(os.path.join(root, again)) if "lock" in f]
+    working.release()
 
 
 def test_page_status_from_meta_and_status_event(tmp_path, monkeypatch):

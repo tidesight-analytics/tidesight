@@ -66,11 +66,16 @@ def backup(cfg: Config, dest: Optional[str] = None, keep: int = 7, with_replay: 
     data (web.db: segments, notes), the search engines' figures (search.db: they cannot be fetched again beyond 16
     months), the history imported from other tools (history.db) and the settings kept in the data directory (properties, users, search engine accounts).
     A backup has its name once it is whole: one that fails leaves nothing, and never takes the place of a good one."""
+    from .enrich.db import JobLock
     root = dest or os.path.join(cfg.data_dir, "backups")
     os.makedirs(root, exist_ok=True)
-    for name in os.listdir(root):  # one that was killed
-        if name.endswith(PART) and time.time() - os.path.getmtime(os.path.join(root, name)) > 86400:
-            shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if name.endswith(PART) and os.path.isdir(path):
+            age, left = time.time() - os.path.getmtime(path), JobLock(path)
+            if age > 86400 or age > 60 and left.acquire():  # nobody works on it: it was killed
+                left.release()
+                shutil.rmtree(path, ignore_errors=True)
     while True:
         target = os.path.join(root, time.strftime("%Y%m%d-%H%M%S", time.gmtime()))
         try:
@@ -80,10 +85,15 @@ def backup(cfg: Config, dest: Optional[str] = None, keep: int = 7, with_replay: 
         except FileExistsError:
             pass
         time.sleep(0.2)  # another one began in the same second
+    lock = JobLock(target + PART)
     try:
+        lock.acquire()
         done = _backup_into(cfg, target + PART, with_replay, with_derived, with_archives)
+        lock.release()
+        os.remove(lock.path)
         os.rename(target + PART, target)
     except BaseException:
+        lock.release()
         shutil.rmtree(target + PART, ignore_errors=True)
         raise
     # Rotation: keep the newest `keep` backup folders.
