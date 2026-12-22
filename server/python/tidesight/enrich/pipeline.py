@@ -102,6 +102,7 @@ class Enricher:
         if not rebuilding and state["last_id"] and self._numbers_given_again(state["last_id"]):
             log.warning("hits were numbered from the start again after a deletion: computing the reports again from all of them")
             rebuilding = True
+            conn.execute("UPDATE job_state SET version = 'stale' WHERE job = 'enrich'")  # until it is done: new hits hide the cause
         if rebuilding:
             conn.close()
             target = self.derived_file + NEXT_SUFFIX

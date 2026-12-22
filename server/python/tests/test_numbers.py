@@ -139,6 +139,30 @@ def test_a_backup_put_back_is_read_again_in_slices(traffic, monkeypatch):
     assert counted(cfg) == 14 and "rebuilt" not in pipeline.run(cfg, max_seconds=0)
 
 
+def test_visits_that_arrive_while_a_backup_put_back_is_read_again(traffic, monkeypatch):
+    cfg = traffic.cfg
+    cfg.enrich["batch_size"] = 3
+    monkeypatch.setattr(pipeline, "REBUILDS_IN_SLICES", True)
+    visits(traffic, "example", 12)
+    path = os.path.join(cfg.data_dir, "events.db")
+    kept = sqlite3.connect(":memory:")
+    with sqlite3.connect(path) as conn:
+        conn.backup(kept)
+    conn.close()
+    visits(traffic, "example", 4)
+    while pipeline.run(cfg, max_seconds=0)["hits"]:
+        pass
+    with sqlite3.connect(path) as conn:
+        kept.backup(conn)
+    conn.close()
+    pipeline.run(cfg, max_seconds=0)
+    visits(traffic, "example", 6)  # they take the four numbers that were given before, and go beyond
+    for _ in range(12):
+        pipeline.run(cfg, max_seconds=0)
+    seen = {r["session_key"].split("/")[1] for r in query_db(derived_path(cfg.data_dir), "SELECT session_key FROM sessions")}
+    assert seen == {r["session_id"] for r in raw(cfg, "SELECT DISTINCT session_id FROM raw_hits")} and counted(cfg) == 18
+
+
 def test_the_archive_never_writes_over_what_it_holds(traffic):
     cfg = traffic.cfg
     total = 0
