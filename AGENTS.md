@@ -4,7 +4,7 @@ Instructions for coding agents (Claude Code, Codex, …) working in this reposit
 
 ## Project in one paragraph
 
-Tidesight is self-hosted web analytics for any number of sites. A small JavaScript tracker (`tracker/`) sends events to a standard-library-only Python collector (`server/python/`) that appends them, raw, to SQLite. Re-runnable cron jobs derive sessions, geography, devices, bots and identity into a separate database, and a static dashboard reads them through a small JSON API. It must run on cheap shared hosting (Dreamhost: FastCGI or CGI, cron, no daemons).
+Tidesight is self-hosted web analytics for any number of sites. A small JavaScript tracker (`tracker/`) sends events to a standard-library-only Python collector (`server/python/`) that appends them, raw, to SQLite. Re-runnable cron jobs derive sessions, geography, devices, bots and identity into a separate database, and a static dashboard reads them through a small JSON API. It must run on cheap shared hosting (Dreamhost: FastCGI or CGI, cron, no daemons). For hosts with nothing but PHP, and for WordPress, the same Python is translated to PHP at build time: there is no second version, and nothing of it is edited by hand.
 
 **Before changing behaviour, read `docs/design.md`** (principles and decisions). Current status and next steps: `docs/roadmap.md`.
 
@@ -22,22 +22,32 @@ Tidesight is self-hosted web analytics for any number of sites. A small JavaScri
 | Every data point, its source and default | `docs/datapoints.md` |
 | Configuration reference | `docs/configuration.md` |
 | Privacy mode and clean-up jobs | `docs/privacy.md` |
-| Deployment on Dreamhost | `docs/deploy-dreamhost.md` |
+| Installing, for people and their agents (start here) | `INSTALL.md` |
+| Deployment on Dreamhost and hosts like it | `docs/deploy-dreamhost.md` |
+| One's own server, Docker | `docs/deploy-server.md` |
+| The PHP edition (hosts without Python) | `docs/install-php.md` |
+| The WordPress plugin | `docs/wordpress.md` |
+| How the Python becomes PHP, and what to do when the build refuses something | `tools/py2php/README.md` |
 | Connectors (PHP, Node, Worker) and writing another | `docs/connectors.md` |
 | Google Search Console and Bing Webmaster Tools (setup, imports) | `docs/search-engines.md` |
-| History imported from GA4, Plausible, Matomo | `docs/history.md` |
+| History imported from GA4, Plausible, Matomo, other WordPress plugins | `docs/history.md` |
 | Phases, status, open questions | `docs/roadmap.md` |
 
 ## Repository layout
 
 ```
-AGENTS.md  README.md  LICENSE  pytest.ini
+AGENTS.md  README.md  INSTALL.md  LICENSE  pytest.ini
+install.py                        # sets up a shared host with Python: configuration, web entry point, cron lines, checks
+serve.py, Dockerfile              # Tidesight as one program or one container, with its own HTTP server and jobs
 config/tidesight.example.toml     # annotated example configuration
 docs/                             # see the table above
 tools/sqlite_host_test.py         # Phase 0 hosting test (single file, stdlib only, Python 3.6+)
 tools/demo.py                     # demo data: three made-up properties through the real collector and jobs
 tools/screenshots.mjs             # docs/images from the demo data (Playwright)
 tools/build_site.py               # the website and its in-browser live demo (Pyodide) → _site/
+tools/py2php/                     # server/python → PHP: the translator, Python's standard library in PHP, their tests
+tools/build_php.py                # the PHP edition → _php/, tidesight-php.zip
+tools/build_wordpress.py          # the WordPress plugin → _wordpress/, tidesight-wordpress.zip
 site/                             # the website (GitHub Pages); site/demo: the live demo's boot, worker and bridge
 .github/workflows/                # pages.yml (website, every 6 h), release.yml (a release for every vX.Y.Z tag)
 tracker/
@@ -71,6 +81,8 @@ server/python/
   devserver.py                    # local server (--no-auth, --test-api, --static)
   tests/                          # pytest, incl. test_conformance.py for every connector
 server/php/  server/node/  server/worker/   # other connectors (same protocol and schema)
+server/php-app/                   # what the PHP edition adds to the translated code: Engine.php (also WordPress's way in), the front page
+wordpress/                        # what only WordPress needs: activation, wp-admin, the tag, imports from other plugins; tests/
 dashboard/
   index.html, app.css, js/        # static dashboard, ES modules, no build step (views/ one module per page)
   vendor/                         # committed: fonts, rrweb-player, world map (refresh: npm run vendor)
@@ -93,6 +105,10 @@ Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker buil
 | Website and live demo | `cd site && npm ci && cd ..` then `python tools/build_site.py --out _site`; serve `_site/` (`.mjs` as JavaScript, `.wasm` as `application/wasm`) |
 | Refresh dashboard vendor files | `cd dashboard && npm install && npm run vendor` |
 | Jobs (cron) | `cd server/python && python -m tidesight.jobs --config <file> cron` (also `enrich`, `status`, `backup`, …) |
+| Python tests, in PHP | `python tools/py2php/tests/run.py --php php` (`--only test_api --filter name`) |
+| Python and PHP on the same data | `python tools/py2php/tests/parity.py --php php --data demo-data` |
+| PHP edition | `python tools/build_php.py`, then `python server/php-app/tests/check.py --php php` |
+| WordPress plugin | `python tools/build_wordpress.py`, then `python wordpress/tests/check.py --url URL --path FOLDER --wp wp` (a WordPress for tests) |
 | Phase 0 hosting test | `python tools/sqlite_host_test.py --help` |
 
 ## Hard rules
@@ -115,6 +131,8 @@ These are non-negotiable. The reasoning is in `docs/design.md`.
 **Python**
 - Compatible with Python 3.9 (Dreamhost may lag): no `match`, no `X | Y` type unions at runtime, no `tomllib` without the bundled fallback.
 - Type hints, small functions, module docstrings. `pytest` for tests.
+
+- **It is also translated to PHP.** Run `python tools/build_php.py` after a change in `server/python/tidesight`: it names the file and line of anything it does not know. Annotate parameters and results (the translation is faster and safer with types), and keep long work in slices that stop at `max_seconds` and go on at the next call: hosts stop PHP scripts.
 
 **JavaScript tracker**
 - Plain ES2019 in `src/`, no runtime dependencies in core. Each plugin is a separate file registered through the core plugin API.
@@ -147,10 +165,10 @@ These are non-negotiable. The reasoning is in `docs/design.md`.
 
 ## Releases
 
-Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `__version__` there (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download). `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
+Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `__version__` there (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download), `tidesight-php.zip` and `tidesight-wordpress.zip`; the container image goes to `ghcr.io`. `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
 
 ## Workflow
 
 - Small, descriptive commits. Run the relevant tests before committing.
 - Do not commit real data, databases, GeoIP files or secrets (`.gitignore` covers the usual paths).
-- The dashboard runs in two hosts: the web app, and the website's live demo, where `js/api.js` sends its calls to Pyodide (`globalThis.tidesightDemo`). Keep every API call and download going through `api.js` (`transport`, `downloadUrl`), and check the demo (`tools/build_site.py`) after changing them.
+- The dashboard runs in three hosts: the web app; the website's live demo, where `js/api.js` sends its calls to Pyodide (`globalThis.tidesightDemo`); and wp-admin, where they go through WordPress (`globalThis.tidesightHost`, from `wordpress/assets/frame.js`). Keep every API call and download going through `api.js` (`transport`, `downloadUrl`), and check the demo (`tools/build_site.py`) after changing them.

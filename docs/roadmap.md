@@ -87,6 +87,14 @@ Released in 0.3.0: search engines, paths, imported history.
 - ⬜ **Video and audio:** plays, pauses, progress (25/50/75/100 %) and completions of `<video>`, `<audio>`, YouTube and Vimeo players, as a plugin.
 - ⬜ **Smaller items:** custom channel groupings (AI traffic beyond GA4's list) and content groups; funnels saved per property; ad costs (Google Ads, Meta: cost per conversion, return on ad spend); A/B test reports from an event property; automatic insights (anomalies, notable changes); a WordPress plugin to install the tag.
 
+## Phase 8 — Easy to install, on any host 🚧
+
+- ✅ **One way in** (2026-12-22): `INSTALL.md`, for people and for the AI agents they ask, with a prompt to paste (README, website, the tracking-code page, `llms.txt`). `install.py` sets up a shared host with Python; `serve.py` and the container image run Tidesight as one program with its own HTTP server and jobs.
+- ✅ **PHP edition** (2026-12-22): for hosts with PHP only, a zip to unpack: no database, no cron job. Made from `server/python` at build time by a translator (`tools/py2php`), with Python's test suite translated too and run on PHP 7.4, 8.2 and 8.5. Rebuilds, imports and downloads go in slices, because hosts stop long scripts.
+- ✅ **WordPress plugin** (2026-12-22): the same, with nothing to paste and no account: the dashboard in wp-admin, each page's figures in the toolbar, the lists and the editor, a summary on the WordPress dashboard, reports by email, form and WooCommerce events, consent through the WP Consent API, imports from Koko Analytics, Burst Statistics, Independent Analytics and WP Statistics, Site Health checks, WP-CLI, networks of sites. `docs/wordpress.md`.
+- ✅ **States that nobody had written down** (2026-12-22): an audit of what Tidesight goes through (jobs, rebuilds, deletions, updates, imports, sign-in, unsaved changes) with its holes fixed; "Lifecycles" in `docs/architecture.md`, `jobs.py status`, the Status page.
+- ⬜ **The WordPress plugin directory:** the copy for wordpress.org (`tools/build_wordpress.py --org`), once submitted and accepted.
+
 ## Ideas for later
 
 - Faster enrichment for very large sites (bulk inserts, parallel rebuilds).

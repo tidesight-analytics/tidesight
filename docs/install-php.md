@@ -19,9 +19,9 @@ It needs **PHP 7.4 or later** (64-bit) with SQLite and mbstring, as nearly every
 
 ## What happens by itself
 
-- **The jobs.** Reports are made once a minute at most, right after a request that was answered, so no visitor waits for them. A website without any visit has nothing to do. With a cron job they also run in quiet hours: open `https://stats.example.com/jobs` every few minutes (`curl -s https://stats.example.com/jobs`).
+- **The jobs.** Reports are made once a minute at most, right after a request that was answered, so no visitor waits for them. A website without any visit has nothing to do. With a cron job they also run in quiet hours: open `https://stats.example.com/jobs` every few minutes (`curl -s https://stats.example.com/jobs`). Long work, such as computing all reports again after an update, is done in slices of a few seconds: the Status page shows how far it is.
 - **Privacy of the data.** `.htaccess` sends every request to Tidesight, so that no file of the folder is ever handed out. Tidesight checks it from the outside every ten minutes, and stops if the web server ignores it.
-- **New versions.** The dashboard says when there is one (bottom left). **Update** downloads it, checks it, puts it in the place of `tidesight/` and keeps the previous one beside it, in `tidesight.previous/`. By hand: unpack the new zip over the old one; `tidesight.toml` and `data/` are not in it.
+- **New versions.** The dashboard says when there is one (bottom left). **Update** downloads it, checks it, puts it in the place of `tidesight/` and keeps the previous one beside it, in `tidesight.previous/`. By hand: unpack the new zip over the old one; `tidesight.toml` and `data/` are not in it. To go back to the version before: rename `tidesight/` to something else, and `tidesight.previous/` to `tidesight/`.
 
 ## nginx
 

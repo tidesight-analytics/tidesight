@@ -2,6 +2,8 @@
 
 This guide installs Tidesight on a Dreamhost shared plan, on a subdomain such as `stats.example.com`, in one folder: the subdomain's web folder holds the code, the configuration and the data. The collector, dashboard and API run as a FastCGI program, and cron runs the jobs. The same steps work on most shared hosts running Apache with FastCGI (mod_fcgid) or CGI.
 
+**In a hurry?** `python3 app/install.py` does steps 3, 4 and 6 below, checks the result, and prints the link to the first account: [`INSTALL.md`](../INSTALL.md#c-a-shared-host-with-python). The steps explain what it does, and what to look at when something is in the way.
+
 ## FastCGI, CGI or Passenger?
 
 All three run the same application; the difference is how long its process lives. Dreamhost removed Passenger from its shared plans in 2024, but its Apache still runs FastCGI programs: a file whose name ends in `.fcgi` is started on the first request and then answers request after request, as a Passenger app did.
