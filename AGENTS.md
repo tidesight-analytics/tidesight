@@ -85,7 +85,7 @@ Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker buil
 | Install tracker tooling | `cd tracker && npm install && npx playwright install chromium` |
 | Build the tracker | `cd tracker && npm run build` |
 | Tracker tests | `cd tracker && npm test` (builds first; starts the dev server on ports 8787/8788) |
-| Dashboard tests | `cd tracker && npm run test:dashboard` (demo data; servers on 8795 open, 8796 with sign-in, 8797 without any user, 8798 read-only demo) |
+| Dashboard tests | `cd tracker && npm run test:dashboard` (demo data, in 3 shards side by side; each has four servers from 8795, 8805, 8815: open, with sign-in, without any user, read-only demo). Options go through: `-- --shards 1 -g "properties"` |
 | Demo data + dashboard | `python tools/demo.py --out demo-data` then `python server/python/devserver.py --config demo-data/tidesight.toml --no-auth --port 8790` → `/dashboard/` |
 | Screenshots (`docs/images`) | `python tools/demo.py --out demo-data --public-url https://stats.example.com/` then `node tools/screenshots.mjs --data demo-data` (Playwright from `tracker/`; `PYTHON` names the interpreter) |
 | Website and live demo | `cd site && npm ci && cd ..` then `python tools/build_site.py --out _site`; serve `_site/` (`.mjs` as JavaScript, `.wasm` as `application/wasm`) |

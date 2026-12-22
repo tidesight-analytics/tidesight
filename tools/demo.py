@@ -1047,7 +1047,10 @@ def simulate(cfg: Any, sites: List[Site], days: int, visitors: int, seed: int, l
             p["spike"] = spike[2] if spike and srng.random() < 0.7 else None
             people.append(p)
         people.sort(key=lambda p: p["at"])
-        for p in people:
+        old_link = next((s for s in site.sources if s.landings[0] in site.broken), None)
+        for i, p in enumerate(people):
+            if old_link and i == len(people) // 2:  # few follow an old link: one always does, so the error pages show
+                p["spike"] = old_link
             n = 1 + sum(srng.random() < r for r in site.returns)
             at = p["at"]
             for sn in range(1, n + 1):

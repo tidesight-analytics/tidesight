@@ -5,12 +5,14 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test as base } from '@playwright/test';
 
-const OPEN = 'http://127.0.0.1:8795/dashboard/';
-const AUTH = 'http://127.0.0.1:8796/dashboard/';
-const FRESH = 'http://127.0.0.1:8797/dashboard/'; // no user yet (test/dashboard/serve.py)
-const DEMO = 'http://127.0.0.1:8798/dashboard/'; // [dashboard] demo: read-only, open to anyone
-const SETUP_CODE = fileURLToPath(new URL('./.data/setup/data/setup-code.txt', import.meta.url));
-const DATA_DIR = fileURLToPath(new URL('./.data/data/', import.meta.url)); // the data of 8795 and 8796
+const PORT = Number(process.env.TIDESIGHT_TEST_PORT || 8795);
+const at = (n, path = '/dashboard/') => 'http://127.0.0.1:' + (PORT + n) + path;
+const OPEN = at(0);
+const AUTH = at(1);
+const FRESH = at(2); // no user yet (test/dashboard/serve.py)
+const DEMO = at(3); // [dashboard] demo: read-only, open to anyone
+const SETUP_CODE = fileURLToPath(new URL('./.data/' + PORT + '/setup/data/setup-code.txt', import.meta.url));
+const DATA_DIR = fileURLToPath(new URL('./.data/' + PORT + '/data/', import.meta.url)); // the data of 8795 and 8796
 
 const test = base.extend({
   errors: [async ({ page }, use) => {
@@ -606,7 +608,7 @@ test('the read-only demo opens without signing in and changes nothing', async ({
 });
 
 test('the public page shows its metrics and nothing else', async ({ page }) => {
-  await page.goto('http://127.0.0.1:8795/share/demo/');
+  await page.goto(at(0, '/share/demo/'));
   await expect(page.locator('.tile')).toHaveCount(2);
   await expect(page.locator('[data-add-filter]')).toHaveCount(0);
   await expect(page.locator('#nav a')).toHaveCount(2);

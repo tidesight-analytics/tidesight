@@ -5,7 +5,9 @@
     http://127.0.0.1:8797  a new installation without any user (the first-account form), in .data/setup
     http://127.0.0.1:8798  the same data as a read-only demo ([dashboard] demo = true)
 
-8795, 8796 and 8798 share test/dashboard/.data, rebuilt from tools/demo.py at every start.
+8795, 8796 and 8798 share test/dashboard/.data/8795, rebuilt from tools/demo.py at every start. TIDESIGHT_TEST_PORT
+changes the first port, and the data folder with it, so that several sets can run side by side; they then share one
+set of demo data, made once (serve.py --build FOLDER) and copied (TIDESIGHT_TEST_DEMO=FOLDER).
 """
 
 from __future__ import annotations
@@ -18,12 +20,18 @@ import threading
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path[:0] = [os.path.join(ROOT, "server", "python"), os.path.join(ROOT, "tools")]
-DATA = os.path.join(HERE, ".data")
+PORT = int(os.environ.get("TIDESIGHT_TEST_PORT") or 8795)
+DATA = os.path.join(HERE, ".data", str(PORT))
 SETUP = os.path.join(DATA, "setup")
 
 
-def main() -> None:
+def build(out: str) -> None:
     import demo
+
+    demo.main(["--out", out, "--days", "21", "--visitors", "400", "--seed", "3", "--sites", "demo", "--no-team"])
+
+
+def main() -> None:
     from devserver import serve
     from tidesight.auth import hash_password
     from tidesight.wsgi import create_app
@@ -35,7 +43,12 @@ def main() -> None:
             os.remove(os.path.join(DATA, "data", name))
         except OSError:
             pass
-    demo.main(["--out", DATA, "--days", "21", "--visitors", "400", "--seed", "3", "--sites", "demo", "--no-team"])
+    made = os.environ.get("TIDESIGHT_TEST_DEMO")
+    if made:
+        shutil.rmtree(DATA)
+        shutil.copytree(made, DATA)
+    else:
+        build(DATA)
     with open(os.path.join(DATA, "tidesight.toml"), encoding="utf-8") as fh:
         base = fh.read()
     with open(os.path.join(DATA, "auth.toml"), "w", encoding="utf-8") as fh:
@@ -47,11 +60,11 @@ def main() -> None:
     os.makedirs(SETUP)
     with open(os.path.join(SETUP, "tidesight.toml"), "w", encoding="utf-8") as fh:
         fh.write('[server]\ndata_dir = "%s"\n' % os.path.join(SETUP, "data").replace("\\", "/"))
-    servers = [serve(create_app(os.path.join(DATA, "tidesight.toml"), auth=False), "127.0.0.1", 8795),
-               serve(create_app(os.path.join(DATA, "auth.toml")), "127.0.0.1", 8796),
-               serve(create_app(os.path.join(SETUP, "tidesight.toml")), "127.0.0.1", 8797),
-               serve(create_app(os.path.join(DATA, "demo.toml")), "127.0.0.1", 8798)]
-    print("dashboard test servers on 8795 (open), 8796 (sign-in), 8797 (no user yet) and 8798 (demo)", flush=True)
+    servers = [serve(create_app(os.path.join(DATA, "tidesight.toml"), auth=False), "127.0.0.1", PORT),
+               serve(create_app(os.path.join(DATA, "auth.toml")), "127.0.0.1", PORT + 1),
+               serve(create_app(os.path.join(SETUP, "tidesight.toml")), "127.0.0.1", PORT + 2),
+               serve(create_app(os.path.join(DATA, "demo.toml")), "127.0.0.1", PORT + 3)]
+    print("dashboard test servers on %d (open), %d (sign-in), %d (no user yet) and %d (demo)" % tuple(range(PORT, PORT + 4)), flush=True)
     threads = [threading.Thread(target=s.serve_forever, daemon=True) for s in servers]
     for t in threads:
         t.start()
@@ -63,4 +76,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--build"]:
+        build(os.path.abspath(sys.argv[2]))
+    else:
+        main()

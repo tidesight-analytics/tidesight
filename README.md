@@ -196,7 +196,7 @@ Besides the Python collector, connectors for **PHP**, **Node** and **Cloudflare 
 |---|---|
 | Python tests | `python -m pytest` |
 | Tracker build and browser tests | `cd tracker && npm install && npx playwright install chromium && npm test` |
-| Dashboard browser tests | `cd tracker && npm run test:dashboard` (demo data, four local servers) |
+| Dashboard browser tests | `cd tracker && npm run test:dashboard` (demo data, local servers, in shards side by side) |
 | Connector conformance | `TIDESIGHT_CONNECTORS=php python -m pytest server/python/tests/test_conformance.py` |
 | Screenshots (`docs/images`) | `python tools/demo.py --out demo-data --public-url https://stats.example.com/` then `node tools/screenshots.mjs --data demo-data` |
 | Website and live demo | `cd site && npm ci && cd .. && python tools/build_site.py --out _site` (published by `.github/workflows/pages.yml`) |
