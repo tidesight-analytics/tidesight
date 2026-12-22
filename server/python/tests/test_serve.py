@@ -43,13 +43,18 @@ def test_one_command_receives_visits_and_makes_reports(tmp_path):
         body = {"v": 1, "site": "shop", "events": [{"t": "pageview", "id": "e1", "ts": int(time.time() * 1000), "pid": "p1", "url": "https://shop.example.com/"}]}
         status, _ = get(base + "/collect", {"Origin": "https://shop.example.com", "Content-Type": "text/plain", "X-Forwarded-For": "203.0.113.9"}, json.dumps(body).encode())
         assert status in (200, 204)
-        assert get(base + "/dashboard/")[0] == 200
+        assert urllib.request.urlopen(base + "/", timeout=10).geturl() == base + "/dashboard/"
+        assert (data / "setup-code.txt").exists()
         assert get(base + "/tidesight.toml")[0] == 404
         for _ in range(150):  # the first round of jobs makes the reports' database
-            if (data / "derived.db").exists():
+            if (data / "derived.db").exists() and (data / "web-check.json").exists():
                 break
             time.sleep(0.2)
         assert (data / "derived.db").exists()
+        assert "own server" in json.loads((data / "web-check.json").read_text(encoding="utf-8"))["skipped"]
+        other = subprocess.run([sys.executable, os.path.join(REPO, "serve.py"), "--data", str(tmp_path / "other"), "--port", str(port)],
+                               capture_output=True, text=True, timeout=60)
+        assert other.returncode == 1 and "Port %d is in use" % port in other.stderr, other.stderr
         assert 'public_url = "https://stats.example.com/"' in (data / "tidesight.toml").read_text(encoding="utf-8")
     finally:
         p.terminate()
@@ -93,6 +98,14 @@ def test_a_failed_job_does_not_end_the_others(tmp_path, monkeypatch):
     works.update(backup=True, cron=None)  # the disk is full while cron runs
     jobs.run()
     assert ran == ["cron", "backup", "cron", "cron"] and (tmp_path / ".last-backup").exists()
+
+
+def test_the_link_without_an_address(tmp_path, capsys):
+    from tidesight import jobs
+    path = tmp_path / "tidesight.toml"
+    path.write_text('[server]\ndata_dir = "."\n', encoding="utf-8")
+    jobs.main(["--config", str(path), "setup-link", "--url", "http://localhost:8940/"])
+    assert "  http://localhost:8940/dashboard/#setup=" in capsys.readouterr().out
 
 
 def test_a_new_address_is_written_whole(tmp_path):

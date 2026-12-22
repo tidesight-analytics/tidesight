@@ -13,6 +13,7 @@
     python -m tidesight.jobs --config … vacuum
     python -m tidesight.jobs --config … status
     python -m tidesight.jobs --config … user set NAME [--role viewer] | user link NAME | user remove NAME | user list
+    python -m tidesight.jobs --config … property add ADDRESS… [--name NAME] [--timezone ZONE] | property list
     python -m tidesight.jobs --config … setup-link        # the dashboard's first-account form, code filled in
     python -m tidesight.jobs --config … update [--check | --install [VERSION] | --requested | --rollback]
     python -m tidesight.jobs --config … search [status | import | connect google FILE | connect bing KEY | sites ENGINE |
@@ -706,6 +707,31 @@ def cmd_history(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     return {"job": job, "run": done, "status": next((j for j in history.jobs(cfg, site.id) if j["id"] == job), None)}
 
 
+def cmd_property(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    """The websites Tidesight counts: added, or listed with what arrives, as in the dashboard."""
+    from .admin import Admin
+    from .config import ConfigHolder
+    from .query import ApiError
+    admin = Admin(ConfigHolder(config=cfg), "jobs.py", True, signed_in=False)
+    base = (cfg.server.get("public_url") or "").rstrip("/") or "https://<Tidesight's address>"
+
+    def told(site_id: str) -> Dict[str, Any]:
+        p = admin.call("GET", "property", {"site": site_id}, {})
+        return {"id": p["id"], "name": p["label"], "origins": p["origins"], "last_hit": p.get("last_hit"),
+                "refused_origins": p.get("rejected_origins") or [],
+                "tag": '<script async src="%s/ts.js" data-site="%s"></script>' % (base, p["id"])}
+
+    try:
+        if args.action == "list":
+            return {"properties": [told(i) for i in sorted(cfg.sites)]}
+        if not args.addresses:
+            raise SystemExit("Give the website's address: property add example.com www.example.com")
+        body = {"domains": args.addresses, "name": args.name, "timezone": args.timezone, "id": args.id, "preset": args.preset}
+        return told(admin.call("POST", "properties", {}, {k: v for k, v in body.items() if v is not None})["id"])
+    except ApiError as exc:
+        raise SystemExit("No property: %s" % exc)
+
+
 def cmd_setup_link(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """The address that opens the dashboard's first-account form with the setup code filled in."""
     if cfg.access == "unreadable":
@@ -717,7 +743,7 @@ def cmd_setup_link(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     code = users_mod.setup_code(cfg.data_dir)
     if not code:
         raise SystemExit("The setup code could not be written in %s." % cfg.data_dir)
-    url = (cfg.server.get("public_url") or "").rstrip("/") or "https://<Tidesight's address>"
+    url = (cfg.server.get("public_url") or "").rstrip("/") or (args.url or "").rstrip("/") or "https://<Tidesight's address>"
     # The code travels after the #: browsers never send that part to the server, so no log keeps it.
     print("Open this address to create the first user (the code also is in %s):" % users_mod.setup_path(cfg.data_dir))
     print("  %s/dashboard/#setup=%s" % (url, code))
@@ -851,7 +877,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-seconds", type=float, default=600.0, help="time budget now (the rest in cron)")
     p.set_defaults(func=cmd_history)
 
+    p = sub.add_parser("property", help="the websites Tidesight counts: add one (prints its tag), or list them with what arrives")
+    p.add_argument("action", choices=["add", "list"])
+    p.add_argument("addresses", nargs="*", help="add: example.com www.example.com '*.example.com' http://localhost:3000")
+    p.add_argument("--name", help="how the dashboard calls it (default: its domain)")
+    p.add_argument("--timezone", help="Europe/Paris: where its days start at midnight (default UTC)")
+    p.add_argument("--id", help="its data-site (default: made from the domain)")
+    p.add_argument("--preset", choices=["standard", "privacy", "complete"], help="what to record (default: standard)")
+    p.set_defaults(func=cmd_property)
+
     p = sub.add_parser("setup-link", help="the address of the dashboard's first-account form, setup code included")
+    p.add_argument("--url", help="Tidesight's address, when [server] public_url does not say it")
     p.set_defaults(func=cmd_setup_link)
 
     p = sub.add_parser("hash-password", help="hash a dashboard password for the config")

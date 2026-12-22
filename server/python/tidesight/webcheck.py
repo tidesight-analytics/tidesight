@@ -214,6 +214,9 @@ def check(cfg: Any, fetch: Optional[Fetch] = None, timeout: float = 15.0) -> Dic
     if cfg.server.get("allow_data_in_web_root"):
         return _save(cfg, {"checked_at": int(time.time() * 1000), "exposed": False,
                            "skipped": "allow_data_in_web_root is set: not checked"})
+    if os.environ.get("TIDESIGHT_SERVES_ITSELF"):  # serve.py: no web server has a folder it hands out
+        return _save(cfg, {"checked_at": int(time.time() * 1000), "exposed": False,
+                           "skipped": "Nothing to check: Tidesight's own server hands out none of its files."})
     seen = _seen(cfg)
     if not seen:
         return _unverified(cfg, "no web request seen yet", previous)

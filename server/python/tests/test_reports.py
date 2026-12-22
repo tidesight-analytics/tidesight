@@ -489,6 +489,51 @@ def test_properties_are_added_changed_and_deleted(world, monkeypatch):  # noqa: 
                     "SELECT COUNT(*) AS n FROM raw_requests WHERE site_id = 'blog-example-net'") == [{"n": 0}]
 
 
+def test_an_address_that_was_refused_is_allowed(world, monkeypatch):  # noqa: F811
+    from tidesight import admin as admin_mod
+    monkeypatch.setattr(admin_mod, "_now_ms", lambda: T0 + 3600000)
+    app = _app(world, admins=["admin"])
+    admin = dict(WRITE, Cookie=_cookie(_login(app)))
+
+    def send(method, path, body=None, query=""):
+        return call(app, method, "/dashboard/api/" + path, body=json.dumps(body).encode() if body is not None else b"", headers=admin, query=query).json()
+
+    # A website that is being made: on this computer, without HTTPS.
+    p = send("POST", "properties", {"id": "local", "domains": ["localhost:3000", "https://localhost:3001", "192.168.1.7", "http://intra.example", "10.example"]})
+    assert p["origins"] == ["http://localhost:3000", "https://localhost:3001", "http://192.168.1.7", "http://intra.example", "https://10.example"]
+
+    def visit(origin):
+        hit = {"v": 1, "site": "local", "vid": "visitorLOC00001", "sid": "sessLOC1", "sent": T0, "events": [pv("n1", "pN1", origin + "/", T0)]}
+        assert call(app, "POST", "/collect", body=json.dumps(hit).encode(), headers={"Origin": origin, "Content-Type": "text/plain"}).code == 204
+
+    visit("http://localhost:3001")
+    visit("http://localhost:4000")
+    p = send("GET", "property", query="site=local")
+    assert p["rejected_origins"] == [{"origin": "http://localhost:4000", "requests": 1}, {"origin": "http://localhost:3001", "requests": 1}] and not p["last_hit"]
+    p = send("PUT", "property", {"origins": p["origins"] + ["http://localhost:4000"]}, query="site=local")
+    assert [r["origin"] for r in send("GET", "property", query="site=local")["rejected_origins"]] == ["http://localhost:3001"]
+
+
+def test_properties_from_the_command_line(tmp_path, capsys):
+    from tidesight import jobs
+    path = tmp_path / "tidesight.toml"
+    path.write_text('[server]\ndata_dir = "."\npublic_url = "https://stats.example.com/"\n', encoding="utf-8")
+
+    def run(*args):
+        jobs.main(["--config", str(path), "property", *args])
+        out = json.loads(capsys.readouterr().out)
+        assert out.pop("seconds") >= 0
+        return out
+
+    made = run("add", "Shop.example.com", "http://localhost:3000", "--timezone", "Europe/Paris")
+    assert made["id"] == "shop-example-com" and made["origins"] == ["https://shop.example.com", "http://localhost:3000"] and made["last_hit"] is None
+    assert made["tag"] == '<script async src="https://stats.example.com/ts.js" data-site="shop-example-com"></script>'
+    assert run("list")["properties"] == [made]
+    for bad in (["add"], ["add", "intranet"], ["add", "x.example", "--id", "shop-example-com"], ["add", "x.example", "--timezone", "Mars/Olympus"]):
+        with pytest.raises(SystemExit):
+            run(*bad)
+
+
 def test_purge_site_deletes_everything_of_one_site(world):  # noqa: F811
     pipeline.run(world)
     dry = purge_site(world, "example")

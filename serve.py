@@ -14,6 +14,7 @@ proxy's lines.
 from __future__ import annotations
 
 import argparse
+import errno
 import logging
 import os
 import re
@@ -46,6 +47,7 @@ PROXIES = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0
 
 class Server(ThreadingMixIn, WSGIServer):
     daemon_threads = True
+    allow_reuse_address = os.name != "nt"  # Windows would let two servers have the same port
     request_queue_size = 128
     places = threading.BoundedSemaphore(THREADS)
 
@@ -182,11 +184,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     if CODE == os.path.abspath(a.data) or os.path.abspath(a.data).startswith(CODE + os.sep):
         ap.error("the data folder must be outside Tidesight's own (updates replace that one)")
     config = prepare(os.path.abspath(a.data), a.url.rstrip("/") + "/" if a.url else "")
-    server = make_server(a.host, a.port, create_app(config), Server6 if ":" in a.host else Server, Handler)
+    os.environ["TIDESIGHT_SERVES_ITSELF"] = "1"  # for the jobs (webcheck.py)
+    try:
+        server = make_server(a.host, a.port, create_app(config), Server6 if ":" in a.host else Server, Handler)
+    except OSError as exc:
+        taken = exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", 0) in (10013, 10048)
+        sys.exit("Port %d is in use, or not allowed: choose another with --port." % a.port if taken
+                 else "Tidesight cannot listen on %s, port %d: %s" % (a.host, a.port, exc.strerror or exc))
     jobs = Jobs(config, os.path.abspath(a.data))
     jobs.start()
-    log.info("Tidesight listens on http://%s:%d/dashboard/", "localhost" if a.host in ("0.0.0.0", "::", "127.0.0.1") else a.host, a.port)
-    subprocess.call([sys.executable, "-m", "tidesight.jobs", "--config", config, "setup-link"], cwd=SERVER, stderr=subprocess.DEVNULL)
+    here = "http://%s:%d/" % ("localhost" if a.host in ("0.0.0.0", "::", "127.0.0.1") else "[%s]" % a.host if ":" in a.host else a.host, a.port)
+    log.info("Tidesight listens on %sdashboard/", here)
+    subprocess.call([sys.executable, "-m", "tidesight.jobs", "--config", config, "setup-link", "--url", here], cwd=SERVER, stderr=subprocess.DEVNULL)
 
     again = threading.Event()
 

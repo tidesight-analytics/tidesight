@@ -288,9 +288,16 @@ class App:
             return self.dashboard(environ, start_response, path)
         if path.startswith("/share/"):
             return self.share(environ, start_response, path)
+        if path == "/" and environ.get("REQUEST_METHOD", "GET").upper() in ("GET", "HEAD"):
+            return _respond(start_response, "302 Found", [("Location", "dashboard/")], b"")
         return self.collector(environ, start_response)
 
     # -- signing in ---------------------------------------------------------------
+
+    def _write_setup_code(self, cfg: Config) -> None:
+        from . import users
+        if users.setup_code(cfg.data_dir) is None:
+            log.error("could not write the setup code in %s", cfg.data_dir)
 
     def is_admin(self, cfg: Config, user: str) -> bool:
         return not self.require_auth or cfg.dashboard["demo"] or cfg.role(user) == "admin"
@@ -771,6 +778,8 @@ class App:
         signed_out = False
         if os.path.splitext(rel)[1].lower() in ("", ".html"):
             signed_out = self.require_auth and not cfg.dashboard["demo"] and not self._has_session(cfg, environ)
+            if signed_out and cfg.access == "none" and self.holder.fresh_users().access == "none":
+                self._write_setup_code(cfg)  # already here, for those who read it before a browser runs the page
         return self.static(cfg, environ, start_response, rel, share=signed_out)
 
     def dashboard_api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse,
@@ -808,8 +817,7 @@ class App:
         if self.require_auth and cfg.access == "none":
             # No user yet: the page offers to create the first one, with the setup code written on the server.
             from . import users
-            if users.setup_code(cfg.data_dir) is None:
-                log.error("could not write the setup code in %s", cfg.data_dir)
+            self._write_setup_code(cfg)
             if endpoint == "me":  # where the code is, as its owner types it (~/…: the account's name stays private)
                 where = users.SETUP_WHERE
                 return _json(start_response, "200 OK", {"user": None, "setup": True, "code_where": where,

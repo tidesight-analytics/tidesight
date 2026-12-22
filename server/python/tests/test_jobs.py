@@ -16,7 +16,7 @@ from tidesight import history, jobs, maintenance, searchengines, states, updates
 from tidesight.auth import hash_password
 from tidesight.config import load
 from tidesight.enrich import geo_update, pipeline
-from tidesight.enrich.db import JobLock
+from tidesight.enrich.db import REBUILD_FILE, JobLock
 from tidesight.webdb import WebDB
 from tidesight.wsgi import create_app
 
@@ -146,6 +146,19 @@ def test_a_run_that_is_stopped(made, monkeypatch):
     assert states.cron(cfg, now_ms=later)["state"] == "interrupted"
     jobs.cmd_cron(cfg, ARGS)
     assert states.cron(cfg, now_ms=later)["state"] == "ok"
+
+
+def test_a_run_that_takes_hours_to_rebuild(made):
+    cfg = made()
+    jobs.cmd_cron(cfg, ARGS)
+    states.cron_started(cfg)
+    now = int(time.time() * 1000)
+    later = now + states.CRON_STOPPED_MS + 1000
+    alive = {"done": 1, "total": 9, "started_at": now, "updated_at": later - 5000}
+    with open(os.path.join(cfg.data_dir, REBUILD_FILE), "w", encoding="utf-8") as fh:
+        json.dump(alive, fh)
+    assert states.cron(cfg, now_ms=later)["state"] == "running"
+    assert states.cron(cfg, now_ms=later + states.CRON_QUIET_MS)["state"] == "stopped"
 
 
 def test_runs_that_nothing_starts_any_more(made, monkeypatch):
