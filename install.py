@@ -188,7 +188,10 @@ def entry(web, kind):
         if rules in old:
             return True
         if "tidesight" not in old.lower() and "collect.cgi" not in old:
-            rules = old.rstrip() + "\n\n" + rules        # the host's lines (another_website() has looked): kept
+            if not of_the_host(old):
+                stop("The .htaccess in %s has another website's rules, and Tidesight would answer in its place. Move them away if they are not needed any "
+                     "more, or install Tidesight in a folder of its own; then run this again. The file was not changed." % web)
+            rules = old.rstrip() + "\n\n" + rules        # what the host's panel wrote: kept
         elif kind == "fcgi" or first not in old:
             return False                # Tidesight's, edited by hand or for CGI: kept
         else:

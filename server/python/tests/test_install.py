@@ -108,6 +108,15 @@ def test_the_host_s_own_lines_stay(site):
     assert cgi.startswith(php) and "collect.cgi" in cgi and "tidesight.fcgi" not in cgi
 
 
+def test_rules_of_another_website_are_never_added_to(site):
+    run, web, cron, url = site
+    assert run("--url", url, "--yes", "--cron") == 0
+    text = "# BEGIN WordPress\nRewriteEngine On\nRewriteRule . /index.php [L]\n"
+    (web / ".htaccess").write_text(text, encoding="utf-8")
+    assert "another website's rules" in run("--url", url, "--yes", "--cron")
+    assert (web / ".htaccess").read_text(encoding="utf-8") == text
+
+
 def test_it_says_when_files_can_be_downloaded(site):
     run, web, cron, url = site
     cron["open"] = True
