@@ -1,7 +1,7 @@
 <?php
 /**
  * Python's sqlite3 on PHP's two SQLite extensions. Connections that write use the SQLite3 class, which binds floats as
- * floats. Read-only ones use PDO from PHP 8.1 on, because SQLite3 runs the first step of every SELECT twice: a report's
+ * floats. Read-only ones use PDO, because SQLite3 runs the first step of every SELECT twice: a report's
  * GROUP BY would cost double. Either one alone is enough.
  */
 namespace TsPy\sqlite3;
@@ -409,7 +409,7 @@ final class Connection
         $this->isolation_level = $isolation_level;
         $class = \class_exists('SQLite3', false);
         $pdo = \class_exists('PDO', false) && \in_array('sqlite', \PDO::getAvailableDrivers(), true);
-        $use = _G::$driver ?? ($pdo && (!$class || ($readonly && \PHP_VERSION_ID >= 80100)) ? 'pdo' : 'sqlite3');
+        $use = _G::$driver ?? ($pdo && (!$class || $readonly) ? 'pdo' : 'sqlite3');
         if ($readonly && !\file_exists($path)) {
             throw new OperationalError('unable to open database file');
         }

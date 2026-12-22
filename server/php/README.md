@@ -10,7 +10,7 @@ TIDESIGHT_CONNECTORS=php python -m pytest server/python/tests/test_conformance.p
 
 ## Requirements
 
-- PHP 7.4 or later, **64-bit** (timestamps are milliseconds). Tested with 7.4.33 and 8.4. On 32-bit PHP, or with `mbstring.func_overload` on (PHP 7 only), the connector refuses to run: every endpoint answers `503 configuration error` and the reason is logged.
+- PHP 8.2 or later, **64-bit** (timestamps are milliseconds). Tested with 8.2 and 8.6. The connector refuses to run on an older PHP, which gets no more security fixes: every endpoint answers 503 and says so, and browsers keep what they had to send. On 32-bit PHP every endpoint answers `503 configuration error` and the reason is logged.
 - PDO with `pdo_sqlite` (preferred) or the `SQLite3` extension; `zlib`, `json`, `pcre`, `hash` (all standard). No Composer packages.
 - Functions that shared hosts often disable (`ini_set`, `ini_get`, `ignore_user_abort`, `header_remove`, `gethostname`, `php_uname`, `getmypid`, `getenv`, `umask`, `realpath`, `fileinode`, `disk_free_space`, `touch`, `flock`, `error_log`, `random_bytes`, `register_shutdown_function`) are optional: each one has a fallback (see "Differences" below).
 - opcache, if the host offers it (it usually does): it removes the cost of compiling the connector on every request.
@@ -24,6 +24,7 @@ TIDESIGHT_CONNECTORS=php python -m pytest server/python/tests/test_conformance.p
 | `.htaccess` | Routes `/collect`, `/chunk`, `/p.gif`, `/config.js`, `/config.json`, `/health` to `index.php`; denies `src/`, configuration files, databases, spool files, logs and Tidesight's dot-files (even without `mod_rewrite`); no directory listings; PHP settings for `mod_php`. |
 | `.user.ini` | PHP settings for CGI/FastCGI hosts (request bodies left unparsed, no diagnostics in responses). |
 | `router.php` | Router for PHP's built-in server (development, tests). |
+| `requires.php` | The oldest PHP it runs on, and the refusal of any older one. |
 | `tidesight.php` | Bootstrap: autoloads `src/` and runs a request. |
 | `src/Collector.php` | The endpoints, mirroring `collect.py` handler by handler. |
 | `src/Storage.php` | SQLite schema (same migrations, DDL verbatim), writes, allowances and quotas, spool, fallback. |

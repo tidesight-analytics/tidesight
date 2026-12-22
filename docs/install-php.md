@@ -2,7 +2,7 @@
 
 The PHP edition is the whole of Tidesight for hosts that run PHP and nothing else: cPanel, Plesk, hPanel, or a folder reached by FTP. The same collector, analysis, dashboard and API as the Python edition, with nothing to configure: no database to create, no cron job, no command line.
 
-It needs **PHP 7.4 or later** (64-bit) with SQLite and mbstring, as nearly every host has. Tidesight checks it on the first visit, and says what is missing. For a WordPress website, take [the plugin](wordpress.md) instead.
+It needs PHP 8.2 or later (64-bit) with SQLite and mbstring, which nearly every host offers. **It does not run on an older PHP**, which gets no more security fixes: the version is one setting in the host's control panel. Tidesight checks it on the first visit, and says what is missing. For a WordPress website, take [the plugin](wordpress.md) instead.
 
 ## Install
 

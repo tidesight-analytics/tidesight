@@ -109,8 +109,8 @@ final class Util
     }
 
     /**
-     * A number read from SQLite: PDO before PHP 8.1 returns text, and an INTEGER that overflowed
-     * in arithmetic comes back as a REAL. Compared as a number, never truncated.
+     * A number read from SQLite: an INTEGER that overflowed in arithmetic comes back as a REAL, and a
+     * column may hold text. Compared as a number, never truncated.
      */
     public static function number($v)
     {

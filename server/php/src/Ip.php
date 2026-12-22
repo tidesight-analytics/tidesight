@@ -466,7 +466,7 @@ final class Ip
         return $out === null ? $value : $out;
     }
 
-    /** @internal for the callback above (PHP 7.4 closures cannot call private statics by name). */
+    /** @internal for the callback above. */
     public static function isIpPublic($token)
     {
         return self::isIp($token);

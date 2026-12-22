@@ -9,6 +9,9 @@ namespace Tidesight\WP;
 
 use Tidesight\App\Engine;
 
+require_once __DIR__ . '/collector/requires.php';
+\Tidesight\require_php();
+
 function hit(string $data, string $what, string $query, string $self): void
 {
     require_once __DIR__ . '/Engine.php';

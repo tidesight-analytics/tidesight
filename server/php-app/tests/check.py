@@ -172,6 +172,31 @@ class Check:
         assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
         assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
 
+    def check_old_php(self) -> None:
+        """This PHP, taken for one that is too old: nothing runs, the reason is said, and an update that needs a newer one waits."""
+        at = os.path.join(self.site, "tidesight", "collector", "requires.php")
+        with open(at, encoding="utf-8") as fh:
+            text = fh.read()
+        least = re.search(r"PHP_MIN = '([\d.]+)'", text).group(1)
+        with open(at, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace("PHP_MIN = '%s'" % least, "PHP_MIN = '98.0'"))
+        time.sleep(3)  # PHP may look at a file again only after two seconds
+        for path in ("/", "/dashboard/", "/dashboard/api/me", "/config.js?site=" + self.id, "/collect?site=" + self.id, "/jobs"):
+            status, _, body = self.ask(path)
+            assert status == 503 and body.startswith(b"Tidesight needs PHP 98.0 or later"), (path, status, body[:300])
+        with open(at, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        time.sleep(3)
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
+
+        self.github.archive = self.github.made("98.0")
+        self.api("update_check", {})
+        self.api("update", {"version": "99.0.0"})
+        self.jobs(lambda: self.api("update")["state"] not in ("requested", "installing"), 120)
+        st = self.api("update")
+        assert st["current"] != "99.0.0" and "needs PHP 98.0 or later" in json.dumps(st), st
+        self.github.archive, self.github.asked = self.github.made(), 0
+
     def check_two(self) -> None:
         """Another data folder beside the one in use: a backup, or one begun by mistake."""
         other = os.path.join(self.site, "data-" + "0" * 16)
@@ -207,7 +232,7 @@ class Check:
     def run(self) -> int:
         failed = 0
         try:
-            for name in ("install", "private", "visit", "update", "two", "moved"):
+            for name in ("install", "private", "visit", "old_php", "update", "two", "moved"):
                 t = time.time()
                 try:
                     getattr(self, "check_" + name)()
@@ -237,17 +262,21 @@ class GitHub:
     """github.com/<repository>, with one release: the same code, announcing version 99.0.0."""
 
     def __init__(self, path: str) -> None:
-        old = zipfile.ZipFile(path)
-        buf = io.BytesIO()
-        with old, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as new:
-            for info in old.infolist():
-                data = old.read(info)
-                if info.filename.endswith("engine/core/init.php"):
-                    data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'99.0.0'", data)
-                    assert n == 1, "where is __version__ in init.php?"
-                new.writestr(info.filename, data)
-        archive, me = buf.getvalue(), self
-        self.asked = 0
+        def made(php: str = "") -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(path) as old, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as new:
+                for info in old.infolist():
+                    data = old.read(info)
+                    if php and info.filename.endswith("collector/requires.php"):
+                        data = re.sub(rb"PHP_MIN = '[^']+'", b"PHP_MIN = '%s'" % php.encode(), data)
+                    if info.filename.endswith("engine/core/init.php"):
+                        data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'99.0.0'", data)
+                        assert n == 1, "where is __version__ in init.php?"
+                    new.writestr(info.filename, data)
+            return buf.getvalue()
+
+        me = self
+        self.made, self.archive, self.asked = made, made(), 0
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_HEAD(self) -> None:
@@ -262,9 +291,9 @@ class GitHub:
                 elif self.path == "/releases/download/v99.0.0/tidesight-php.zip":
                     me.asked += 1
                     self.send_response(200)
-                    self.send_header("Content-Length", str(len(archive)))
+                    self.send_header("Content-Length", str(len(me.archive)))
                     self.end_headers()
-                    self.wfile.write(archive)
+                    self.wfile.write(me.archive)
                 else:
                     self.send_error(404)
 

@@ -90,7 +90,7 @@ dashboard/
 
 ## Setup and commands
 
-Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 7.4+ to run the PHP connector's conformance tests.
+Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 8.2 or later for what is in PHP (`server/php/requires.php` refuses an older one).
 
 | Task | Command (from the repo root unless noted) |
 |---|---|
@@ -165,7 +165,7 @@ These are non-negotiable. The reasoning is in `docs/design.md`.
 
 ## Releases
 
-Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `__version__` there (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download), `tidesight-php.zip` and `tidesight-wordpress.zip`; the container image goes to `ghcr.io`. `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
+Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `PHP_MIN` in `server/php/requires.php` to the oldest PHP that [php.net](https://www.php.net/supported-versions.php) still supports that day (the builders then name every page that says another number), set `__version__` in `__init__.py` (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download), `tidesight-php.zip` and `tidesight-wordpress.zip`; the container image goes to `ghcr.io`. `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
 
 ## Workflow
 

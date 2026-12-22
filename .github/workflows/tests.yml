@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["7.4", "8.5"]
+        php: ["8.2", "8.6"] # the oldest that server/php/requires.php takes, and the newest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["7.4", "8.5"]
+        php: ["8.2", "8.6"]
     services:
       db:
         image: mariadb:10.11
@@ -94,7 +94,7 @@ jobs:
           python tools/build_wordpress.py
           python wordpress/tests/check.py --url "$URL" --path "$SITE" --wp wp
       - name: Imports from other statistics plugins
-        if: matrix.php == '8.5' # these plugins ask for 8
+        if: matrix.php == '8.2'
         run: |
           wp --path="$SITE" plugin install koko-analytics burst-statistics independent-analytics wp-statistics --activate
           wp --path="$SITE" eval '\KokoAnalytics\get_migrations()->ensure_current(); \IAWP\Migrations\Migrations::create_or_migrate();'

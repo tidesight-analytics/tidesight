@@ -3,7 +3,7 @@ Contributors: erwinmayer
 Tags: analytics, statistics, stats, privacy, heatmap
 Requires at least: 6.0
 Tested up to: 7.2
-Requires PHP: 7.4
+Requires PHP: 8.2
 Stable tag: 0.0.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
@@ -71,7 +71,7 @@ Visits of administrators and editors are not counted: to see one arrive, open yo
 
 = Will it work with my host? =
 
-It needs PHP 7.4 or later with SQLite, which nearly every host has. Tidesight checks when you activate it, and tells you what is missing if anything is.
+It needs PHP 8.2 or later with SQLite, which nearly every host offers. Older versions of PHP get no more security fixes, and Tidesight does not run on them: choose a newer one in your host's control panel. It checks when you activate it, and tells you what is missing if anything is.
 
 = Does it slow my site down? =
 

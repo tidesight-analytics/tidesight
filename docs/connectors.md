@@ -5,7 +5,7 @@ A **connector** is the server-side ingest script: it implements the wire protoco
 | Connector | Where | Runs on | Storage |
 |---|---|---|---|
 | Python (reference) | `server/python/tidesight/collect.py` | FastCGI (`tidesight.fcgi`), CGI, Passenger WSGI, any WSGI server | SQLite (stdlib `sqlite3`), spool fallback |
-| PHP | `server/php/` | Apache or nginx with PHP 7.4+, 64-bit (any shared host) | PDO SQLite or SQLite3, spool fallback |
+| PHP | `server/php/` | Apache or nginx with PHP 8.2+, 64-bit (any shared host) | PDO SQLite or SQLite3, spool fallback |
 | Node | `server/node/` | Node 22.13+ (built-in `node:sqlite`) | SQLite, spool fallback |
 | Cloudflare Worker | `server/worker/` | Cloudflare Workers | D1 (SQLite-compatible), same schema; no spool |
 

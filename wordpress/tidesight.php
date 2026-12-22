@@ -5,7 +5,7 @@
  * Description: Complete web analytics that stay on your own site: visits, sources, pages, places, devices, events, goals, funnels and heatmaps, and session replays of visitors who accept cookies. No cookies unless you want them, no account, no other company.
  * Version: 0.0.0
  * Requires at least: 6.0
- * Requires PHP: 7.4
+ * Requires PHP: 8.2
  * Author: Erwin Mayer
  * License: MIT
  * License URI: https://opensource.org/licenses/MIT
@@ -20,7 +20,17 @@ defined('ABSPATH') || exit;
 define('TIDESIGHT_FILE', __FILE__);
 define('TIDESIGHT_MANAGED_BY', 'WordPress'); // new versions come from the Plugins page, not from Tidesight's own updater
 
-if (PHP_VERSION_ID < 70400) { // WordPress checks it too, when it activates a plugin; not when the host changes PHP afterwards
+require_once __DIR__ . '/collector/requires.php';
+if (Tidesight\php_refused() !== '') { // WordPress checks it too, when it activates a plugin; not when the host changes PHP afterwards
+    $tidesight_why = function () {
+        if (current_user_can('activate_plugins')) {
+            echo '<div class="notice notice-error"><p>', esc_html(Tidesight\php_refused()), '</p></div>';
+        }
+    };
+    add_action('admin_notices', $tidesight_why);
+    add_action('network_admin_notices', $tidesight_why);
+    add_shortcode('tidesight_views', '__return_empty_string'); // not left as they are written in the posts
+    add_shortcode('tidesight_popular', '__return_empty_string');
     return;
 }
 

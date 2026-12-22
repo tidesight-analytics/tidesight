@@ -424,25 +424,18 @@ function str_rstrip($s, $chars = null)
 function str_lower($s)
 {
     $x = plain($s);
-    return !\is_string($s) || ascii($x) ? same($s, ascii_case($x, true)) : \mb_strtolower($x, 'UTF-8');
+    return !\is_string($s) || ascii($x) ? same($s, \strtolower($x)) : \mb_strtolower($x, 'UTF-8');
 }
 
 function str_upper($s)
 {
     $x = plain($s);
-    return !\is_string($s) || ascii($x) ? same($s, ascii_case($x, false)) : \mb_strtoupper($x, 'UTF-8');
-}
-
-/** strtolower() follows the locale before PHP 8.2; this never does. */
-function ascii_case(string $x, bool $lower): string
-{
-    return $lower ? \strtr($x, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
-        : \strtr($x, 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    return !\is_string($s) || ascii($x) ? same($s, \strtoupper($x)) : \mb_strtoupper($x, 'UTF-8');
 }
 
 function str_casefold($s)
 {
-    return ascii($s) ? ascii_case($s, true) : \mb_convert_case($s, \defined('MB_CASE_FOLD') ? \MB_CASE_FOLD : \MB_CASE_LOWER, 'UTF-8');
+    return ascii($s) ? \strtolower($s) : \mb_convert_case($s, \defined('MB_CASE_FOLD') ? \MB_CASE_FOLD : \MB_CASE_LOWER, 'UTF-8');
 }
 
 function str_title($s)

@@ -8,7 +8,7 @@ functions, classes stay classes, the module's variables are static properties of
 PHP does not (its lists and dicts, truth, comparisons, text, regular expressions, sqlite3, datetime...) is in the
 runtime (runtime/, namespace TsPy), whose PHP signatures this translator reads to place keyword arguments.
 
-A construct it does not know stops the build with the file and line: it never guesses. The output runs on PHP 7.4+.
+A construct it does not know stops the build with the file and line: it never guesses. The output runs on PHP 8.2 or later.
 """
 
 from __future__ import annotations

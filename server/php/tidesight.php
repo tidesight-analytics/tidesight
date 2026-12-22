@@ -16,11 +16,14 @@
  * found through the TIDESIGHT_CONFIG constant or environment variable, or a
  * tidesight.json next to the entry script. See README.md.
  *
- * Requirements: PHP 7.4+ (64-bit), the SQLite3 extension (or PDO with pdo_sqlite),
+ * Requirements: PHP 8.2 or later (64-bit), the SQLite3 extension (or PDO with pdo_sqlite),
  * zlib, json, pcre. No Composer dependencies.
  */
 
 namespace Tidesight;
+
+require_once __DIR__ . '/requires.php';
+require_php(); // before any other file is read: an older PHP may not even parse them
 
 /** Connector version: the protocol/schema generation it implements (same as the Python package). */
 const VERSION = '0.1.0';
@@ -112,9 +115,6 @@ function unsupportedRuntime()
 {
     if (PHP_INT_SIZE < 8) {
         return '32-bit PHP: timestamps in milliseconds need 64-bit integers';
-    }
-    if (function_exists('ini_get') && (int) ini_get('mbstring.func_overload') !== 0) {
-        return 'mbstring.func_overload is on: byte strings would be read as characters';
     }
     return null;
 }

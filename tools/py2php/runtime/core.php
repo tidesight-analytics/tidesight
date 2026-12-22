@@ -2,7 +2,7 @@
 /**
  * What Python does and PHP does not, for the code translated by tools/py2php: containers, truth, comparisons,
  * arithmetic, exceptions and the built-in functions. Everything here behaves as Python 3 does for the values Tidesight
- * handles; where it cannot (integers beyond 64 bits become floats), the comment says so. PHP 7.4+, mbstring required.
+ * handles; where it cannot (integers beyond 64 bits become floats), the comment says so. mbstring required.
  */
 namespace TsPy;
 

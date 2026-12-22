@@ -369,6 +369,36 @@ class Check:
         self.php("\\Tidesight\\WP\\Store::set(['refused' => false]); delete_transient('tidesight_door'); \\Tidesight\\WP\\Setup::door_again(); return 1;")
         assert self.option()["door"] == "file"
 
+    def check_old_php(self) -> None:
+        """This PHP, taken for one that is too old: the website and wp-admin work, the reason is said there, nothing else runs."""
+        at = os.path.join(self.a.path, "wp-content", "plugins", "tidesight", "collector", "requires.php")
+        with open(at, encoding="utf-8") as fh:
+            text = fh.read()
+        old = re.sub(r"PHP_MIN = '[^']+'", "PHP_MIN = '98.0'", text)
+        door = "/%s.php?r=health" % self.option()["name"]
+        assert old != text and Browser(self.url).ask(door)[0] == 200
+        why = "Tidesight needs PHP 98.0 or later"
+        try:
+            with open(at, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(old)
+            time.sleep(3)  # PHP looks at a file again after two seconds
+            status, _, page = Browser(self.url).ask("/")
+            assert status == 200 and "tidesight" not in page.lower(), (status, page[:300])
+            assert why in self.b.ask("/wp-admin/")[2]
+            status, _, body = Browser(self.url).ask(door)
+            assert status == 503 and body.startswith(why), (status, body[:300])
+        finally:
+            with open(at, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+            time.sleep(3)
+        assert why not in self.b.ask("/wp-admin/")[2] and Browser(self.url).ask(door)[0] == 200
+        if os.path.exists(os.path.join(os.path.dirname(at), "..", "includes", "Updates.php")):  # a new version that needs a newer PHP waits
+            got = self.php("""require_once ABSPATH . 'wp-admin/includes/file.php'; $d = get_temp_dir() . 'tidesight-new/'; wp_mkdir_p($d);
+                file_put_contents($d . 'tidesight.php', str_replace('Requires PHP: ', 'Requires PHP: 9', file_get_contents(TIDESIGHT_FILE)));
+                $r = \\Tidesight\\WP\\Updates::fits($d, '', null, ['plugin' => plugin_basename(TIDESIGHT_FILE)]); $o = \\Tidesight\\WP\\Updates::fits($d, '', null, ['plugin' => 'other/other.php']);
+                unlink($d . 'tidesight.php'); rmdir($d); return [is_wp_error($r) ? $r->get_error_message() : $r, $o === $d];""")
+            assert "needs PHP 98.2 or later" in got[0] and got[1] is True, got
+
     def check_an_update(self) -> None:
         """A new version of the files: the next page prepares the site again and keeps everything."""
         before = self.option()

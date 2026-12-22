@@ -34,7 +34,7 @@ README = """Tidesight {version}, PHP edition
 
 The dashboard then gives the tag to put on your pages. There is no database to create and no cron job to add.
 
-It needs PHP 7.4 or later with SQLite, as nearly every host has, and Apache or LiteSpeed. For nginx, updates and moving
+It needs PHP {php} or later with SQLite, which nearly every host offers, and Apache or LiteSpeed. It does not run on an older PHP. For nginx, updates and moving
 the data elsewhere: https://github.com/tidesight-analytics/tidesight/blob/main/docs/install-php.md
 """
 
@@ -42,6 +42,20 @@ the data elsewhere: https://github.com/tidesight-analytics/tidesight/blob/main/d
 def version() -> str:
     with open(os.path.join(REPO, "server", "python", "tidesight", "__init__.py"), encoding="utf-8") as fh:
         return re.search(r'__version__ = "([^"]+)"', fh.read()).group(1)  # type: ignore[union-attr]
+
+
+def php_min() -> str:
+    """The oldest PHP that runs Tidesight (server/php/requires.php). What people read must give the same number."""
+    def read(path: str) -> str:
+        with open(os.path.join(REPO, *path.split("/")), encoding="utf-8") as fh:
+            return fh.read()
+    least = re.search(r"PHP_MIN = '([\d.]+)'", read("server/php/requires.php")).group(1)  # type: ignore[union-attr]
+    for path in ("AGENTS.md", "INSTALL.md", "README.md", "docs/connectors.md", "docs/install-php.md", "docs/wordpress.md", "docs/roadmap.md", "server/php/README.md",
+                 "server/php/tidesight.php", "site/index.html", "tools/py2php/README.md", "tools/py2php/py2php.py", "wordpress/readme.txt", "wordpress/tidesight.php"):
+        for said in re.findall(r"PHP:? \(?(\d+\.\d+)(?:\+| or later|\n)", read(path)):
+            if said != least:
+                raise SystemExit("%s says PHP %s, and server/php/requires.php %s" % (path, said, least))
+    return least
 
 
 def when() -> tuple:
@@ -62,9 +76,11 @@ def copy(src: str, dst: str, *ignore: str) -> None:
 
 def engine(out: str) -> None:
     """Everything that runs, in one folder: the translated code, the connector, the dashboard and the tracker."""
+    php_min()
     py2php.build(os.path.join(out, "engine"))
     copy(os.path.join(REPO, "server", "php-app", "Engine.php"), os.path.join(out, "Engine.php"))
-    copy(os.path.join(REPO, "server", "php", "tidesight.php"), os.path.join(out, "collector", "tidesight.php"))
+    for name in ("tidesight.php", "requires.php"):
+        copy(os.path.join(REPO, "server", "php", name), os.path.join(out, "collector", name))
     copy(os.path.join(REPO, "server", "php", "src"), os.path.join(out, "collector", "src"))
     copy(os.path.join(REPO, "dashboard"), os.path.join(out, "dashboard"), "node_modules", "package*.json", "*.mjs", ".*")
     copy(os.path.join(REPO, "tracker", "build"), os.path.join(out, "tracker", "build"))
@@ -103,7 +119,7 @@ def build(out: str) -> str:
         copy(os.path.join(app, src), os.path.join(folder, "tidesight", "site", src))  # as made: an update tells an edited one
     v = version()
     with open(os.path.join(folder, "README.txt"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(README.format(version=v, line="=" * len("Tidesight %s, PHP edition" % v)))
+        fh.write(README.format(version=v, php=php_min(), line="=" * len("Tidesight %s, PHP edition" % v)))
     path = os.path.join(out, "tidesight-php.zip")
     pack(folder, path)
     return path

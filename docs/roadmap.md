@@ -50,7 +50,7 @@ rrweb recorder (vendored, lazy-loaded when sampled in), compressed chunks in `re
 
 - ✅ `jobs.py privacy-clean` (IP truncation/hashing with geo kept, fingerprint/replay/mouse deletion, retention windows; dry run first; automatic backup), DNT/GPC honouring, `backup` (online, gzip, rotated), `vacuum`, `archive` (yearly files that enrichment still reads), `export`.
 - ✅ Conformance suite for connectors and the resolved JSON configuration.
-- ✅ PHP (7.4+, PDO SQLite or SQLite3), Node (22.13+, `node:sqlite`) and Cloudflare Worker (D1) connectors, each passing the conformance suite, plus differential tests against the Python collector on generated inputs. Not yet tried on a live Apache/nginx host or on Cloudflare itself (only on PHP's built-in server and a local D1 shim).
+- ✅ PHP (8.2+, PDO SQLite or SQLite3), Node (22.13+, `node:sqlite`) and Cloudflare Worker (D1) connectors, each passing the conformance suite, plus differential tests against the Python collector on generated inputs. Not yet tried on a live Apache/nginx host or on Cloudflare itself (only on PHP's built-in server and a local D1 shim).
 
 ## Security and abuse hardening 🚧
 
@@ -90,7 +90,7 @@ Released in 0.3.0: search engines, paths, imported history.
 ## Phase 8 — Easy to install, on any host 🚧
 
 - ✅ **One way in** (2026-12-22): `INSTALL.md`, for people and for the AI agents they ask, with a prompt to paste (README, website, the tracking-code page, `llms.txt`). `install.py` sets up a shared host with Python; `serve.py` and the container image run Tidesight as one program with its own HTTP server and jobs.
-- ✅ **PHP edition** (2026-12-22): for hosts with PHP only, a zip to unpack: no database, no cron job. Made from `server/python` at build time by a translator (`tools/py2php`), with Python's test suite translated too and run on PHP 7.4, 8.2 and 8.5. Rebuilds, imports and downloads go in slices, because hosts stop long scripts.
+- ✅ **PHP edition** (2026-12-22): for hosts with PHP only, a zip to unpack: no database, no cron job. Made from `server/python` at build time by a translator (`tools/py2php`), with Python's test suite translated too and run on PHP 8.2 and 8.6. An older PHP, which gets no more security fixes, is refused. Rebuilds, imports and downloads go in slices, because hosts stop long scripts.
 - ✅ **WordPress plugin** (2026-12-22): the same, with nothing to paste and no account: the dashboard in wp-admin, each page's figures in the toolbar, the lists and the editor, a summary on the WordPress dashboard, reports by email, form and WooCommerce events, consent through the WP Consent API, imports from Koko Analytics, Burst Statistics, Independent Analytics and WP Statistics, Site Health checks, WP-CLI, networks of sites. `docs/wordpress.md`.
 - ✅ **States that nobody had written down** (2026-12-22): an audit of what Tidesight goes through (jobs, rebuilds, deletions, updates, imports, sign-in, unsaved changes) with its holes fixed; "Lifecycles" in `docs/architecture.md`, `jobs.py status`, the Status page.
 - ⬜ **The WordPress plugin directory:** the copy for wordpress.org (`tools/build_wordpress.py --org`), once submitted and accepted.

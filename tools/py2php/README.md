@@ -29,7 +29,7 @@ Then run the checks below. `tests/run.py --only test_api --filter name` runs one
 
 ## Choices worth knowing
 
-- **PHP 7.4 to 8.5**, 64-bit. SQLite through `sqlite3` or `pdo_sqlite`, 3.24 or later. No extension that hosts lack, and no `exec`.
+- **PHP 8.2 or later** (tested up to 8.6), 64-bit. An older one is refused (`server/php/requires.php`). SQLite through `sqlite3` or `pdo_sqlite`, 3.24 or later. No extension that hosts lack, and no `exec`.
 - **Values:** `None`, `bool`, `int`, `float` and `str` are PHP's own; lists, tuples, dicts, sets and bytes are small classes, because PHP's arrays turn `"1"` into `1` as a key and are copied when passed. Comparisons, truth, `+`, `%`, slices and formatting go through the runtime wherever the types are not known from annotations.
 - **Text** is UTF-8. Regular expressions are Python's, translated to PCRE; offsets are characters where Python's are.
 - **Module variables** are static properties of the module's class `_G`. Tests can patch them, and the functions named `--patchable`.

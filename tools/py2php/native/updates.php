@@ -81,6 +81,10 @@ function _compile_all($code)
             throw new UpdateError('the archive lacks ' . $f);
         }
     }
+    $php = \preg_match('/PHP_MIN = \'([\d.]+)\'/', (string)@\file_get_contents($code . '/collector/requires.php'), $m) ? $m[1] : '0';
+    if (\version_compare(\PHP_VERSION, $php, '<')) {
+        throw new UpdateError('the new version needs PHP ' . $php . ' or later, and this website runs PHP ' . \PHP_VERSION . ': choose a newer one in your host\'s control panel, then update');
+    }
     if (!\function_exists('token_get_all')) {
         return;
     }

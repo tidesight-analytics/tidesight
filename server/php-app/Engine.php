@@ -32,13 +32,10 @@ final class Engine
         self::$root = $root;
     }
 
-    /** What this PHP lacks to run Tidesight, in words for its owner. Empty: nothing. */
+    /** What this PHP lacks to run Tidesight, in words for its owner. Empty: nothing. (Its version: collector/requires.php.) */
     public static function missing(): array
     {
         $out = [];
-        if (PHP_VERSION_ID < 70400) {
-            $out[] = 'PHP 7.4 or later (this is ' . PHP_VERSION . ')';
-        }
         if (PHP_INT_SIZE < 8) {
             $out[] = 'a 64-bit PHP';
         }
