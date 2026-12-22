@@ -1,8 +1,9 @@
-# Importing history from Google Analytics 4, Plausible or Matomo
+# Importing history from another analytics tool
 
 Moving to Tidesight from another tool? Import its figures, and the reports go back as far as it did: **Property
 settings → Import history**. Each import runs once, in the scheduled jobs, a little every few minutes; the list on
-that page shows its progress.
+that page shows its progress. Google Analytics 4, Plausible and Matomo everywhere; in WordPress, also the statistics
+plugins found there.
 
 ## What is imported, and how the reports use it
 
@@ -62,6 +63,14 @@ Universal Analytics (the version before GA4) cannot be imported: Google deleted 
 2. **Find the site id**: **Administration → Websites → Manage**, the ID column.
 3. In Tidesight, **Import history → Matomo**: enter Matomo's address, the site id and the token, and click **Import**.
    Tidesight checks them at once, uses the token for this import only, and forgets it when the import ends.
+
+## Other WordPress plugins
+
+In the WordPress plugin, the page starts with what it found in the website's own database: **Koko Analytics, Burst
+Statistics, Independent Analytics, WP Statistics**, with the days each has. One click on **Import** brings them in, also
+from a plugin that is no longer active, as long as its tables are there. Nothing of theirs changes. What a tool never
+recorded stays unknown: Koko Analytics keeps no bounces or visit times, so those days leave the bounce rate and the average
+visit time as they are.
 
 ## Which days
 

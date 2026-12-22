@@ -261,7 +261,7 @@ final class MonkeyPatch
         $this->undo[] = function () use ($dic, $name, $had, $old) {
             if ($had) {
                 P\setidx($dic, $name, $old);
-            } else {
+            } elseif (P\in_($name, $dic)) {
                 P\delidx($dic, $name);
             }
         };

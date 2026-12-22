@@ -40,6 +40,7 @@ $tidesight_clean = function () {
     }
     $wpdb->delete($wpdb->postmeta, ['meta_key' => '_tidesight_views']); // phpcs:ignore WordPress.DB
     wp_clear_scheduled_hook('tidesight_hourly');
+    wp_clear_scheduled_hook('tidesight_import');
     wp_clear_scheduled_hook('tidesight_prepare');
 };
 

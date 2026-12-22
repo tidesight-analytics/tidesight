@@ -808,7 +808,8 @@ class App:
         if length > history.MAX_UPLOAD:
             return _json(start_response, "413 Payload Too Large", {
                 "error": "The file is over %d MB: import it on the server with jobs.py history plausible FILE.zip --site %s"
-                         % (history.MAX_UPLOAD // 2 ** 20, site.id)})
+                         % (history.MAX_UPLOAD // 2 ** 20, site.id) if history.COMMAND_LINE else
+                         "The file is over %d MB, the most this server's PHP accepts" % (history.MAX_UPLOAD // 2 ** 20)})
         if length <= 0:
             return _json(start_response, "400 Bad Request", {"error": "send the ZIP Plausible exported"})
         folder = history.uploads_dir(cfg.data_dir)

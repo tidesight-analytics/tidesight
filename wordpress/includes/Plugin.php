@@ -13,6 +13,7 @@ final class Plugin
         add_action('init', [self::class, 'init'], 5);
         add_action('wp', [Tag::class, 'start']);
         add_action('tidesight_hourly', [self::class, 'hourly']);
+        add_action('tidesight_import', [Import::class, 'turn']);
         add_filter('user_has_cap', [self::class, 'capabilities'], 10, 4);
         add_action('switch_blog', [Store::class, 'forget']);
         add_action('admin_bar_menu', [Panels::class, 'bar'], 90);

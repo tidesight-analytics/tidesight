@@ -65,6 +65,35 @@ final class Command
     }
 
     /**
+     * Brings in the figures of another statistics plugin, for the days before Tidesight's own.
+     *
+     * ## OPTIONS
+     *
+     * [<plugin>]
+     * : koko-analytics, burst-statistics, independent-analytics or wp-statistics. Without it: lists those that have figures.
+     */
+    public function import(array $args): void
+    {
+        $site = ['site' => Store::get('site')];
+        if (!$args) {
+            $found = Import::offers();
+            $found ? \WP_CLI\Utils\format_items('table', $found, ['source', 'label', 'first_day', 'last_day']) : \WP_CLI::log('No other statistics plugin has figures here.');
+            return;
+        }
+        $asked = Stats::ask('POST', 'history', $site, ['source' => $args[0]]);
+        if (!$asked) {
+            \WP_CLI::error(Stats::$refused ?: 'Tidesight did not answer: wp tidesight status says more.');
+        }
+        do {
+            Stats::work(20);
+            $job = array_values(array_filter(Stats::ask('GET', 'history', $site)['jobs'] ?? [], function (array $j) use ($asked): bool {
+                return $j['id'] === $asked['job'];
+            }))[0] ?? ['state' => 'gone', 'error' => 'the import was deleted'];
+        } while (in_array($job['state'], ['queued', 'running'], true));
+        $job['state'] === 'done' ? \WP_CLI::success(sprintf('%s: %d days, from %s to %s.', $job['label'], $job['days_kept'], $job['kept_from'], $job['kept_to'])) : \WP_CLI::error((string)$job['error']);
+    }
+
+    /**
      * Whether everything works: the same checks as Site Health.
      */
     public function status(): void

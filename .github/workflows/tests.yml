@@ -74,7 +74,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: sqlite3, pdo_sqlite, mbstring, zlib, mysqli
+          extensions: sqlite3, pdo_sqlite, mbstring, zlib, mysqli, pdo_mysql
           tools: wp-cli
           coverage: none
       - name: WordPress
@@ -88,6 +88,12 @@ jobs:
         run: |
           python tools/build_wordpress.py
           python wordpress/tests/check.py --url "$URL" --path "$SITE" --wp wp
+      - name: Imports from other statistics plugins
+        if: matrix.php == '8.5' # these plugins ask for 8
+        run: |
+          wp --path="$SITE" plugin install koko-analytics burst-statistics independent-analytics wp-statistics --activate
+          wp --path="$SITE" eval '\KokoAnalytics\get_migrations()->ensure_current(); \IAWP\Migrations\Migrations::create_or_migrate();'
+          wp --path="$SITE" eval-file wordpress/tests/import.php
       - if: failure()
         run: tail -50 server.log
 

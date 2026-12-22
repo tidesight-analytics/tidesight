@@ -99,12 +99,22 @@ final class Engine
         if (isset(P\Loader::$done['tidesight.states'])) {
             \Tidesight\states\_G::$STARTED_BY = 'visits'; // nobody has to set up a scheduled task
         }
+        if (isset(P\Loader::$done['tidesight.history'])) {
+            \Tidesight\history\_G::$COMMAND_LINE = false;
+            \Tidesight\history\_G::$MAX_UPLOAD = min(\Tidesight\history\_G::$MAX_UPLOAD, self::bytes((string)ini_get('post_max_size')) ?: PHP_INT_MAX);
+        }
         foreach (['wsgi' => '_REPO_ROOT', 'collect' => '_REPO_ROOT', 'webcheck' => 'CODE_DIR'] as $module => $variable) {
             if (isset(P\Loader::$done['tidesight.' . $module])) {
                 $g = '\\Tidesight\\' . $module . '\\_G';
                 $g::$$variable = self::$root;
             }
         }
+    }
+
+    /** A size of php.ini in bytes: 64M. 0 when there is no limit. */
+    private static function bytes(string $s): int
+    {
+        return (int)$s << (['k' => 10, 'm' => 20, 'g' => 30][strtolower(substr(trim($s), -1))] ?? 0);
     }
 
     /**
@@ -115,6 +125,9 @@ final class Engine
     {
         P\std('io');
         P\std('sys');
+        if (strpos($path, '/history') !== false) {
+            self::modules(['tidesight.history']);
+        }
         $env = [];
         foreach ($server as $k => $v) {
             if (is_string($v) && (strncmp($k, 'HTTP_', 5) === 0 || in_array($k, self::FROM_SERVER, true))) {

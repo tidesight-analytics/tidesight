@@ -414,7 +414,7 @@ class Admin:
         google = searchengines.describe(searchengines.credentials(self.cfg.data_dir))["google"]
         return {"jobs": history.jobs(self.cfg, site.id), "first_tidesight_day": history.first_tidesight_day(
                     self.cfg.data_dir, site.id), "default_to": history.default_last_day(self.cfg.data_dir, site.id),
-                "google": google, "max_upload": history.MAX_UPLOAD}
+                "google": google, "max_upload": history.MAX_UPLOAD, "command_line": history.COMMAND_LINE, "feeds": history.feeds()}
 
     def create_history(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
         from . import history, searchengines
@@ -448,6 +448,8 @@ class Admin:
                 found = history.check_matomo(url, id_site, token)
                 job = history.create_job(self.cfg, site.id, "matomo", dict(span, url=url, id_site=id_site, token=token,
                                                                          name=found["name"]), self.user)
+            elif source in history.FEEDS:
+                job = history.create_job(self.cfg, site.id, str(source), dict(span, tool=history.FEEDS[source].label), self.user)
             else:
                 raise ApiError(400, "source is ga4 or matomo (Plausible's export is uploaded)")
         except history.HistoryError as exc:

@@ -31,6 +31,7 @@ final class Setup
     public static function deactivate(): void
     {
         wp_clear_scheduled_hook('tidesight_hourly');
+        wp_clear_scheduled_hook('tidesight_import');
         wp_clear_scheduled_hook('tidesight_prepare');
         self::remove_door();
         Store::set(['version' => '']); // activating again puts it back

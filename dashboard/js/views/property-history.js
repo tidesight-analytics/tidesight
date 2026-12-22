@@ -1,7 +1,7 @@
 // A property's "Import history" settings: what was imported from another tool (Google Analytics 4, Plausible,
 // Matomo), and how to import more, step by step. The scheduled jobs carry the imports out (history.py,
 // docs/history.md); reports add the imported days before Tidesight's own first day.
-import { send, upload } from '../api.js';
+import { HOST, send, upload } from '../api.js';
 import { card, el, icon } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { hrefFor } from '../state.js';
@@ -60,8 +60,9 @@ export async function historyImports(root, ctx, p) {
       el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody)));
     stop();
     if (info.jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
-      table.appendChild(el('p', { class: 'note', text: 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));
-      stop = poll(table, 15000, async () => { info = await ctx.rawApi('history', { site: p.id }); draw(); });
+      table.appendChild(el('p', { class: 'note', text: HOST && HOST.work ? 'It goes on while this page is open, and more slowly without it.'
+        : 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));
+      stop = poll(table, HOST && HOST.work ? 2000 : 15000, async () => { if (HOST && HOST.work) await HOST.work(); info = await ctx.rawApi('history', { site: p.id }); draw(); });
     }
   };
   draw();
@@ -74,6 +75,20 @@ export async function historyImports(root, ctx, p) {
     return { box, value: () => ({ from: from.value || undefined, to: to.value || undefined }) };
   };
 
+  // ---- Tools whose figures are at hand (server: history.FEEDS), such as other WordPress plugins: one click
+  if (info.feeds.length) {
+    const c = card({ title: HOST ? 'Found in ' + HOST.name : 'Found here', span: 12 });
+    root.appendChild(c.root);
+    for (const f of info.feeds) {
+      const go = el('button', { type: 'button', class: 'btn primary' }, el('span', { text: 'Import' }));
+      go.addEventListener('click', async () => {
+        go.disabled = true;
+        try { started(await send('POST', 'history', { source: f.source }, { site: p.id })); } catch (e) { toast(e.message, { kind: 'error' }); } finally { go.disabled = false; }
+      });
+      c.body.appendChild(el('div', { class: 'found-tool' }, el('div', {}, el('b', { text: f.label }), el('div', { class: 'note', text: 'Figures of ' + fmt.range(f.first_day, f.last_day) })), go));
+    }
+  }
+
   // ---- Plausible
   const pl = card({ title: 'Plausible', span: 4, className: 'engine-card' });
   root.appendChild(pl.root);
@@ -85,6 +100,11 @@ export async function historyImports(root, ctx, p) {
     plErr.hidden = true;
     const f = file.files[0];
     if (!f) { file.focus(); return; }
+    if (f.size > info.max_upload && !info.command_line) {
+      plErr.replaceChildren(icon('alert'), el('span', { text: 'This file is over ' + Math.round(info.max_upload / 2 ** 20) + ' MB' + ', the most this server’s PHP accepts. Raise post_max_size in the PHP settings of your host’s control panel, or export fewer years at a time.' }));
+      plErr.hidden = false;
+      return;
+    }
     if (f.size > info.max_upload) {
       const cmd = 'python -m tidesight.jobs --config tidesight.toml history plausible ' + f.name + ' --site ' + p.id;
       const copy = el('button', { type: 'button', class: 'btn small ghost', text: 'Copy' });

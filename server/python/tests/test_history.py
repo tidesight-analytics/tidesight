@@ -116,6 +116,90 @@ def test_plausible_history_fills_the_days_before_tidesight(ready):
     assert "imported" not in api.call("overview", rng)
 
 
+def long_zip():
+    """Three months, two pages and two countries a day."""
+    days = ["2026-%02d-%02d" % (m, d) for m in (3, 4, 5) for d in range(1, 29)]
+    files = {
+        "imported_visitors.csv": "date,visitors,pageviews,bounces,visits,visit_duration\n"
+                                 + "".join("%s,3,8,1,4,120\n" % d for d in reversed(days)),  # in any order
+        "imported_pages.csv": "date,page,visits,visitors,pageviews\n" + "".join("%s,/a,2,2,5\n%s,/b,2,2,3\n" % (d, d) for d in days),
+        "imported_locations.csv": "date,country,visitors,visits,visit_duration,bounces,pageviews\n"
+                                  + "".join("%s,GB,2,3,100,1,6\n%s,FR,1,1,20,0,2\n" % (d, d) for d in days),
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+def test_a_large_export_takes_several_runs(ready, monkeypatch):
+    cfg = ready
+    db = history.db_path(cfg.data_dir)
+    sql = "SELECT day, dim, value, visitors, visits, pageviews, bounces, duration_s FROM imported ORDER BY 1, 2, 3"
+    import_plausible(cfg, long_zip())
+    at_once = [tuple(r.values()) for r in query_db(db, sql)]
+    rows = history.jobs(cfg, "example")[0]["rows"]
+    assert len(at_once) == rows == 84 * 5
+    monkeypatch.setattr(history, "PART_ROWS", 60)  # a month of a table is 56 rows
+    monkeypatch.setattr(history.Job, "out_of_time", lambda self: True)
+    folder = history.uploads_dir(cfg.data_dir)
+    with open(os.path.join(folder, "a" * 32 + ".zip"), "wb") as fh:
+        fh.write(long_zip())
+    job = history.create_job(cfg, "example", "plausible", {"file": "a" * 32 + ".zip"}, "admin")
+    runs, done = 0, False
+    while not done:
+        done = history.run(cfg, max_seconds=60, job_id=job)[str(job)]["done"]
+        runs += 1
+        assert runs < 20
+    assert runs == 8  # 2 parts of the totals, 3 of each of the 2 tables
+    assert [tuple(r.values()) for r in query_db(db, sql)] == at_once
+    now = history.jobs(cfg, "example")
+    assert (now[0]["rows"], now[0]["days_kept"], now[1]["days_kept"]) == (rows, 84, 0)
+
+
+class Feed:
+    """Another plugin's tables, as wordpress/includes/Import.php gives them: a tool without visits, bounces or time."""
+
+    label = "Koko Analytics"
+
+    def days(self, start, end):
+        return max(start, "2026-04-20"), min(end, D3)
+
+    def parts(self, table, first, last):
+        return [("2026-04-20", "2026-04-30"), ("2026-05-01", last)] if table in ("imported_visitors", "imported_pages") else []
+
+    def rows(self, table, start, end):
+        for day in ("2026-04-20", D1):
+            if start <= day <= end:
+                yield {"date": day, "page": "/koko/", "visitors": "10", "visits": "10", "pageviews": "25"}
+
+
+def test_figures_of_another_plugin(ready, monkeypatch):
+    cfg = ready
+    monkeypatch.setitem(history.FEEDS, "koko", Feed())
+    assert history.feeds() == [{"source": "koko", "label": "Koko Analytics", "first_day": "2026-04-20", "last_day": D3}]
+    job = history.create_job(cfg, "example", "koko", {"tool": "Koko Analytics"}, "admin")
+    history.FEEDS.pop("koko")
+    assert history.run(cfg) == {} and history.jobs(cfg, "example")[0]["state"] == "queued"  # for the program that has it
+    history.FEEDS["koko"] = Feed()
+    assert history.run(cfg)[str(job)]["done"] is True
+    history.FEEDS.pop("koko")
+    j = history.jobs(cfg, "example")[0]
+    assert (j["label"], j["status"], j["first_day"], j["last_day"], j["rows"]) == ("Koko Analytics", "done", "2026-04-20", "2026-05-31", 4)
+    api = Api(cfg)
+    before = api.call("overview", {"site": "example", "from": D3, "to": "2026-06-02"})["totals"]
+    ov = api.call("overview", {"site": "example", "from": "2026-04-01", "to": "2026-06-02"})
+    assert ov["imported"]["sources"] == ["Koko Analytics"]
+    assert ov["totals"]["sessions"] == before["sessions"] + 20 and ov["totals"]["pageviews"] == before["pageviews"] + 50
+    # What the plugin never knew does not count as "nobody bounced, nobody stayed".
+    assert (ov["totals"]["bounce_rate"], ov["totals"]["avg_duration"]) == (before["bounce_rate"], before["avg_duration"])
+    day = next(p for p in ov["series"] if p["t"] == D1)
+    assert (day["sessions"], day["bounce_rate"], day["avg_duration"]) == (10, None, None)
+    assert next(r for r in api.call("breakdown", {"site": "example", "from": "2026-04-01", "to": "2026-06-02", "dim": "page"})["rows"]
+                if r["value"] == "/koko/")["pageviews"] == 50
+
+
 def plain_sessions(api, rng):
     """Tidesight's own visits: a filter every visit passes keeps the imported days out."""
     everyone = json.dumps([{"dim": "visitor", "op": "is_not", "values": ["nobody"]}])
@@ -239,7 +323,7 @@ def test_dashboard_upload_and_backup(ready):
     res = up(plausible_zip())
     assert res.code == 201 and res.json()["jobs"][0]["status"] == "queued"
     got = call(app, "GET", "/dashboard/api/history", headers=auth, query="site=example").json()
-    assert got["jobs"][0]["label"] == "Plausible" and got["first_tidesight_day"] == D3 and got["default_to"] == "2026-05-31"
+    assert got["feeds"] == [] and got["jobs"][0]["label"] == "Plausible" and got["first_tidesight_day"] == D3 and got["default_to"] == "2026-05-31"
     bad = call(app, "POST", "/dashboard/api/history", json.dumps({"source": "ga4", "property": "G-ABC"}).encode(),
                dict(auth, **{"Content-Type": "application/json"}), query="site=example")
     assert bad.code == 400 and "measurement id" in bad.json()["error"]

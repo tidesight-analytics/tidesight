@@ -299,6 +299,9 @@ def _candidate_paths(geo_dir: Optional[str], files: Optional[List[str]]) -> List
         return []
     try:
         names = sorted(os.listdir(geo_dir))
+    except FileNotFoundError:  # nothing was downloaded
+        logger.debug("geo: no geo_dir %s", geo_dir)
+        return []
     except OSError as exc:
         logger.warning("geo: cannot read geo_dir %s: %s", geo_dir, exc)
         return []

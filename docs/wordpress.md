@@ -61,6 +61,10 @@ visitor ── main.js ──▶ site-data-3f9c.php        a small file that doe
 - **A site that moves**, to another folder, host or address, needs nothing: the next page puts things in place.
 - **On nginx**, which ignores `.htaccess`, add `location ~ /\.ht { deny all; }` to the site's configuration if Site Health asks for it (most hosts have it already).
 
+## Coming from another plugin
+
+**Koko Analytics, Burst Statistics, Independent Analytics, WP Statistics**: the figures they have are found by themselves. In the dashboard, **the property's settings → Import history → Import**, and the reports go back as far as they do. Google Analytics 4, Plausible and Matomo are on the same page ([docs/history.md](history.md)). Then the other plugin can go.
+
 ## Other websites
 
 One WordPress can count other websites as well: add a property in the dashboard, and paste its line in their pages.
@@ -80,4 +84,4 @@ Deleting the plugin removes its files, its settings in the posts, and its script
 
 `tidesight_view` and `tidesight_manage` are the capabilities; `user_has_cap` can grant them to anyone.
 
-The plugin is made from this repository, not written beside it: `python tools/build_wordpress.py` translates `server/python` to PHP ([`tools/py2php`](../tools/py2php/README.md)), adds the PHP collector, the dashboard and the tracker as they are, and `wordpress/`, which holds only what WordPress needs. `wordpress/tests/check.py` tries it in a real WordPress.
+The plugin is made from this repository, not written beside it: `python tools/build_wordpress.py` translates `server/python` to PHP ([`tools/py2php`](../tools/py2php/README.md)), adds the PHP collector, the dashboard and the tracker as they are, and `wordpress/`, which holds only what WordPress needs. `wordpress/tests/check.py` tries it in a real WordPress, `network.py` in a network of sites, and `import.php` with the other statistics plugins' own tables.

@@ -114,7 +114,7 @@ Connect Google Search Console and Bing Webmaster Tools once (free, about ten min
 
 ### 7. Bring your history
 
-Coming from Google Analytics 4, Plausible or Matomo? **Property settings → Import history** brings their daily figures (pages, sources, channels, countries, devices…) into the reports, for the days before Tidesight's own data: [`docs/history.md`](docs/history.md).
+Coming from Google Analytics 4, Plausible or Matomo (or, in WordPress, from Koko Analytics, Burst Statistics, Independent Analytics or WP Statistics)? **Property settings → Import history** brings their daily figures (pages, sources, channels, countries, devices…) into the reports, for the days before Tidesight's own data: [`docs/history.md`](docs/history.md).
 
 ### 8. Invite your team, stay up to date
 

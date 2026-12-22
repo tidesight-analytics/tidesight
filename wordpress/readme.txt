@@ -87,7 +87,7 @@ No. When it is activated, Tidesight empties the caches it knows, so that every p
 
 = Can I bring my old statistics? =
 
-Yes: Tidesight > property's settings > Import history takes Google Analytics 4, Plausible and Matomo.
+Yes. Figures of Koko Analytics, Burst Statistics, Independent Analytics and WP Statistics are found by themselves: Tidesight > the property's settings > Import history, one click each. Google Analytics 4, Plausible and Matomo are on the same page.
 
 = Where are my statistics kept? =
 

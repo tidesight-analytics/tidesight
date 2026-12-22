@@ -823,6 +823,8 @@ details.advanced[open] summary { margin-bottom: 12px; }
 .setup-steps .input { margin-top: 8px; }
 .key-input { width: 100%; box-sizing: border-box; font-size: 12px; resize: vertical; }
 .row-actions-end { display: flex; justify-content: flex-end; margin-top: 8px; }
+.found-tool { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.found-tool + .found-tool { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .engine-account { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
 .engine-account .copy-field { min-width: 0; }
 .picker-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

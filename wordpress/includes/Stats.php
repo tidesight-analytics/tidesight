@@ -56,6 +56,9 @@ final class Stats
             self::$app = Engine::app($config, WebApp::class);
             self::$of = $config;
         }
+        if ($endpoint === 'history') {
+            Import::offer();
+        }
         self::$app->who = $user;
         self::$app->manages = $admin;
         $server = ['HTTP_X_TIDESIGHT' => '1', 'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => $type,
@@ -117,6 +120,7 @@ final class Stats
             return null;
         }
         return self::run(function () use ($seconds) {
+            Import::offer();
             return Engine::work(Store::config(), $seconds, Engine::json(Store::config()));
         });
     }

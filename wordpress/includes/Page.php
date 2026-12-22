@@ -173,6 +173,10 @@ final class Page
             case 'caches':
                 self::reply(200, ['cleared' => Caches::clear()]);
                 break;
+            case 'import': // the browser waits for it, and asks again until the import is over
+                Import::go();
+                self::reply(200, []);
+                break;
             case 'report':
                 self::reply(200, ['sent' => Report::send('weekly', wp_get_current_user()->user_email)]);
         }
@@ -197,7 +201,15 @@ final class Page
                 /* translators: %1$s, %2$s: the links' addresses */
                 __('Tidesight is counting your visitors, without cookies. <a href="%1$s">Open the statistics</a> or <a href="%2$s">look at the settings</a>.', 'tidesight'),
                 esc_url(self::url()), esc_url(admin_url('admin.php?page=tidesight-settings'))
-            )), '</p></div>';
+            ));
+            foreach (Import::offers() as $f) {
+                echo ' ', wp_kses_post(sprintf(
+                    /* translators: %1$s: a plugin's name; %2$s: a day; %3$s: a link's address */
+                    __('%1$s has figures since %2$s: <a href="%3$s">bring them in</a>.', 'tidesight'),
+                    esc_html($f['label']), esc_html(wp_date(get_option('date_format'), strtotime($f['first_day'] . ' 12:00 UTC'))), esc_url(self::url('property?site=' . rawurlencode(Store::get('site')) . '&tab=history'))
+                ));
+            }
+            echo '</p></div>';
         }
         $trouble = Health::trouble();
         if ($trouble !== '') {

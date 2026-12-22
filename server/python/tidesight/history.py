@@ -1,4 +1,4 @@
-"""History imported from another analytics tool: Google Analytics 4, Plausible, Matomo (docs/history.md).
+"""History imported from another analytics tool: Google Analytics 4, Plausible, Matomo, and those of FEEDS (docs/history.md).
 
 What other tools keep is daily totals, never visits: visitors, visits, pageviews, bounces and visit time per day,
 in total and per page, entry and exit page, source, medium, campaign, channel, referrer, country, region, city,
@@ -39,17 +39,27 @@ from .storage import connect, migrate
 log = logging.getLogger("tidesight.history")
 
 DB = "history.db"
+_DAY = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-\d{2}")
 SOURCES = {"ga4": "Google Analytics 4", "plausible": "Plausible", "matomo": "Matomo"}
+# {source: feed}: other tools whose figures are within reach of the program that Tidesight runs in (in WordPress, those that
+# other plugins keep in its database: wordpress/includes/Import.php). A feed has what _Export has, and a `label`.
+FEEDS: Dict[str, Any] = {}
 # Imported dimensions: Tidesight's dimension names. '' holds the day's totals.
 DIMS = ("page", "entry", "exit", "source", "medium", "campaign", "channel", "referrer", "country", "region", "city",
         "device", "browser", "os")
 METRICS = ("visitors", "visits", "pageviews", "bounces", "duration_s")
+# Visits of which bounces and time are known. A tool that keeps neither gives 0 for both, which no day of visits has: a visit
+# of one page is a bounce, one of several lasts.
+MEASURED = "SUM(CASE WHEN bounces = 0 AND duration_s = 0 THEN 0 ELSE visits END)"
+FIGURES = METRICS + ("measured",)
 GA4_API = "https://analyticsdata.googleapis.com/v1beta/"
 GA4_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 GA4_FIRST_DAY = "2015-08-14"     # the Data API's earliest date
 MATOMO_FIRST_DAY = "2008-01-01"
 MAX_UPLOAD = 16 * 1024 * 1024    # what the dashboard accepts (FastCGI keeps 16 MB of a body); larger: jobs.py
-MAX_UNZIPPED = 2 * 1024 ** 3     # bytes read out of an export, in all
+MAX_UNZIPPED = 2 * 1024 ** 3     # bytes read out of a file of an export
+COMMAND_LINE = True              # larger files: jobs.py. False where nobody can run it (PHP)
+PART_ROWS = 40000                # rows of an export's table in memory at once, about
 MAX_TEXT = 1000
 RETRY_MS = 10 * 60000            # after an error that may pass
 
@@ -313,7 +323,7 @@ class Writer:
                     for (d, dim, v), a in acc.items() if start <= d <= end and d not in later]
             self.conn.executemany("INSERT INTO imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, "
                                   "duration_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
-            before = "0" if "" in dims else "rows"  # the day totals come first: the count starts with them
+            before = "0" if "" in dims and start == progress.get("first") else "rows"  # the count starts with the first day totals
             self.conn.execute("UPDATE history_jobs SET progress = ?, rows = " + before + " + ?, first_day = ?, last_day = ? "
                               "WHERE id = ?", (json.dumps(progress), len(rows), progress.get("first"), progress.get("last"),
                                                self.job_id))
@@ -351,6 +361,23 @@ def create_job(cfg: Config, site_id: str, source: str, params: Dict[str, Any], u
         conn.close()
 
 
+def _label(source: str, params: Dict[str, Any]) -> str:
+    """The tool's name (a feed's is in the import's parameters: it may be gone)."""
+    return SOURCES.get(source) or str(params.get("tool") or source)
+
+
+def feeds() -> List[Dict[str, Any]]:
+    """The tools of FEEDS that have figures."""
+    out = []
+    for source, feed in FEEDS.items():
+        try:
+            first, last = feed.days("1970-01-01", "9999-12-31")
+        except HistoryError:
+            continue
+        out.append({"source": source, "label": feed.label, "first_day": first, "last_day": last})
+    return out
+
+
 def jobs(cfg: Config, site_id: str) -> List[Dict[str, Any]]:
     """A property's imports, newest first (never their secrets). `state` is `status`, but `retrying` for an import that
     waits until `retry_at` after an error."""
@@ -364,7 +391,7 @@ def jobs(cfg: Config, site_id: str) -> List[Dict[str, Any]]:
             shown = {k: v for k, v in params.items() if k in ("property", "url", "id_site", "from", "to", "name")}
             kept = conn.execute("SELECT MIN(day), MAX(day), COUNT(DISTINCT day) FROM imported WHERE job_id = ? AND dim = ''",
                                 (r["id"],)).fetchone()
-            out.append({"id": r["id"], "source": r["source"], "label": SOURCES.get(r["source"], r["source"]),
+            out.append({"id": r["id"], "source": r["source"], "label": _label(r["source"], params),
                         "status": r["status"],
                         "state": "retrying" if r["status"] == "running" and r["retry_at"] else r["status"],
                         "params": shown, "created_at": r["created_at"],
@@ -466,12 +493,13 @@ def run(cfg: Config, max_seconds: float = 25.0, job_id: Optional[int] = None) ->
     conn = open_db(cfg)
     try:
         _tidy(cfg, conn)
-        sql = "SELECT id FROM history_jobs WHERE status IN ('queued', 'running')"
-        args: List[Any] = []
+        able = list(SOURCES) + list(FEEDS)  # an import from a feed waits for the program that has it
+        sql = "SELECT id FROM history_jobs WHERE status IN ('queued', 'running') AND source IN (%s)" % ",".join("?" * len(able))
+        args: List[Any] = list(able)
         if job_id is not None:
-            sql, args = sql + " AND id = ?", [job_id]
+            sql, args = sql + " AND id = ?", args + [job_id]
         else:
-            sql, args = sql + " AND (retry_at IS NULL OR retry_at <= ?)", [_now_ms()]
+            sql, args = sql + " AND (retry_at IS NULL OR retry_at <= ?)", args + [_now_ms()]
         todo = [r[0] for r in conn.execute(sql + " ORDER BY id", args)]
         if not todo:
             return {}
@@ -515,7 +543,10 @@ def _run_job(cfg: Config, conn: sqlite3.Connection, jid: int, deadline: float) -
         conn.execute("UPDATE history_jobs SET status = 'running', started_at = COALESCE(started_at, ?), error = NULL, "
                      "retry_at = NULL WHERE id = ? AND created_at = ?", (_now_ms(), jid, row["created_at"]))
         job = Job(cfg, conn, row, _loads(row["params"]), _loads(row["progress"]), deadline)
-        done = {"ga4": job.ga4, "plausible": job.plausible, "matomo": job.matomo}[row["source"]]()
+        if row["source"] in FEEDS:
+            done = job.tables(FEEDS[row["source"]])
+        else:
+            done = {"ga4": job.ga4, "plausible": job.plausible, "matomo": job.matomo}[row["source"]]()
         if done and not _end(cfg, conn, row, "done", None, job.progress):
             return {"gone": True}
         return {"rows": job.writer.rows, "done": bool(done)}
@@ -684,32 +715,36 @@ class Job:
         except (OSError, zipfile.BadZipFile) as exc:
             raise HistoryError("the export cannot be read (%s): download it again from Plausible" % exc)
         with z:
-            tables = _plausible_tables(z)
-            if "imported_visitors" not in tables:
-                raise HistoryError("this ZIP holds no imported_visitors CSV: is it Plausible's export?")
-            budget = [MAX_UNZIPPED]
-            days = []
-            for row in _csv_rows(z, tables["imported_visitors"], budget):
-                if _num(row.get("visits")) > 0 or _num(row.get("pageviews")) > 0:
-                    days.append(row.get("date", ""))
-            days = sorted(d for d in days if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d))
-            if not days:
-                raise HistoryError("the export holds no visits")
-            start, end = self.range(days[0])
-            within = [d for d in days if start <= d <= end]
-            if not within:
-                raise HistoryError("the export has no day between %s and %s (Tidesight's own data starts after)"
-                                   % (start, end))
-            first, last = within[0], within[-1]
-            self.begin(first, last)  # from its start each time: the file is at hand
-            for table, (dims, fn) in _PLAUSIBLE.items():
-                if table not in tables:
-                    continue
-                for row in _csv_rows(z, tables[table], budget):
-                    d = row.get("date", "")
-                    if first <= d <= last:
-                        fn(self.writer, d, row)
-                self.write(dims, first, last)
+            return self.tables(_Export(z))
+
+    # -- daily totals in tables: Plausible's export, or a feed ----------------------------------------------
+
+    def tables(self, feed: Any) -> bool:
+        """The tables of *feed* (_Export, or one of FEEDS), a part of a table at a time: large ones take several runs,
+        and no more of them is in memory at once."""
+        if "first" not in self.progress:
+            start, end = self.range("1970-01-01")
+            first, last = feed.days(start, end)
+            self.begin(first, last)
+        first, last = self.progress["first"], self.progress["last"]
+        wrote = False
+        for table, (dims, fn) in TABLES.items():
+            if table in self.progress["done"]:
+                continue
+            if self.progress.get("table") != table:
+                self.progress.update(table=table, parts=[list(p) for p in feed.parts(table, first, last)])
+                if not self.progress["parts"]:  # the tool does not have it
+                    self.progress["done"].append(table)
+            while self.progress["parts"]:
+                if wrote and self.out_of_time():  # finding the parts takes time too: each run gets one done at least
+                    return False
+                start, end = self.progress["parts"].pop(0)
+                for row in feed.rows(table, start, end):
+                    fn(self.writer, row["date"], row)
+                if not self.progress["parts"]:
+                    self.progress["done"].append(table)
+                self.write(dims, start, end)
+                wrote = True
         return True
 
     # -- Matomo -----------------------------------------------------------------------------------------------
@@ -841,6 +876,46 @@ def _csv_rows(z: zipfile.ZipFile, info: zipfile.ZipInfo, budget: List[int]) -> I
             yield {str(k).strip().lower(): (v or "") for k, v in row.items() if k is not None}
 
 
+class _Export:
+    """Plausible's export, by table."""
+
+    def __init__(self, z: zipfile.ZipFile) -> None:
+        self.z, self.files = z, _plausible_tables(z)
+        if "imported_visitors" not in self.files:
+            raise HistoryError("this ZIP holds no imported_visitors CSV: is it Plausible's export?")
+
+    def days(self, start: str, end: str) -> Tuple[str, str]:
+        days = sorted(row["date"] for row in self.rows("imported_visitors", "0000", "9999")
+                      if _num(row.get("visits")) > 0 or _num(row.get("pageviews")) > 0)
+        if not days:
+            raise HistoryError("the export holds no visits")
+        within = [d for d in days if start <= d <= end]
+        if not within:
+            raise HistoryError("the export has no day between %s and %s (Tidesight's own data starts after)" % (start, end))
+        return within[0], within[-1]
+
+    def parts(self, table: str, first: str, last: str) -> List[Tuple[str, str]]:
+        """The period in whole months, as many together as make about PART_ROWS rows."""
+        if table not in self.files:
+            return []
+        months: Dict[str, int] = {}
+        for row in self.rows(table, first, last):
+            month = row["date"][:7]
+            months[month] = months.get(month, 0) + 1
+        out, start, n = [], first, 0
+        for month in sorted(months):
+            if n and n + months[month] > PART_ROWS:
+                out.append((start, _shift(month + "-01", -1)))
+                start, n = month + "-01", 0
+            n += months[month]
+        return out + [(start, last)]
+
+    def rows(self, table: str, start: str, end: str) -> Iterator[Dict[str, str]]:
+        for row in _csv_rows(self.z, self.files[table], [MAX_UNZIPPED]):
+            if start <= row.get("date", "") <= end and _DAY.fullmatch(row["date"]):
+                yield row
+
+
 def _metrics(row: Dict[str, str], visits_keys: Sequence[str] = ("visits",)) -> Tuple[Any, ...]:
     visits = next((row[k] for k in visits_keys if row.get(k) not in (None, "")), 0)
     return row.get("visitors", 0), visits, row.get("pageviews", 0), row.get("bounces", 0), row.get("visit_duration", 0)
@@ -873,17 +948,24 @@ def _p_exit(w: Writer, d: str, row: Dict[str, str]) -> None:
           next((row[k] for k in ("exits", "visits") if row.get(k)), 0))
 
 
+def _p_cities(w: Writer, d: str, row: Dict[str, str]) -> None:
+    for dim in ("city", "region"):
+        w.add(d, dim, norm(dim, row.get(dim, "")), *_metrics(row))
+
+
 def _p_dim(dim: str, column: str) -> Callable[[Writer, str, Dict[str, str]], None]:
     def add(w: Writer, d: str, row: Dict[str, str]) -> None:
         w.add(d, dim, norm(dim, row.get(column, "")), *_metrics(row))
     return add
 
 
-_PLAUSIBLE: Dict[str, Tuple[List[str], Callable[[Writer, str, Dict[str, str]], None]]] = {  # table: what it writes, how
+# The tables of Plausible's export and of feeds: what each writes, and how a row is read (its columns are Plausible's).
+TABLES: Dict[str, Tuple[List[str], Callable[[Writer, str, Dict[str, str]], None]]] = {
     "imported_visitors": ([""], _p_visitors),
     "imported_sources": (["source", "medium", "campaign", "channel", "referrer"], _p_sources),
     "imported_pages": (["page"], _p_pages), "imported_entry_pages": (["entry"], _p_entry),
     "imported_exit_pages": (["exit"], _p_exit), "imported_locations": (["country"], _p_dim("country", "country")),
+    "imported_cities": (["city", "region"], _p_cities),  # feeds only: Plausible exports the numbers of a list of places
     "imported_devices": (["device"], _p_dim("device", "device")),
     "imported_browsers": (["browser"], _p_dim("browser", "browser")),
     "imported_operating_systems": (["os"], _p_dim("os", "operating_system")),
@@ -1044,15 +1126,16 @@ class Imported:
         if not self.active:
             return None
         assert self.conn is not None
-        sources = [SOURCES.get(r[0], r[0]) for r in self.conn.execute(
-            "SELECT DISTINCT j.source FROM imported i JOIN history_jobs j ON j.id = i.job_id WHERE i.site_id = ? "
+        sources = [_label(r[0], _loads(r[1])) for r in self.conn.execute(
+            "SELECT DISTINCT j.source, j.params FROM imported i JOIN history_jobs j ON j.id = i.job_id WHERE i.site_id = ? "
             "AND i.dim = '' AND i.day BETWEEN ? AND ?", (self.site_id, self.first, self.last))]
-        return {"applied": True, "from": self.first, "to": self.last, "sources": sources}
+        return {"applied": True, "from": self.first, "to": self.last, "sources": list(dict.fromkeys(sources))}
 
     def daily(self, dim: str = "", values: Optional[Sequence[str]] = None) -> Dict[Tuple[str, str], Dict[str, float]]:
         """{(day, value): figures}."""
         assert self.conn is not None
-        sql = ("SELECT day, value, visitors, visits, pageviews, bounces, duration_s FROM imported WHERE site_id = ? "
+        sql = ("SELECT day, value, visitors, visits, pageviews, bounces, duration_s, "
+               "CASE WHEN bounces = 0 AND duration_s = 0 THEN 0 ELSE visits END AS measured FROM imported WHERE site_id = ? "
                "AND dim = ? AND day BETWEEN ? AND ?")
         args: List[Any] = [self.site_id, dim, self.start, self.end]
         out: Dict[Tuple[str, str], Dict[str, float]] = {}
@@ -1064,21 +1147,22 @@ class Imported:
                     continue
                 extra, extra_args = " AND value IN (%s)" % ",".join("?" * len(chunk)), list(chunk)
             for r in self.conn.execute(sql + extra, args + extra_args):
-                out[(r["day"], r["value"])] = {m: r[m] for m in METRICS}
+                out[(r["day"], r["value"])] = {m: r[m] for m in FIGURES}
         return out
 
     def totals(self) -> Dict[str, float]:
         assert self.conn is not None
-        r = self.conn.execute("SELECT SUM(visitors), SUM(visits), SUM(pageviews), SUM(bounces), SUM(duration_s) FROM imported "
-                              "WHERE site_id = ? AND dim = '' AND day BETWEEN ? AND ?",
+        r = self.conn.execute("SELECT SUM(visitors), SUM(visits), SUM(pageviews), SUM(bounces), SUM(duration_s), " + MEASURED +
+                              " FROM imported WHERE site_id = ? AND dim = '' AND day BETWEEN ? AND ?",
                               (self.site_id, self.start, self.end)).fetchone()
-        return dict(zip(METRICS, (x or 0 for x in r)))
+        return dict(zip(FIGURES, (x or 0 for x in r)))
 
     def rows(self, dim: str, search: Optional[str] = None, values: Optional[Sequence[str]] = None) -> Dict[str, Dict[str, float]]:
         """{value: figures summed over the days}."""
         assert self.conn is not None
         sql = ("SELECT value, SUM(visitors) AS visitors, SUM(visits) AS visits, SUM(pageviews) AS pageviews, "
-               "SUM(bounces) AS bounces, SUM(duration_s) AS duration_s FROM imported WHERE site_id = ? AND dim = ? "
+               "SUM(bounces) AS bounces, SUM(duration_s) AS duration_s, " + MEASURED + " AS measured "
+               "FROM imported WHERE site_id = ? AND dim = ? "
                "AND day BETWEEN ? AND ?")
         args: List[Any] = [self.site_id, dim, self.start, self.end]
         if search:
@@ -1090,10 +1174,10 @@ class Imported:
             for i in range(0, len(vals), 300):
                 part = vals[i:i + 300]
                 for r in self.conn.execute(sql + " AND value IN (%s) GROUP BY value" % ",".join("?" * len(part)), args + part):
-                    out[r["value"]] = {m: r[m] for m in METRICS}
+                    out[r["value"]] = {m: r[m] for m in FIGURES}
             return out
         for r in self.conn.execute(sql + " GROUP BY value", args):
-            out[r["value"]] = {m: r[m] for m in METRICS}
+            out[r["value"]] = {m: r[m] for m in FIGURES}
         return out
 
 
@@ -1104,9 +1188,10 @@ def add_totals(t: Dict[str, Any], imp: Dict[str, float]) -> Dict[str, Any]:
     bounces = (t.get("bounces") or 0) + int(imp["bounces"])
     out = dict(t, visitors=(t.get("visitors") or 0) + int(imp["visitors"]), sessions=sessions,
                pageviews=(t.get("pageviews") or 0) + int(imp["pageviews"]), bounces=bounces)
-    out["bounce_rate"] = round(bounces / sessions, 4) if sessions else None
+    measured = (t.get("sessions") or 0) + int(imp["measured"])
+    out["bounce_rate"] = round(bounces / measured, 4) if measured else None
     out["views_per_session"] = round(out["pageviews"] / sessions, 2) if sessions else None
-    out["avg_duration"] = int(dur / sessions) if sessions else None
+    out["avg_duration"] = int(dur / measured) if measured else None
     return out
 
 
@@ -1125,8 +1210,8 @@ def add_series(points: List[Dict[str, Any]], interval: str, daily: Dict[Tuple[st
         return
     per: Dict[str, Dict[str, float]] = {}
     for (day, _v), m in daily.items():
-        acc = per.setdefault(bucket(day, interval), dict.fromkeys(METRICS, 0.0))
-        for k in METRICS:
+        acc = per.setdefault(bucket(day, interval), dict.fromkeys(FIGURES, 0.0))
+        for k in FIGURES:
             acc[k] += m[k]
     for p in points:
         m = per.get(p["t"])
@@ -1153,8 +1238,9 @@ def add_rows(rows: List[Dict[str, Any]], scope: str, imported: Dict[str, Dict[st
             sessions = sessions0 + int(m["visits"])
             r.update(visitors=(r.get("visitors") or 0) + int(m["visitors"]), sessions=sessions,
                      pageviews=(r.get("pageviews") or 0) + int(m["pageviews"]))
-            r["bounce_rate"] = round(bounces / sessions, 4) if sessions else None
-            r["avg_duration"] = int(dur / sessions) if sessions else None
+            measured = sessions0 + int(m["measured"])
+            r["bounce_rate"] = round(bounces / measured, 4) if measured else None
+            r["avg_duration"] = int(dur / measured) if measured else None
             r["views_per_session"] = round(r["pageviews"] / sessions, 2) if sessions else None
         else:
             r.update(visitors=(r.get("visitors") or 0) + int(m["visitors"]),
@@ -1171,7 +1257,9 @@ def sum_rows(rows: Iterable[Dict[str, Any]], scope: str, base: Dict[str, Any]) -
         out[k] = sum(r.get(k) or 0 for r in rows)
     if scope == "session":
         s = out["sessions"]
-        out["bounce_rate"] = round(sum((r.get("bounce_rate") or 0) * (r.get("sessions") or 0) for r in rows) / s, 4) if s else None
-        out["avg_duration"] = int(sum((r.get("avg_duration") or 0) * (r.get("sessions") or 0) for r in rows) / s) if s else None
+        known = [r for r in rows if r.get("bounce_rate") is not None]  # not those of a tool that keeps neither (MEASURED)
+        n = sum(r.get("sessions") or 0 for r in known)
+        out["bounce_rate"] = round(sum(r["bounce_rate"] * (r.get("sessions") or 0) for r in known) / n, 4) if n else None
+        out["avg_duration"] = int(sum((r.get("avg_duration") or 0) * (r.get("sessions") or 0) for r in known) / n) if n else None
         out["views_per_session"] = round(out["pageviews"] / s, 2) if s else None
     return out
