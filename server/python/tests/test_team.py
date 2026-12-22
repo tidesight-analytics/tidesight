@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import sqlite3
 
 import pytest
 
@@ -10,6 +12,7 @@ from conftest import call
 from test_users import WRITE, fresh, run, setup, setup_call  # noqa: F401  (fixtures)
 from tidesight import jobs, users
 from tidesight.config import ConfigHolder, load
+from tidesight.webdb import WebDB
 from tidesight.wsgi import App
 
 
@@ -94,6 +97,35 @@ def test_admins_invite_people_who_choose_their_password(team):
     assert api(app, "DELETE", "user", owner, query="name=alice").json() == {"deleted": "alice"}
     assert api(app, "GET", "me", cookie_of(again)).code == 401 and "alice" not in users.records(data_dir)
     assert api(app, "DELETE", "user", owner, query="name=nobody").code == 404
+
+
+def test_a_link_still_works_when_the_password_could_not_be_saved(team, monkeypatch):
+    app, data_dir, path, owner = team
+    invited = api(app, "POST", "users", owner, {"name": "alice", "role": "viewer"}).json()
+    token, before = invited["token"], WebDB(data_dir).links()["alice"]
+
+    def fail(data_dir, change):
+        raise TimeoutError("users.json is locked by another process")
+
+    with monkeypatch.context() as m:
+        m.setattr(users, "update", fail)
+        answer = link_call(app, {"token": token, "password": "alice password"})
+    assert answer.code == 503 and "could not be saved" in answer.json()["error"]
+    assert WebDB(data_dir).links()["alice"] == before
+    assert link_call(app, {"token": token, "password": "alice password"}).code == 200
+    assert link_call(app, {"token": token, "password": "another password"}).code == 401  # and once only, still
+
+    # A newer link made meanwhile stays the only one.
+    api(app, "POST", "users", owner, {"name": "bob", "role": "viewer"})
+    first = api(app, "POST", "user_link", owner, {"name": "bob"}).json()["token"]
+    spent = WebDB(data_dir).link(first, use=True)
+    second = api(app, "POST", "user_link", owner, {"name": "bob"}).json()["token"]
+    WebDB(data_dir).restore_link(first, spent)
+    assert WebDB(data_dir).link(first) is None and WebDB(data_dir).link(second)["user"] == "bob"
+
+    # A person removed meanwhile is gone, which is another answer.
+    users.update(data_dir, lambda table: table.pop("bob"))
+    assert link_call(app, {"token": second, "password": "bobs password"}).code == 410
 
 
 def test_an_invitation_can_be_renewed_and_the_old_link_dies(team):
@@ -214,6 +246,26 @@ def test_bad_input_is_refused_cleanly(team):
     app, data_dir, path, owner = team
     assert api(app, "POST", "user_link", owner, {"name": ["owner"]}).code == 400
     assert api(app, "POST", "user_link", owner, {"name": {"a": 1}}).code == 400
+
+
+def test_a_session_that_cannot_be_checked_is_not_ended(team, monkeypatch):
+    app, data_dir, path, owner = team
+
+    def fail(self, token):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(WebDB, "session_user", fail)
+        answer = api(app, "GET", "me", owner)
+        assert answer.code == 503 and "try again" in answer.json()["error"]
+        assert "set-cookie" not in answer.headers and answer.headers["retry-after"] == "5"
+        assert api(app, "POST", "users", owner, {"name": "alice"}).code == 503  # nobody gets in on a doubt
+        assert call(app, "GET", "/dashboard/", headers={"Cookie": owner}).code == 200  # the page itself holds no data
+        basic = "Basic " + base64.b64encode(b"owner:owner password").decode()
+        assert call(app, "GET", "/dashboard/api/me", headers={"Cookie": owner, "Authorization": basic}).json()["auth"] == "basic"
+    assert api(app, "GET", "me", owner).json()["user"] == "owner"  # still signed in
+    ended = api(app, "GET", "me", "ts_login=" + "x" * 43)
+    assert ended.code == 401 and "Max-Age=0" in ended.headers["set-cookie"]  # a session that did end
 
 
 def test_passwords_only_over_https(team):

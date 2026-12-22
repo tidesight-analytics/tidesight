@@ -3,7 +3,7 @@
 import { send } from '../api.js';
 import { barList, card, el, heatTable, icon, sparkline, table, worldMap } from '../charts.js';
 import { metric, pinnedValue, WEEKDAYS } from '../dims.js';
-import { hint } from '../dom.js';
+import { hint, newest } from '../dom.js';
 import { registerReport } from '../export.js';
 import * as fmt from '../fmt.js';
 import { dialog, field, segmented, toast } from '../ui.js';
@@ -14,7 +14,7 @@ const TILES = ['visitors', 'sessions', 'pageviews', 'views_per_session', 'bounce
 export async function render(root, ctx) {
   const interval = ctx.params.get('interval') || undefined;
   const data = await ctx.api('overview', { interval, goal: ctx.goal });
-  if (!ctx.public) registerReport({ label: 'Trend', endpoint: 'overview', description: 'One row per ' + data.interval + ' with every metric' +
+  if (!ctx.public) registerReport(ctx, { label: 'Trend', endpoint: 'overview', description: 'One row per ' + data.interval + ' with every metric' +
     (data.compare ? ', and the compared period' : ''), params: ctx.query({ interval: data.interval, goal: ctx.goal }) });
   const totals = data.totals, prev = data.compare ? data.compare.totals : data.previous || {};
   const keys = TILES.filter((k) => totals[k] !== undefined).concat(ctx.goal ? ['conversions', 'conversion_rate'] : []);
@@ -91,7 +91,7 @@ export async function render(root, ctx) {
       geo.root.classList.add('loading');
       try {
         if (k === 'map') {
-          const res = await ctx.api('breakdown', { dim: 'country', limit: 300 }, { compare: false });
+          const res = await newest(geo.body, ctx.api('breakdown', { dim: 'country', limit: 300 }, { compare: false }));
           const vals = {};
           for (const r of res.rows) if (r.value && r.value !== '(none)') vals[r.value] = r.visitors;
           await worldMap(geo.body, { values: vals, label: 'Visitors', onClick: ctx.public ? null : (cc) => ctx.setFilter('country', cc) });
@@ -186,5 +186,5 @@ function annotationsDialog(ctx, data, day) {
   draw();
   dialog({ title: 'Annotations', subtitle: 'Shared with everyone who sees this property', width: 620,
     body: el('div', { class: 'stack' }, el('div', { class: 'ann-add' }, field('Day', dayIn), field('Note', text, null, { wide: true }), add), list),
-    onClose: () => { if (changed) ctx.go(ctx.view, {}, true); } });
+    onClose: (reason) => { if (changed && reason !== 'navigation') ctx.go(ctx.view, {}, true); } });
 }

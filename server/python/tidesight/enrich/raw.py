@@ -51,6 +51,11 @@ class RawReader:
         batches = [conn.execute(HITS_SQL, (last_id, limit)).fetchall() for conn in self.conns]
         return list(heapq.merge(*batches, key=lambda r: r["hit_id"]))[:limit]
 
+    def count_after(self, last_id: int) -> int:
+        """How many hits come after last_id, across all files."""
+        return sum(conn.execute("SELECT COUNT(*) FROM raw_hits WHERE id > ?", (last_id,)).fetchone()[0]
+                   for conn in self.conns)
+
     def request(self, request_id: int) -> Optional[sqlite3.Row]:
         for conn in reversed(self.conns):
             row = conn.execute("SELECT * FROM raw_requests WHERE id = ?", (request_id,)).fetchone()

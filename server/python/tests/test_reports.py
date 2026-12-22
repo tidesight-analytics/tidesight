@@ -7,6 +7,8 @@ import io
 import json
 import os
 import sqlite3
+import threading
+import time
 import zipfile
 from xml.etree import ElementTree
 
@@ -17,6 +19,7 @@ from test_enrich import T0, Traffic, make_config, pv, world  # noqa: F401  (fixt
 from tidesight import properties
 from tidesight.api import Api, ApiError
 from tidesight.auth import hash_password
+from tidesight.config import Config
 from tidesight.enrich import pipeline
 from tidesight.maintenance import purge_queued, purge_site
 from tidesight.webdb import WebDB
@@ -489,11 +492,159 @@ def test_purge_site_deletes_everything_of_one_site(world):  # noqa: F811
     assert WebDB(world.data_dir).annotations("example", "2026-01-01", "2027-01-01") == []
 
 
+# -- a property deleted with its data: every order of events ---------------------------------------
+
+@pytest.fixture
+def shop(world):  # noqa: F811
+    """The dashboard, signed in, with a property "shop" of one stored hit; `cron` holds the configuration a cron run
+    read before anything happened to it."""
+    app = _app(world, admins=["admin"])
+    headers = dict(WRITE, Cookie=_cookie(_login(app)))
+
+    class Shop:
+        data_dir = world.data_dir
+
+        def send(self, method, path, body, query=""):
+            return call(app, method, "/dashboard/api/" + path, body=json.dumps(body).encode(), headers=headers, query=query)
+
+        def delete(self):
+            return self.send("DELETE", "property", {"confirm": "shop", "delete_data": True}, query="site=shop")
+
+        def hits(self):
+            return query_db(os.path.join(world.data_dir, "events.db"),
+                            "SELECT COUNT(*) AS n FROM raw_hits WHERE site_id = 'shop'")[0]["n"]
+
+        def queued(self):
+            return [x["site_id"] for x in WebDB(world.data_dir).purges()]
+
+        def configured(self):
+            return "shop" in properties.read_tables(world.data_dir)
+
+    out = Shop()
+    assert out.send("POST", "properties", {"domains": ["shop.example"], "id": "shop"}).code == 201
+    hit = {"v": 1, "site": "shop", "vid": "visitorSHOP0001", "sid": "sessSHOP", "sent": T0,
+           "events": [pv("s1", "pS1", "https://shop.example/", T0)]}
+    assert call(app, "POST", "/collect", body=json.dumps(hit).encode(),
+                headers={"Origin": "https://shop.example", "Content-Type": "text/plain"}).code == 204
+    assert out.hits() == 1
+    out.cron = app.holder.get()
+    assert out.cron.site("shop") is not None
+    return out
+
+
+def test_a_deletion_asked_while_cron_runs_is_carried_out(shop):
+    assert shop.delete().code == 200
+    done = purge_queued(shop.cron)  # cron read its configuration before the deletion
+    assert done["shop"]["rows"]["events.db:raw_hits"] == 1
+    assert (shop.hits(), shop.queued(), shop.configured()) == (0, [], False)
+
+
+def test_no_later_step_of_cron_sees_the_property_deleted_meanwhile(shop, monkeypatch):
+    import argparse
+    from tidesight import history, jobs, searchengines
+    seen = {}
+    monkeypatch.setattr(searchengines, "run", lambda cfg, **kw: seen.update(search="shop" in cfg.sites))
+    monkeypatch.setattr(history, "run", lambda cfg, **kw: seen.update(history="shop" in cfg.sites))
+    assert shop.delete().code == 200
+    assert jobs.cmd_cron(shop.cron, argparse.Namespace(max_seconds=30.0))["purged"]["shop"]["applied"]
+    assert seen == {"search": False, "history": False} and shop.hits() == 0
+
+
+def test_a_deletion_that_cannot_be_queued_deletes_nothing(shop, monkeypatch):
+    def fail(self, site_id, user):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as m:
+        m.setattr(WebDB, "add_purge", fail)
+        assert shop.delete().code == 503
+    assert (shop.hits(), shop.queued(), shop.configured()) == (1, [], True)
+    assert shop.delete().code == 200  # trying again works
+    purge_queued(shop.cron)
+    assert (shop.hits(), shop.queued(), shop.configured()) == (0, [], False)
+
+
+def test_a_property_that_cannot_be_removed_keeps_its_data(shop, monkeypatch):
+    def fail(data_dir, tables):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(properties, "save_tables", fail)
+        assert shop.delete().code == 503
+    assert (shop.queued(), shop.configured()) == ([], True)
+    assert purge_queued(shop.cron) == {} and shop.hits() == 1
+
+
+def test_a_deletion_cut_short_between_its_two_writes_keeps_the_data(shop, monkeypatch):
+    class Killed(BaseException):
+        pass
+
+    def killed(data_dir, tables):
+        raise Killed()
+
+    with monkeypatch.context() as m:
+        m.setattr(properties, "save_tables", killed)
+        with pytest.raises(Killed):
+            shop.delete()
+    assert (shop.queued(), shop.configured()) == (["shop"], True)
+    assert purge_queued(shop.cron) == {"shop": "skipped: the site is configured"}
+    assert (shop.hits(), shop.queued(), shop.configured()) == (1, [], True)
+    assert shop.delete().code == 200  # the property is still there to delete again
+    assert purge_queued(shop.cron)["shop"]["applied"] and shop.hits() == 0
+
+
+def test_nothing_is_deleted_while_the_properties_cannot_be_read(shop):
+    assert shop.delete().code == 200
+    path = properties.path(shop.data_dir)
+    good = open(path, encoding="utf-8").read()
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("{half a fi")
+    assert purge_queued(shop.cron)["shop"].startswith("postponed: ")
+    assert (shop.hits(), shop.queued()) == (1, ["shop"])
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(good)
+    assert purge_queued(shop.cron)["shop"]["applied"] and (shop.hits(), shop.queued()) == (0, [])
+
+
+def test_a_deletion_waits_for_the_dashboard_to_finish(shop, monkeypatch):
+    """The request is seen while the dashboard is between its two writes: cron waits for the lock, not dropping it."""
+    seen = {}
+    save = properties.save_tables
+
+    def slow(data_dir, tables):
+        cron = threading.Thread(target=lambda: seen.update(purge_queued(shop.cron)))
+        cron.start()
+        time.sleep(0.4)
+        seen["during"] = (shop.queued(), shop.hits())
+        save(data_dir, tables)
+        seen["thread"] = cron
+
+    monkeypatch.setattr(properties, "save_tables", slow)
+    assert shop.delete().code == 200
+    seen["thread"].join(20)
+    assert seen["during"] == (["shop"], 1)
+    assert seen["shop"]["applied"] and (shop.hits(), shop.queued(), shop.configured()) == (0, [], False)
+
+
+def test_a_deletion_killed_half_way_is_finished_by_the_next_run(shop, monkeypatch):
+    from tidesight import history
+
+    def killed(cfg, site_id, apply):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    assert shop.delete().code == 200
+    with monkeypatch.context() as m:
+        m.setattr(history, "purge_site", killed)
+        assert purge_queued(shop.cron)["shop"].startswith("postponed: ")
+    assert shop.queued() == ["shop"]
+    assert purge_queued(shop.cron)["shop"]["applied"] and shop.queued() == []
+
+
 def test_cron_keeps_the_resolved_configuration_current(world, tmp_path):  # noqa: F811
     import argparse
     from tidesight import jobs
     out = str(tmp_path / "resolved.json")
-    world.server["resolved_config_file"] = out
+    world.raw["server"]["resolved_config_file"] = out
+    world = Config(world.raw, world.path)
     args = argparse.Namespace(max_seconds=30.0)
     assert jobs.cmd_cron(world, args)["resolved_config"] == {"written": out}
     assert jobs.cmd_cron(world, args)["resolved_config"] == {"unchanged": out}

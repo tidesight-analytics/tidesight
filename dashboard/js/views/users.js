@@ -5,7 +5,7 @@ import { send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
-import { confirm, copyText, dialog, field, menu, segmented, toast } from '../ui.js';
+import { confirm, copyText, dialog, field, menu, redrawAfter, segmented, toast } from '../ui.js';
 
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/;
 
@@ -15,8 +15,12 @@ export function passwordLink(token) {
 }
 
 export async function render(root, ctx) {
+  const draw = (into) => content(into, ctx, () => redrawAfter(root, draw));
+  await draw(root);
+}
+
+async function content(root, ctx, refresh) {
   const res = await ctx.rawApi('users');
-  const refresh = () => { root.replaceChildren(); return render(root, ctx); };
   const head = card({ title: 'Users', span: 12, className: 'props-head' });
   const invite = el('button', { type: 'button', class: 'btn primary' }, icon('plus'), el('span', { text: 'Invite someone' }));
   invite.addEventListener('click', () => inviteDialog(refresh));

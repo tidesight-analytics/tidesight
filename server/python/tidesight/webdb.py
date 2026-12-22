@@ -177,14 +177,15 @@ class WebDB:
         return token, expires
 
     def link(self, token: Any, use: bool = False) -> Optional[Dict[str, Any]]:
-        """{user, kind, expires} of a valid link; with `use`, the link is spent (atomically: once only)."""
+        """{user, kind, expires, created_by, created_at} of a valid link; with `use`, the link is spent (atomically:
+        once only)."""
         if not isinstance(token, str) or not 20 <= len(token) <= 200:
             return None
         conn = self._conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT user, kind, expires FROM password_links WHERE token_hash = ? AND expires > ?",
-                               (_hash(token), _now())).fetchone()
+            row = conn.execute("SELECT user, kind, expires, created_by, created_at FROM password_links "
+                               "WHERE token_hash = ? AND expires > ?", (_hash(token), _now())).fetchone()
             if row is not None and use:
                 conn.execute("DELETE FROM password_links WHERE token_hash = ?", (_hash(token),))
             conn.execute("COMMIT")
@@ -195,6 +196,17 @@ class WebDB:
         finally:
             conn.close()
         return dict(row) if row else None
+
+    def restore_link(self, token: str, link: Dict[str, Any]) -> None:
+        """Give back a link that was spent for a password that could not be saved, unless the user got a newer one."""
+        conn = self._conn()
+        try:
+            conn.execute("INSERT OR IGNORE INTO password_links(token_hash, user, kind, created_by, created_at, expires) "
+                         "SELECT ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM password_links WHERE user = ?)",
+                         (_hash(token), link["user"], link["kind"], link["created_by"], link["created_at"],
+                          link["expires"], link["user"]))
+        finally:
+            conn.close()
 
     def links(self) -> Dict[str, Dict[str, Any]]:
         """The valid links, by user: {kind, expires, created_by, created_at}."""

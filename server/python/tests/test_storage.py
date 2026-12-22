@@ -6,12 +6,14 @@ import json
 import multiprocessing
 import os
 import sqlite3
+import threading
 
 import pytest
 
 from conftest import BASE_TOML, envelope, query_db
+from tidesight import storage
 from tidesight.storage import (EVENTS_MIGRATIONS, REPLAY_MIGRATIONS, ChunkRecord, HitRecord, RequestRecord,
-                               SpoolStore, connect, load_spool, migrate)
+                               SpoolStore, SQLiteStore, connect, load_spool, migrate)
 
 
 def test_migrations_are_idempotent(tmp_path):
@@ -97,6 +99,57 @@ def test_spool_store_and_loader_idempotent(tmp_path):
     stats = load_spool(data_dir, now_ms=later)
     assert stats["files_done"] == 2 and stats["files_deleted"] == 2
     assert query_db(ev, "SELECT COUNT(*) AS n FROM raw_requests")[0]["n"] == 4
+
+
+def test_two_spool_imports_at_once_load_each_line_once(tmp_path, monkeypatch):
+    data_dir = str(tmp_path)
+    now = 1728380000000
+    spool = SpoolStore(data_dir)
+    for i in range(20):  # hits without an event id (the no-JavaScript pixel): enrichment could not tell them apart
+        spool.write_request(RequestRecord(now + i, "pixel", "GET", "example", "ok", "192.0.2.1", {},
+                                          hits=[HitRecord(0, "{}", type="pageview")]))
+    spool.close()
+    SQLiteStore(data_dir).events_conn().close()  # migrated before the two start
+    SQLiteStore(data_dir).replay_conn().close()
+    both = threading.Barrier(2)
+    waited = threading.local()
+    read = storage._read_complete_lines
+
+    def read_together(*args):
+        out = read(*args)
+        if not getattr(waited, "done", False):
+            waited.done = True
+            both.wait(20)  # each has read the file from its start
+        return out
+
+    monkeypatch.setattr(storage, "_read_complete_lines", read_together)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(load_spool(data_dir, now_ms=now))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(60)
+    ev = os.path.join(data_dir, "events.db")
+    assert sorted(r["requests"] for r in results) == [0, 20]
+    assert query_db(ev, "SELECT COUNT(*) AS n FROM raw_hits")[0]["n"] == 20
+    assert query_db(ev, "SELECT SUM(n) AS n FROM counters WHERE name = 'hits'")[0]["n"] == 20
+
+
+def test_a_spool_file_deleted_by_another_import_is_no_error(tmp_path, monkeypatch):
+    data_dir = str(tmp_path)
+    spool = SpoolStore(data_dir)
+    spool.write_request(_request(ms=1728380000000))
+    spool.close()
+    files = storage._spool_files
+
+    def listed_then_deleted(root, stream):
+        paths = list(files(root, stream))
+        for p in paths:
+            os.remove(p)
+        return paths
+
+    monkeypatch.setattr(storage, "_spool_files", listed_then_deleted)
+    assert load_spool(data_dir, now_ms=1728380000000 + 5 * 86400000)["requests"] == 0
 
 
 def test_spool_loader_partial_and_corrupt_lines(tmp_path):

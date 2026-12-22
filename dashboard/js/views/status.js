@@ -3,9 +3,17 @@ import { send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { state } from '../state.js';
-import { confirm, toast } from '../ui.js';
+import { confirm, poll, redraw, redrawAfter, toast } from '../ui.js';
 
 export async function render(root, ctx) {
+  let again = false; // the page is shown: from now on a failure must not take a card away
+  const draw = (into) => content(into, ctx, again, () => redrawAfter(root, draw), () => redraw(root, draw));
+  await draw(root);
+  again = true;
+}
+
+// `refresh` draws the page again after a change; `retry` does it too, but fails when the server does not answer.
+async function content(root, ctx, again, refresh, retry) {
   const st = await ctx.rawApi('status', {});
   const files = card({ title: 'Storage', span: 6 });
   table(files.body, [{ key: 'name', label: 'Database' }, { key: 'mb', label: 'Size', num: true, format: (v) => v + ' MB' }],
@@ -17,6 +25,10 @@ export async function render(root, ctx) {
   for (const [k, v] of [['Last run', e.updated_at ? fmt.when(e.updated_at) + ' (' + fmt.ago(e.updated_at) + ')' : 'never'],
     ['Last processed hit', e.last_id], ['Last hit received', st.last_hit ? fmt.when(st.last_hit) : '—'], ['Version', e.version]]) {
     dl.append(el('dt', { text: k }), el('dd', { class: k === 'Version' ? 'mono' : '', text: v === undefined || v === null ? '—' : String(v) }));
+  }
+  const d = (st.state && st.state.derived) || {};
+  if (d.state === 'rebuilding') {
+    dl.append(el('dt', { text: 'Recomputing' }), el('dd', { text: fmt.num(d.done) + ' of ' + fmt.num(d.total) + ' hits' + (d.updated_at ? ' (' + fmt.ago(d.updated_at) + ')' : '') }));
   }
   enrich.body.appendChild(dl);
   if (st.disk_free_mb !== null && st.disk_free_mb !== undefined) {
@@ -41,26 +53,69 @@ export async function render(root, ctx) {
     { key: 'n', label: 'Count', num: true, format: fmt.num }
   ], st.counters_today || [], { sortKey: 'n', exportName: 'counters-today', empty: 'Nothing counted today.' });
   counters.body.appendChild(el('p', { class: 'note', text: 'Refused requests are counted, not stored: see "Limits and abuse protection" in docs/configuration.md.' }));
+  const cron = st.state && st.state.cron;
+  if (cron && !(cron.state === 'never' && state.me && state.me.demo)) root.append(jobsCard(cron).root);
   root.append(files.root, enrich.root, flagged.root, counters.root);
-  if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, files.root);
+  if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, root.firstChild);
   if (state.me && state.me.admin && state.me.auth !== 'none') {
     let up = null;
-    try { up = await ctx.rawApi('update'); } catch (e) { /* not available: no card */ }
-    if (up) {
-      const refresh = () => { root.replaceChildren(); render(root, ctx); };
-      root.insertBefore(updateCard(up, refresh, () => ctx.rawApi('update')).root, root.firstChild);
-    }
+    try { up = await ctx.rawApi('update'); } catch (e) { if (again && e.status !== 403 && e.status !== 404) throw e; /* else not available: no card */ }
+    if (up) root.insertBefore(updateCard(up, refresh, retry, () => ctx.rawApi('update')).root, root.firstChild);
   }
 }
 
-// Whether a request seen pending has come to something the card should show: its installation started, it was
-// installed and the server runs it, it failed, or it was withdrawn.
-function settled(now, req) {
-  if (!now) return false;
-  if (now.request) return Boolean(now.request.started_at) !== Boolean(req.started_at);
+// The scheduled jobs (jobs.py cron): how the last run went, and each of its jobs. The names are those of the command's
+// output; the last ones are housekeeping, listed when they fail.
+const JOBS = {
+  load_spool: 'Visits kept in files', enrich: 'Reports', purged: 'Data of deleted properties', web_check: 'Website folder check',
+  search_engines: 'Search engine figures', history: 'History imports', geo_update: 'Location databases',
+  update_available: 'New version check', update: 'Installing updates', resolved_config: 'Configuration for other connectors',
+  update_settled: 'Permissions of the updated code'
+};
+const HOUSEKEEPING = ['resolved_config', 'update_settled'];
+const RESULTS = { ok: ['check', 'Went well'], failed: ['alert', 'Failed'], skipped: ['info', 'Left to a run already under way'] };
+
+function jobsCard(cron) {
+  const c = card({ title: 'Scheduled jobs', span: 12 });
+  const say = (cls, iconName, text) => c.body.appendChild(el('div', { class: 'notice' + cls }, icon(iconName), el('span', { text })));
+  const label = (name) => JOBS[name] || name;
+  const steps = Object.entries(cron.steps || {}).map(([name, s]) => ({ name, ...s }));
+  const failed = steps.filter((s) => s.state === 'failed');
+  const last = cron.finished_at ? 'The last run ended ' + fmt.ago(cron.finished_at) + '.' : '';
+  if (cron.state === 'never') {
+    say(' warn', 'alert', 'No run recorded yet. Reports are updated by a scheduled job: check that the cron line of the installation guide is in place (jobs.py cron, every few minutes).');
+    return c;
+  }
+  if (cron.state === 'interrupted') {
+    say(' warn', 'alert', 'Runs start and none ends: the last one started ' + fmt.ago(cron.started_at) + '. ' + (last || 'None has ended yet.') +
+      ' The host may be stopping them, or the computer was turned off during one.');
+  } else if (cron.finished_at && Date.now() - cron.finished_at > 2 * 3600000) {
+    say(' warn', 'alert', last + ' They should run every few minutes: check the cron line (docs/deploy-dreamhost.md).');
+  } else if (!failed.length) {
+    say('', 'check', cron.state === 'running' ? 'A run is under way. ' + last : 'Every job went well. ' + last);
+  }
+  for (const s of failed) {
+    say(' warn', 'alert', label(s.name) + ': failing ' + (s.since && s.since < s.at ? 'since ' + fmt.when(s.since) : fmt.ago(s.at)) + (s.error ? '. ' + s.error.charAt(0).toUpperCase() + s.error.slice(1) : '. An admin sees the reason here.'));
+  }
+  const names = Object.keys(JOBS);
+  const place = (s) => (names.includes(s.name) ? names.indexOf(s.name) : names.length);
+  const rows = steps.filter((s) => s.state === 'failed' || !HOUSEKEEPING.includes(s.name)).sort((a, b) => place(a) - place(b));
+  table(c.body.appendChild(el('div')), [
+    { key: 'name', label: 'Job', format: label },
+    { key: 'state', label: 'Last time', render: (r) => { const [i, text] = RESULTS[r.state] || ['info', r.state]; return el('span', { class: 'job-state ' + r.state }, icon(i), text); } },
+    { key: 'at', label: 'When', format: (v) => fmt.ago(v) },
+    { key: 'seconds', label: 'Took', num: true, format: (v) => (v < 1 ? 'under 1 s' : Math.round(v) + ' s') }
+  ], rows, { sortKey: null });
+  return c;
+}
+
+// Whether an update seen under way has come to something the card should show. Once installed, the server still has to
+// start the new version.
+function settled(now, up) {
+  if (!now || now.state === up.state) return false;
   const last = now.last_update;
-  if (last && last.to === req.version && last.at >= req.requested_at) return Boolean(last.error) || now.current === req.version;
-  return true;
+  const done = !now.request && last && last.to === up.request.version && last.at >= up.request.requested_at && !last.error;
+  return !done || now.current === up.request.version;
 }
 
 // "Check now": asks GitHub for the latest release at once, instead of waiting for the daily check.
@@ -77,7 +132,7 @@ function checkNow(refresh) {
 // Updates: the latest release (looked for once a day by jobs.py cron), and installing it in place. The install runs in
 // a process of its own, started when an admin asks (else by the next scheduled job run), never in the web request; the
 // previous code is kept for a rollback.
-function updateCard(up, refresh, fetchState) {
+function updateCard(up, refresh, retry, fetchState) {
   const c = card({ title: 'Updates', span: 12 });
   // A notice: its text, then its buttons, apart on the right.
   const say = (cls, iconName, ...parts) => {
@@ -92,29 +147,32 @@ function updateCard(up, refresh, fetchState) {
     reload.addEventListener('click', () => location.reload());
     say('', 'check', 'The server now runs Tidesight ' + up.current + ': reload the page to use it.', reload);
   }
-  const last = up.last_update;
-  if (last && last.error) say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
-  else if (last && last.rollback && last.to === up.current) say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
-  else if (last && last.to === up.current) say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : '') + '.');
-  if (up.request) {
-    const req = up.request;
-    if (req.started_at) {
-      say('', 'info', 'Installing Tidesight ' + req.version + ' (started ' + fmt.ago(req.started_at) + '). Recording goes on meanwhile.');
-    } else {
-      const cancel = el('button', { type: 'button', class: 'btn small', text: 'Cancel' });
-      cancel.addEventListener('click', async () => { try { await send('DELETE', 'update'); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); } });
+  const button = (text, act, primary = false) => {
+    const b = el('button', { type: 'button', class: 'btn small' + (primary ? ' primary' : ''), text });
+    b.addEventListener('click', async () => { b.disabled = true; try { await act(); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); b.disabled = false; } });
+    return b;
+  };
+  const last = up.last_update, req = up.request;
+  if (up.state === 'failed') say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
+  else if (up.state === 'rolled_back') say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
+  else if (!req && last && last.to === up.current && !last.error && !last.rollback) {
+    say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : '') + '.');
+    for (const text of last.to_do || []) say(' warn', 'alert', 'To do by hand: ' + text + '.');
+  }
+  if (up.state === 'interrupted') {
+    say(' warn', 'alert', 'The installation of Tidesight ' + req.version + ' was stopped before its end (started ' + fmt.ago(req.started_at) + '). The version you run was not changed.',
+      button('Withdraw', () => send('DELETE', 'update')), button('Try again', () => send('POST', 'update', { version: req.version }), true));
+  } else if (up.state === 'installed' && req) {
+    say('', 'check', 'Tidesight ' + req.version + ' is installed.');
+  } else if (up.state === 'installing' || up.state === 'requested') {
+    if (up.state === 'installing') say('', 'info', 'Installing Tidesight ' + req.version + ' (started ' + fmt.ago(req.started_at) + '). Recording goes on meanwhile.');
+    else {
       say('', 'info', 'Tidesight ' + req.version + ' is about to be installed' + (req.requested_by ? ', as ' + req.requested_by + ' asked' : '') +
-        ' (if it does not start, the next scheduled job run installs it, within a few minutes).', cancel);
+        ' (if it does not start, the next scheduled job run installs it, within a few minutes).', button('Cancel', () => send('DELETE', 'update')));
     }
     // Look again while it waits or installs, as long as this card is shown, and show how it went.
-    let tries = 0;
-    const again = () => setTimeout(async () => {
-      if (!c.root.isConnected) return;
-      let now = null;
-      try { now = await fetchState(); } catch (e) { /* the server may be switching to the new code: look again */ }
-      if (settled(now, req) || ++tries > 300) refresh(); else again();
-    }, 4000);
-    again();
+    // The server may be switching to the new code: a call that fails is made again.
+    poll(c.root, 4000, async () => { if (settled(await fetchState(), up)) await retry(); });
   } else if (up.available) {
     const notes = up.release_url ? el('a', { href: up.release_url, rel: 'noopener', text: 'What is new' }) : null;
     const go = el('button', { type: 'button', class: 'btn primary small', text: 'Update to ' + up.latest, disabled: up.git || null });

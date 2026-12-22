@@ -1,6 +1,6 @@
 // Chart components in plain SVG/HTML. Labels come from visitors' data, so text is always set with
 // textContent (never innerHTML). Colours come from CSS variables, so both themes render correctly.
-import { cssVar, el, hint, icon, icons, s, tip } from './dom.js';
+import { cssVar, el, hint, icon, icons, newest, s, tip } from './dom.js';
 import * as fmt from './fmt.js';
 import { exportRows, menu } from './ui.js';
 
@@ -419,9 +419,15 @@ export function heatTable(container, { colLabels, rows, format = fmt.pct, max })
 }
 
 // ---- world map (sequential choropleth) ------------------------------------------------------------
-let worldPromise = null;
+let worldPromise = null; // kept once it worked: a failed download is asked for again
 function loadWorld() {
-  if (!worldPromise) worldPromise = fetch(new URL('../vendor/world.json', import.meta.url)).then((r) => r.json());
+  if (!worldPromise) {
+    worldPromise = fetch(new URL('../vendor/world.json', import.meta.url)).then((r) => {
+      if (!r.ok) throw new Error('the world map could not be loaded');
+      return r.json();
+    });
+    worldPromise.catch(() => { worldPromise = null; });
+  }
   return worldPromise;
 }
 const EE = { A1: 1.340264, A2: -0.081106, A3: 0.000893, A4: 0.003796, M: Math.sqrt(3) / 2, X: 2.70663, Y: 1.31734 };
@@ -435,7 +441,7 @@ export function projectEqualEarth(lon, lat) {
 }
 export async function worldMap(container, { values, format = fmt.num, label = 'Visitors', onClick, points = [] }) {
   container.classList.add('map', 'chart');
-  const world = await loadWorld();
+  const world = await newest(container, loadWorld());
   container.replaceChildren();
   const svgEl = s('svg', { viewBox: world.viewBox, role: 'img', 'aria-label': 'World map of ' + label.toLowerCase() });
   const vals = Object.values(values).filter((v) => v > 0).sort((a, b) => a - b);

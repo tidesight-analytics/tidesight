@@ -4,11 +4,12 @@ import { api, ApiError, events, PUBLIC, send } from './api.js';
 import { openDatePicker, periodLabel } from './datepicker.js';
 import { el, hint, icon, s, tip } from './dom.js';
 import { clearReports, openExportDialog } from './export.js';
+import { forgetEdits, unsaved } from './form.js';
 import { filterChips, loadSegments, openFilterBuilder, segmentButton, trafficButton } from './filters.js';
 import * as fmt from './fmt.js';
 import { openPalette, openShortcuts, registerShortcuts } from './palette.js';
 import { context, go, hrefFor, onReplace, shiftRange, state, storage } from './state.js';
-import { closeDialogs, closePopover, dialog, menu, popover, toast } from './ui.js';
+import { closeDialogs, closePopover, confirm, dialog, menu, popover, toast } from './ui.js';
 
 export const VIEWS = [
   { id: 'property', title: 'Property settings', nav: 'Settings', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z', bar: 'none',
@@ -57,17 +58,28 @@ const NO_SITE_VIEWS = new Set(['properties', 'users', 'status']);
 // property being left, or no property at all.
 export const viewForSite = (view) => (NO_SITE_VIEWS.has(view) || view === 'session' || view === 'visitor' ? 'overview' : view);
 
+// The views this person can choose now: the menu and the command palette offer the same ones. (A view left out still
+// opens from a link; what may be read or changed is the server's decision.)
+export function offered(ctx) {
+  const admin = !!(state.me && state.me.admin);
+  return VIEWS.filter((v) => {
+    if (v.group || v.hidden) return false;
+    if (PUBLIC) return v.id === 'realtime' ? !!ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime') : PUBLIC_VIEWS.has(v.id);
+    if (v.id === 'goals') return ctx.goals.length > 0 || admin;
+    if (v.id === 'property') return !!ctx.site;
+    if (v.id === 'users') return admin && state.me.auth !== 'none';
+    return true;
+  });
+}
+
 // ---- rail ------------------------------------------------------------------------------------------
 function renderNav(ctx) {
   const nav = document.getElementById('nav');
+  const views = offered(ctx);
   nav.replaceChildren();
   for (const v of VIEWS) {
     if (v.group) { if (!PUBLIC) nav.appendChild(el('h3', { text: v.group })); continue; }
-    if (v.hidden || (PUBLIC && !PUBLIC_VIEWS.has(v.id))) continue;
-    if (PUBLIC && v.id === 'realtime' && !(ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime'))) continue;
-    if (v.id === 'goals' && !ctx.goals.length && !(state.me && state.me.admin)) continue;
-    if (v.id === 'property' && !ctx.site) continue;
-    if (v.id === 'users' && !(state.me && state.me.admin && state.me.auth !== 'none')) continue;
+    if (!views.includes(v)) continue;
     const a = el('a', { href: hrefFor(v.id), 'aria-current': ctx.view === v.id ? 'page' : null });
     const ic = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
     ic.appendChild(s('path', { d: v.icon, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
@@ -179,6 +191,7 @@ function changePassword() {
 }
 
 async function signOut() {
+  if (!await mayLeave()) return;
   try { await send('POST', 'logout'); } catch (e) { /* signed out anyway */ }
   location.reload();
 }
@@ -201,9 +214,11 @@ function renderHead(ctx, meta) {
   const f = state.freshness;
   if (f) {
     const stale = f.enriched_at && f.last_hit && f.last_hit - f.enriched_at > 30 * 60000;
-    const pill = el('span', { class: 'fresh' + (stale ? ' stale' : '') + (!f.enriched_at ? ' never' : ''), tabindex: 0 },
-      el('i'), el('span', { text: f.enriched_at ? 'Updated ' + fmt.ago(f.enriched_at) : 'Not processed yet' }));
-    hint(pill, (f.enriched_at ? 'Reports include the data processed by the enrichment job ' + fmt.ago(f.enriched_at) + ' (it runs from cron every few minutes). '
+    const d = f.derived && f.derived.state === 'rebuilding' ? f.derived : null;
+    const pill = el('span', { class: 'fresh' + (stale || d ? ' stale' : '') + (!f.enriched_at ? ' never' : ''), tabindex: 0 },
+      el('i'), el('span', { text: d ? 'Recomputing reports: ' + fmt.num(d.total ? Math.min(99, Math.floor(100 * d.done / d.total)) : 0) + ' %'
+        : f.enriched_at ? 'Updated ' + fmt.ago(f.enriched_at) : 'Not processed yet' }));
+    hint(pill, (d ? 'A setting or an update changed how reports are computed: they are being made again from the stored hits. Until then they show the previous ones. ' : '') + (f.enriched_at ? 'Reports include the data processed by the enrichment job ' + fmt.ago(f.enriched_at) + ' (it runs from cron every few minutes). '
       : 'The enrichment job has not run yet: run `jobs.py cron`. ') + (f.last_hit ? 'Last hit received ' + fmt.ago(f.last_hit) + '. ' : '') + 'Realtime shows hits as they arrive.');
     tools.appendChild(pill);
   }
@@ -304,18 +319,41 @@ function setTheme(next) {
 export function toggleTheme() {
   const current = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   setTheme(current === 'dark' ? 'light' : 'dark');
-  render();
+  if (!unsaved(true)) render(); // its charts take the new colours; a form being edited stays as it is
 }
 
 // ---- render -------------------------------------------------------------------------------------------------------
+let shownHash = ''; // the address of the page shown
+let asking = false;
+
+// Whether the page may be left: it asks when that would lose edits (form.js), and drops them if so.
+async function mayLeave() {
+  if (!unsaved()) return true;
+  const leave = await confirm({ title: 'Leave without saving?', message: 'The changes you made on this page are not saved.',
+    confirmLabel: 'Leave without saving', cancelLabel: 'Keep editing', danger: true });
+  if (leave) forgetEdits();
+  return leave;
+}
+// The address changed: a link, Back, or typed. Staying puts the page's own address back.
+async function navigated() {
+  if (asking || (unsaved() && location.hash === shownHash)) return; // the answer applies to the address as it is then
+  asking = true;
+  const leave = await mayLeave();
+  asking = false;
+  if (leave) render(); else if (location.hash !== shownHash) history.pushState(null, '', shownHash);
+}
+
 let renderToken = 0;
 export async function render() {
+  if (shell() !== 'ready') return;
   const token = ++renderToken;
+  shownHash = location.hash;
+  forgetEdits(); // of the page that goes
   tip.hide();
   closePopover();
   closeDialogs();
   const ctx = context();
-  clearReports();
+  clearReports(ctx);
   if (PUBLIC && !PUBLIC_VIEWS.has(ctx.view)) { go('overview', {}, true); return; }
   const meta = metaOf(ctx.view);
   if (ctx.site && !PUBLIC) storage.set('ts_dash_site', ctx.site);
@@ -371,13 +409,35 @@ function welcome() {
   return g;
 }
 
+// ---- the shell ---------------------------------------------------------------------------------------------------
+// Where the page is, in one word, also on the body (data-shell) for styles, tests and agents: starting, unreachable (the
+// API does not answer), first-account, password-link, signed-out or ready. Only a ready page draws views, answers
+// shortcuts and refreshes itself; leaving that state closes what is open over the page.
+const SIGN_IN = ['first-account', 'password-link', 'signed-out'];
+const shell = () => document.body.dataset.shell;
+function setShell(name) {
+  document.body.dataset.shell = name;
+  const signIn = SIGN_IN.includes(name);
+  document.body.classList.toggle('signed-out', signIn);
+  document.getElementById('login').hidden = !signIn;
+  document.getElementById('shell').hidden = signIn;
+  if (name !== 'ready') { tip.hide(); closePopover(); closeDialogs(); forgetEdits(); }
+}
+
+function showUnreachable(err) {
+  setShell('unreachable');
+  const retry = el('button', { type: 'button', class: 'btn small', text: 'Try again' });
+  retry.addEventListener('click', () => location.reload());
+  document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, icon('alert'), el('div', {},
+    el('strong', { text: err.body && err.body.access === 'unreadable' ? 'Nobody can sign in now. ' : 'The dashboard API is not reachable. ' }),
+    el('span', { text: err.message })), retry));
+}
+
 // ---- sign-in ----------------------------------------------------------------------------------------------------
-function showLogin(setup = false, message = '') {
-  if (setup) { showSetup(); return; }
-  document.body.classList.add('signed-out');
+function showLogin(message = '') {
+  if (shell() === 'signed-out') return; // the form is there, perhaps half filled in: a late 401 does not empty it
+  setShell('signed-out');
   const root = document.getElementById('login');
-  root.hidden = false;
-  document.getElementById('shell').hidden = true;
   const user = el('input', { class: 'input', name: 'username', autocomplete: 'username', required: true, autofocus: true, 'aria-label': 'User name' });
   const pass = el('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', required: true, 'aria-label': 'Password' });
   const show = el('button', { type: 'button', class: 'icon-btn eye', 'aria-label': 'Show the password' }, icon('eye'));
@@ -421,12 +481,9 @@ function takeFromHash(re) {
   return m[1];
 }
 
-function showCard(title, sub, ...children) {
-  document.body.classList.add('signed-out');
-  const root = document.getElementById('login');
-  root.hidden = false;
-  document.getElementById('shell').hidden = true;
-  root.replaceChildren(el('div', { class: 'login-card' }, brand(), el('h1', { text: title }),
+function showCard(name, title, sub, ...children) {
+  setShell(name);
+  document.getElementById('login').replaceChildren(el('div', { class: 'login-card' }, brand(), el('h1', { text: title }),
     sub ? el('p', { class: 'login-sub', text: sub }) : null, ...children));
 }
 
@@ -496,12 +553,12 @@ function showSetup(code = '', codeFile = null) {
         : pw.problem()),
     payload: () => ({ code: codeInput.value, user: user.value, password: pw.pass.value }),
     onError: (ex, fail) => {
-      if (ex.status === 409) { showLogin(false, 'Tidesight already has an account: sign in.'); return true; }
+      if (ex.status === 409) { showLogin('Tidesight already has an account: sign in.'); return true; }
       fail(ex.message, ex.status === 401 ? codeInput : null);
       return true;
     },
   });
-  showCard('Welcome', 'Create the first account of this Tidesight.', form);
+  showCard('first-account', 'Welcome', 'Create the first account of this Tidesight.', form);
   setTimeout(() => (code ? user : codeInput).focus(), 0);
 }
 
@@ -511,9 +568,12 @@ async function showPasswordLink(token) {
   try {
     info = await send('POST', 'password_link', { token });
   } catch (ex) {
-    showCard('This link does not work', ex.status === 429 ? ex.message
-      : 'It was used already, replaced by a newer link, or it expired. Ask an admin for a new one.',
-    el('a', { class: 'btn primary wide', href: location.pathname, text: 'Go to the sign-in page' }));
+    const dead = ex.status === 401;
+    const again = el('button', { type: 'button', class: 'btn primary wide', text: 'Try again' }); // the address no longer holds the link
+    again.addEventListener('click', () => showPasswordLink(token));
+    showCard('password-link', dead ? 'This link does not work' : 'This link could not be checked', dead
+      ? 'It was used already, replaced by a newer link, or it expired. Ask an admin for a new one.' : ex.message,
+    dead ? el('a', { class: 'btn primary wide', href: location.pathname, text: 'Go to the sign-in page' }) : again);
     return;
   }
   const user = el('input', { class: 'input', name: 'username', autocomplete: 'username', value: info.user, readonly: true, 'aria-label': 'User name' });
@@ -524,7 +584,7 @@ async function showPasswordLink(token) {
     submitLabel: invite ? 'Choose the password and sign in' : 'Save the new password', busyLabel: 'Saving…', endpoint: 'password_link',
     check: pw.problem, payload: () => ({ token, password: pw.pass.value }),
   });
-  showCard(invite ? 'Welcome, ' + info.user : 'A new password', invite ? 'You are invited to this Tidesight: choose your password.'
+  showCard('password-link', invite ? 'Welcome, ' + info.user : 'A new password', invite ? 'You are invited to this Tidesight: choose your password.'
     : 'Choose a new password for ' + info.user + '. Every other session of yours ends.', form);
   setTimeout(() => pw.pass.focus(), 0);
 }
@@ -541,6 +601,13 @@ export async function refreshSites() {
   state.version = res.version || '';
   state.repository = res.repository || '';
   state.freshness = res.freshness || null;
+}
+
+// The property's name in the picker and the head, again: the list changed while another page is shown, which stays as it is.
+export function redrawHead() {
+  const ctx = context();
+  renderSitePicker(ctx);
+  renderHead(ctx, metaOf(ctx.view));
 }
 
 // The read-only demo ([dashboard] demo) says what it is, above every page.
@@ -565,10 +632,11 @@ function showUpdate() {
 }
 
 async function boot() {
+  setShell('starting');
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
   document.getElementById('theme').addEventListener('click', toggleTheme);
-  events.addEventListener('signedout', () => { if (!PUBLIC) showLogin(false, 'Your session ended: sign in again.'); });
+  events.addEventListener('signedout', () => { if (!PUBLIC && shell() === 'ready') showLogin('Your session ended: sign in again.'); });
   if (!PUBLIC) {
     const setupCode = takeFromHash(/^#setup=([0-9A-Za-z-]{4,40})$/);
     const passwordToken = takeFromHash(/^#password=([A-Za-z0-9_-]{20,200})$/);
@@ -578,7 +646,7 @@ async function boot() {
     } catch (err) {
       if (err.status === 401) { showLogin(); return; }
       if (err.status === 403 && err.body && err.body.setup) { showSetup(setupCode); return; }
-      document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, el('strong', { text: 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
+      showUnreachable(err);
       return;
     }
     if (state.me && state.me.setup) { showSetup(setupCode, state.me.code_file); return; }
@@ -589,9 +657,7 @@ async function boot() {
     if (state.me && state.me.demo) showDemoBanner();
     showUpdate();
   } catch (err) {
-    if (err.status === 401) return;
-    document.getElementById('view').replaceChildren(el('div', { class: 'error-box' },
-      el('strong', { text: 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
+    if (err.status === 401 && !PUBLIC) showLogin(); else showUnreachable(err);
     return;
   }
   const source = state.repository
@@ -607,13 +673,17 @@ async function boot() {
     el('a', { href: 'https://github.com/sapics/ip-location-db', rel: 'noopener', text: 'ip-location-db' }),
     document.createTextNode(', where their data is used.'));
   onReplace(render);
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', navigated);
+  window.addEventListener('beforeunload', (e) => { if (unsaved(true)) e.preventDefault(); });
   if (!PUBLIC) {
-    registerShortcuts({ render, views: VIEWS, viewForSite, toggleTheme,
+    registerShortcuts({ render, offered, viewForSite, toggleTheme,
       shift: (dir) => { const ctx = context(); const meta = VIEWS.find((v) => v.id === ctx.view) || {}; if (!meta.bar) shift(ctx, dir); } });
-    // Keep "Updated … ago" honest on a long-open page.
-    setInterval(() => { if (document.visibilityState === 'visible') refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 5 * 60000);
+    // Keep "Updated … ago" honest on a long-open page, and the progress of a rebuild moving.
+    let looks = 0;
+    const rebuilding = () => state.freshness && state.freshness.derived && state.freshness.derived.state === 'rebuilding';
+    setInterval(() => { if (shell() === 'ready' && document.visibilityState === 'visible' && (++looks % 20 === 0 || rebuilding())) refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 15000);
   }
+  setShell('ready');
   render();
 }
 

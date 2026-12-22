@@ -463,6 +463,14 @@ class Config:
         self._default_site = self._build_site("", {})
         self._secret: Optional[str] = None
 
+    def reread(self) -> "Config":
+        """The configuration as its files hold it now. A job that has been running for a while asks for it before it
+        acts on a property the dashboard may have added or deleted since. Raises what load() raises."""
+        if not self.path or not os.path.isfile(self.path):  # given as text: its tables, with the stored files
+            return Config(self.raw, self.path)
+        with open(self.path, "rb") as fh:
+            return loads(fh.read().decode("utf-8"), self.path)
+
     # -- site resolution -------------------------------------------------
 
     def _split_site_table(self, table: Dict[str, Any], where: str) -> Tuple[Dict, Dict, Dict, Dict]:
@@ -535,6 +543,17 @@ class Config:
             merged.update(s_opts.get(fname, {}))
             opts[fname] = merged
         return SiteConfig(site_id, settings, features, opts, privacy)
+
+    @property
+    def access(self) -> str:
+        """Who can open the dashboard: "open" (a read-only demo: anyone), "ready" (people sign in), "none" (no user yet:
+        the setup code creates the first account), or "unreadable" (users.json cannot be read and the configuration
+        file has no user: nobody can sign in, and that is no reason to offer a first account)."""
+        if self.dashboard["demo"]:
+            return "open"
+        if self.dashboard["users"]:
+            return "ready"
+        return "unreadable" if self.users_error else "none"
 
     def role(self, user: str) -> str:
         """"admin" (manages properties and users) or "viewer" (reads every report): users.role_of."""

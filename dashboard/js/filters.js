@@ -203,8 +203,8 @@ export async function loadSegments(ctx, force = false) {
   try {
     const res = await ctx.rawApi('segments', { site: ctx.site });
     state.segments = { site: ctx.site, list: res.segments || [] };
-  } catch (e) {
-    state.segments = { site: ctx.site, list: [] };
+  } catch (e) { // not "no segment": what was known stays, and the next look asks again
+    return state.segments && state.segments.site === ctx.site ? state.segments.list : [];
   }
   return state.segments.list;
 }
@@ -255,7 +255,7 @@ function saveSegmentDialog(ctx, existing = null) {
       await loadSegments(ctx, true);
       d.close();
       toast(existing ? 'Segment renamed' : 'Segment saved', { kind: 'success' });
-      ctx.go(ctx.view, {}, true);
+      if (ctx.current()) ctx.go(ctx.view, {}, true);
     } catch (e) {
       save.disabled = false;
       toast(e.message, { kind: 'error' });
@@ -286,7 +286,7 @@ async function manageSegments(ctx) {
       el('span', { class: 'spacer' }), rename, del));
     }
   };
-  const d = dialog({ title: 'Segments', body, width: 560, onClose: () => ctx.go(ctx.view, {}, true) });
+  const d = dialog({ title: 'Segments', body, width: 560, onClose: (reason) => { if (reason !== 'navigation') ctx.go(ctx.view, {}, true); } });
   draw(list);
 }
 

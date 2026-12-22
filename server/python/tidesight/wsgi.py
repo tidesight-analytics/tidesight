@@ -132,6 +132,10 @@ def _cookie(environ: Dict[str, Any], name: str) -> Optional[str]:
     return found[0]
 
 
+class SessionsUnavailable(Exception):
+    """web.db cannot be read now, so nobody can say whether a session is valid."""
+
+
 class App:
     SHARE_API_PER_MINUTE = 120  # public stats pages: API calls per client and minute
 
@@ -208,15 +212,17 @@ class App:
         return not self.require_auth or cfg.dashboard["demo"] or cfg.role(user) == "admin"
 
     def session_user(self, cfg: Config, environ: Dict[str, Any]) -> Optional[str]:
-        """The user of a valid session cookie (a session ends when its user's password changes)."""
+        """The user of a valid session cookie (a session ends when its user's password changes). Raises
+        SessionsUnavailable when web.db cannot say: that is not a "no"."""
         from .webdb import WebDB
         token = _cookie(environ, COOKIE)
         if not token:
             return None
         try:
             found = WebDB(cfg.data_dir).session_user(token)
-        except Exception:
-            return None
+        except Exception as exc:
+            log.error("sign-in sessions could not be read: %s", exc)
+            raise SessionsUnavailable(str(exc))
         if not found:
             return None
         encoded = cfg.dashboard["users"].get(found["user"])
@@ -224,15 +230,28 @@ class App:
             return None
         return found["user"]
 
+    def _has_session(self, cfg: Config, environ: Dict[str, Any]) -> bool:
+        try:
+            return self.session_user(cfg, environ) is not None
+        except SessionsUnavailable:
+            return False
+
     def _authenticate(self, cfg: Config, environ: Dict[str, Any],
                       start_response: StartResponse) -> Tuple[Optional[str], str, Optional[List[bytes]]]:
         """(user, how, None) or (None, "", the response refusing the request)."""
         if not self.require_auth:
             return "local", "none", None
-        user = self.session_user(cfg, environ)
+        header = environ.get("HTTP_AUTHORIZATION")
+        try:
+            user = self.session_user(cfg, environ)
+        except SessionsUnavailable:
+            if not header:  # the session may well be valid: the cookie stays, and the page asks again
+                return None, "", _json(start_response, "503 Service Unavailable",
+                                       {"error": "Your sign-in could not be checked just now: try again in a moment."},
+                                       [("Retry-After", "5")])
+            user = None
         if user:
             return user, "session", None
-        header = environ.get("HTTP_AUTHORIZATION")
         if header:
             user, status = self.authenticator(cfg).verify(header, self._client(cfg, environ))
             if status == "throttled":
@@ -259,7 +278,7 @@ class App:
         from .admin import read_body
         if environ.get("REQUEST_METHOD", "GET").upper() != "POST":
             return _json(start_response, "405 Method Not Allowed", {"error": "POST a user name and password"})
-        if self.require_auth and not cfg.dashboard["users"]:
+        if self.require_auth and cfg.access == "none":
             return _json(start_response, "403 Forbidden", {"error": "no dashboard users are configured", "setup": True})
         try:
             body = read_body(environ)
@@ -363,9 +382,9 @@ class App:
             return None, "Use a password of at least %d characters." % users.MIN_PASSWORD
         return password, None
 
-    def _set_password(self, cfg: Config, name: str, encoded: str) -> Optional[Config]:
-        """Store a new password hash for a user of users.json and end their sessions; the reloaded configuration,
-        or None when the user is gone (or could not be saved)."""
+    def _set_password(self, cfg: Config, name: str, encoded: str) -> Tuple[Optional[Config], str]:
+        """Store a new password hash for a user of users.json and end their sessions: (the reloaded configuration,
+        "saved"), or (None, "gone") when the user was removed, or (None, "failed") when it could not be saved."""
         from . import users
         from .webdb import WebDB
 
@@ -377,15 +396,15 @@ class App:
 
         try:
             if not users.update(cfg.data_dir, put):
-                return None
+                return None, "gone"
         except (users.UsersError, TimeoutError, OSError) as exc:
             log.error("could not save a password: %s", exc)
-            return None
+            return None, "failed"
         web = WebDB(cfg.data_dir)
         web.delete_user_sessions(name)  # a new password ends every session (others sign in again)
         web.delete_links(name)  # and every password link made before it
         fresh = self.holder.reload()
-        return fresh if fresh.dashboard["users"].get(name) == encoded else None
+        return (fresh, "saved") if fresh.dashboard["users"].get(name) == encoded else (None, "failed")
 
     def password_link(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
         """A one-time link (an invitation, or a password reset): {token} says whose it is; {token, password} sets
@@ -421,11 +440,18 @@ class App:
         if problem:
             return _json(start_response, "400 Bad Request", {"error": problem})
         encoded = hash_password(password)
-        if web.link(token, use=True) is None:  # spent by a request a moment ago
+        spent = web.link(token, use=True)  # before the password is saved: two requests cannot both use it
+        if spent is None:  # spent by a request a moment ago
             return _json(start_response, "401 Unauthorized", gone)
-        fresh = self._set_password(cfg, name, encoded)
-        if fresh is None:
+        fresh, outcome = self._set_password(cfg, name, encoded)
+        if fresh is None and outcome == "gone":
             return _json(start_response, "410 Gone", {"error": "This user does not exist any more."})
+        if fresh is None:
+            try:
+                web.restore_link(token, spent)  # nothing was saved: the link still works
+            except Exception:
+                log.exception("a password link could not be given back")
+            return _json(start_response, "503 Service Unavailable", {"error": "The password could not be saved: try again."})
         return self._signed_in(fresh, environ, start_response, name, body.get("remember") is not False)
 
     def change_password(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse,
@@ -458,7 +484,7 @@ class App:
             return _json(start_response, "400 Bad Request", {"error": problem})
         session = WebDB(cfg.data_dir).session_user(_cookie(environ, COOKIE)) or {}
         remember = int(session.get("expires") or 0) - int(time.time() * 1000) > 86400000
-        fresh = self._set_password(cfg, user, hash_password(password))
+        fresh, _outcome = self._set_password(cfg, user, hash_password(password))
         if fresh is None:
             return _json(start_response, "503 Service Unavailable", {"error": "The password could not be saved: try again."})
         return self._signed_in(fresh, environ, start_response, user, remember)
@@ -566,9 +592,9 @@ class App:
 
                 def upsert(table: Dict[str, Dict[str, Any]]) -> bool:
                     entry = dict(table.get(name) or {})
-                    if "hash" not in entry:
+                    if not entry.get("hash"):  # unknown until now, or invited and not signed in yet
                         entry["hash"] = new_hash
-                        entry["created_at"] = int(time.time() * 1000)
+                        entry["created_at"] = entry.get("created_at") or int(time.time() * 1000)
                     entry["role"] = role
                     table[name] = entry
                     return True
@@ -576,6 +602,8 @@ class App:
                 try:
                     users.update(cfg.data_dir, upsert)
                     users.remove_setup_code(cfg.data_dir)
+                    if existing is None:  # an invitation has served its purpose
+                        web.delete_links(name)
                 except (users.UsersError, TimeoutError, OSError) as exc:
                     log.error("SSO user update failed: %s", exc)
                     return _respond(start_response, "503 Service Unavailable",
@@ -658,7 +686,7 @@ class App:
             return _respond(start_response, "404 Not Found", [("Content-Type", "text/plain")], b"not found\n")
         signed_out = False
         if os.path.splitext(rel)[1].lower() in ("", ".html"):
-            signed_out = self.require_auth and not cfg.dashboard["demo"] and self.session_user(cfg, environ) is None
+            signed_out = self.require_auth and not cfg.dashboard["demo"] and not self._has_session(cfg, environ)
         return self.static(cfg, environ, start_response, rel, share=signed_out)
 
     def dashboard_api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse,
@@ -677,6 +705,11 @@ class App:
                 return _json(start_response, "403 Forbidden", {"error": problem})
         elif method not in ("GET", "HEAD"):
             return _json(start_response, "405 Method Not Allowed", {"error": "unsupported method"})
+        if self.require_auth and cfg.access == "unreadable" and endpoint != "logout":
+            return _json(start_response, "503 Service Unavailable", {
+                "error": "The file that lists Tidesight's users (users.json) cannot be read on the server. Repair it or "
+                         "restore it from a backup: jobs.py status says what is wrong.", "access": "unreadable"},
+                         [("Retry-After", "30")])
         if endpoint in PASSWORD_ENDPOINTS and not self._safe_for_passwords(cfg, environ):
             return _json(start_response, "403 Forbidden", {"error": "Passwords travel over HTTPS only: open the dashboard "
                                                            "with https://"})
@@ -688,7 +721,7 @@ class App:
             return self.setup(cfg, environ, start_response)
         if endpoint == "password_link":
             return self.password_link(cfg, environ, start_response)
-        if self.require_auth and not cfg.dashboard["users"]:
+        if self.require_auth and cfg.access == "none":
             # No user yet: the page offers to create the first one, with the setup code written on the server.
             from . import users
             if users.setup_code(cfg.data_dir) is None:
@@ -716,7 +749,7 @@ class App:
             return self.admin(cfg, environ, start_response, method, endpoint, params, user)
         if endpoint == "export":
             return self.export(cfg, start_response, params)
-        return self.api(cfg, environ, start_response, endpoint, None, params=params)
+        return self.api(cfg, environ, start_response, endpoint, None, params=params, admin=self.is_admin(cfg, user))
 
     def demo_api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse, method: str,
                  endpoint: str) -> Iterable[bytes]:
@@ -837,7 +870,7 @@ class App:
         return self.static(cfg, environ, start_response, rest, share=True)
 
     def api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse, endpoint: str,
-            public_site: Optional[str], params: Optional[Dict[str, str]] = None) -> Iterable[bytes]:
+            public_site: Optional[str], params: Optional[Dict[str, str]] = None, admin: bool = False) -> Iterable[bytes]:
         if environ.get("REQUEST_METHOD", "GET").upper() not in ("GET", "HEAD"):
             return _json(start_response, "405 Method Not Allowed", {"error": "read-only API"})
         if params is None:
@@ -846,7 +879,7 @@ class App:
         if fmt and (public_site is not None or endpoint not in REPORT_EXPORTS):
             fmt = ""  # file downloads are for the private dashboard's reports
         try:
-            api = Api(cfg)
+            api = Api(cfg, admin)
             data = api.call(endpoint, params, public_site)
         except ApiError as exc:
             return _json(start_response, _status(exc.status), {"error": exc.message})

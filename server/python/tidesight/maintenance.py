@@ -16,6 +16,7 @@ import sys
 import time
 from typing import Any, Dict, IO, Iterable, List, Optional, Tuple
 
+from . import properties
 from .anonymize import anonymize_headers, anonymize_ip
 from .config import Config
 from .enrich.raw import raw_paths
@@ -127,8 +128,15 @@ def vacuum(cfg: Config) -> Dict[str, Any]:
 # Privacy clean-up
 # ---------------------------------------------------------------------------
 
-def _mark_derived_stale(cfg: Config) -> None:
-    """Make the next `enrich` run rebuild derived.db from the cleaned raw data."""
+def _mark_derived_stale(cfg: Config, now_ms: int) -> None:
+    """Make the next `enrich` run rebuild derived.db from the cleaned raw data. The mark is in events.db, with the data
+    it is about: a rebuild under way meanwhile, or stopped before, read some of it uncleaned and is not kept either."""
+    econn = _db(cfg, "events.db")
+    if econn is not None:
+        try:
+            econn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('cleaned_at', ?)", (str(now_ms),))
+        finally:
+            econn.close()
     conn = _db(cfg, "derived.db")
     if conn is None:
         return
@@ -243,7 +251,7 @@ def privacy_clean(cfg: Config, hash_ip: bool = False, truncate_ip: bool = False,
             for conn in econns + [rconn]:
                 if conn is not None:
                     conn.execute("VACUUM")
-            _mark_derived_stale(cfg)
+            _mark_derived_stale(cfg, int(time.time() * 1000))
             report["note"] = "derived.db will be rebuilt by the next enrich run"
         else:
             report["note"] = "dry run: re-run with --apply to change data"
@@ -338,7 +346,7 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
     """Delete everything stored for one site: raw requests and hits (archives included), recordings, derived
     data and the dashboard's segments and notes. Short transactions: the collector keeps writing meanwhile.
     Backups made before keep the data until they are rotated out."""
-    from .enrich.db import JobLock
+    from .enrich.db import JobLock, derived_path, drop_next
     from .webdb import WebDB
     if not site_id:
         raise ValueError("purge_site needs a site id")
@@ -386,6 +394,8 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
             dconn.close()
             raise RuntimeError("enrichment is running")
         try:
+            if apply:
+                drop_next(derived_path(cfg.data_dir))  # a rebuild that was stopped would bring the site's rows back
             tables = [r[0] for r in dconn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
             for table in tables:
                 cols = [r[1] for r in dconn.execute("PRAGMA table_info(%s)" % table)]
@@ -407,6 +417,23 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
     return out
 
 
+def _still_configured(cfg: Config, web: Any, site_id: str) -> bool:
+    """Whether a site whose deletion is queued is configured now, by the files as they are: `cfg` may be older than the
+    request. If it is, the request is dropped, under the lock the dashboard holds while it queues a deletion and removes
+    the property. Raises RuntimeError when the files cannot tell: a site is never deleted on a doubt."""
+    try:
+        with properties.locked(cfg.data_dir):
+            fresh = cfg.reread()
+            if fresh.properties_error:
+                raise RuntimeError(fresh.properties_error)
+            if fresh.site(site_id) is None and site_id not in fresh.managed_tables:
+                return False
+            web.purge_done(site_id)
+            return True
+    except (OSError, ValueError) as exc:  # locked, unreadable, or a configuration being edited
+        raise RuntimeError("the configuration cannot be read now: %s" % exc)
+
+
 def purge_queued(cfg: Config) -> Dict[str, Any]:
     """Carry out the deletions the dashboard asked for (sites no longer configured only)."""
     from .webdb import WebDB
@@ -414,11 +441,10 @@ def purge_queued(cfg: Config) -> Dict[str, Any]:
     done: Dict[str, Any] = {}
     for item in web.purges():
         sid = item["site_id"]
-        if cfg.site(sid) is not None:  # configured again since: keep its data
-            web.purge_done(sid)
-            done[sid] = "skipped: the site is configured"
-            continue
         try:
+            if _still_configured(cfg, web, sid):  # configured again since, or the deletion was cut short: keep its data
+                done[sid] = "skipped: the site is configured"
+                continue
             done[sid] = purge_site(cfg, sid, apply=True)
             web.purge_done(sid)
         except (RuntimeError, sqlite3.Error) as exc:

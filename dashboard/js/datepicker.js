@@ -107,7 +107,13 @@ export function openDatePicker(anchor, ctx, apply) {
         const b = el('button', { type: 'button', class: 'dp-day' + (iso === today ? ' today' : ''), text: String(d),
           disabled: iso > today || null, 'aria-label': fmt.day(iso, true) });
         b.addEventListener('click', () => {
-          if (!pending) { pending = iso; hover = iso; paint(); return; }
+          if (!pending) { // the first day of a range, or, applied now, the only one
+            pending = iso; hover = iso;
+            fromIn.value = iso; toIn.value = iso;
+            summary.replaceChildren(el('b', { text: fmt.range(iso, iso) }), el('span', { text: ' · 1 day, or click the last day' }));
+            paint();
+            return;
+          }
           from = iso < pending ? iso : pending; to = iso < pending ? pending : iso; pending = null; period = 'custom';
           refresh();
         });
@@ -142,6 +148,7 @@ export function openDatePicker(anchor, ctx, apply) {
 
   const done = () => {
     closePopover();
+    if (pending) { from = pending; to = pending; period = 'custom'; } // one day clicked: that day
     const isPreset = PRESETS.some((p) => p.id === period) && (() => { const [a, b] = presetRange(period, today, ctx.siteInfo && ctx.siteInfo.first_day); return a === from && b === to; })();
     apply({
       period: isPreset ? period : 'custom', from: isPreset ? null : from, to: isPreset ? null : to,

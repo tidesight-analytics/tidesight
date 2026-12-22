@@ -5,11 +5,11 @@ import { send, upload } from '../api.js';
 import { card, el, icon } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { hrefFor } from '../state.js';
-import { confirm, copyText, field, toast } from '../ui.js';
+import { confirm, copyText, field, poll, toast } from '../ui.js';
 
 const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 const step = (title, ...body) => el('li', {}, el('b', { text: title }), ...body.map((b) => (typeof b === 'string' ? el('p', { text: b }) : b)));
-const STATUS = { queued: ['Waiting', 'warn'], running: ['Importing', 'warn'], done: ['Imported', 'ok'], failed: ['Failed', 'bad'] };
+const STATUS = { queued: ['Waiting', 'warn'], running: ['Importing', 'warn'], retrying: ['Waiting to try again', 'warn'], done: ['Imported', 'ok'], failed: ['Failed', 'bad'] };
 
 export async function historyImports(root, ctx, p) {
   const admin = ctx.me && ctx.me.admin;
@@ -29,13 +29,14 @@ export async function historyImports(root, ctx, p) {
       : 'They fill the days before Tidesight’s own data starts.') + ' Importing the same days again replaces them.' }));
   const table = el('div');
   list.body.appendChild(table);
-  let timer = null;
+  let stop = () => {};
   const draw = () => {
     table.replaceChildren();
     if (!info.jobs.length) { table.appendChild(el('div', { class: 'empty small', text: 'Nothing imported yet.' })); return; }
     const tbody = el('tbody');
     for (const j of info.jobs) {
-      const [label, cls] = STATUS[j.status] || [j.status, ''];
+      const [label, cls] = STATUS[j.state] || STATUS[j.status] || [j.status, ''];
+      const under = j.status === 'queued' || j.status === 'running';
       const what = j.params.property ? 'property ' + j.params.property : j.params.id_site ? (j.params.name || '') + ' (site ' + j.params.id_site + ')' : j.params.name || '';
       const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Delete this import' }, icon('trash'));
       del.addEventListener('click', async () => {
@@ -45,23 +46,22 @@ export async function historyImports(root, ctx, p) {
         try { info.jobs = (await send('DELETE', 'history', {}, { site: p.id, id: j.id })).jobs; draw(); toast('Import deleted', { kind: 'success' }); } catch (e) { toast(e.message, { kind: 'error' }); }
       });
       const progress = j.status === 'running' && j.progress && j.progress.done ? ' · ' + j.progress.done.filter((k) => !k.includes(':')).length + ' of its parts done' : '';
+      const waiting = under && j.progress && j.progress.staged ? el('div', { class: 'note', text: 'Takes the place of the earlier import when it is complete.' }) : null;
+      const again = j.state === 'retrying' ? el('div', { class: 'note', text: 'Next try ' + (j.retry_at > Date.now() ? 'in ' + fmt.duration(j.retry_at - Date.now()) : 'at the next scheduled run') + '.' }) : null;
       tbody.appendChild(el('tr', {},
         el('td', {}, el('b', { text: j.label }), what ? el('div', { class: 'note', text: what }) : null),
         el('td', {}, el('span', { class: 'status-pill ' + cls }, el('i'), el('span', { text: label })),
-          j.error ? el('div', { class: 'note error-text', text: j.error }) : null),
-        el('td', { text: j.days_kept ? fmt.plural(j.days_kept, 'day') + ', ' + fmt.range(j.kept_from, j.kept_to) : j.first_day ? fmt.range(j.first_day, j.last_day) + progress : '—' }),
+          j.error ? el('div', { class: 'note error-text', text: j.error }) : null, again),
+        el('td', {}, j.days_kept ? fmt.plural(j.days_kept, 'day') + ', ' + fmt.range(j.kept_from, j.kept_to) : under && j.first_day ? fmt.range(j.first_day, j.last_day) + progress : '—', waiting),
         el('td', { class: 'note', text: fmt.when(j.created_at) + (j.created_by ? ' · ' + j.created_by : '') }),
         el('td', { class: 'num' }, del)));
     }
-    table.appendChild(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
-      el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody));
-    clearTimeout(timer);
+    table.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
+      el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody)));
+    stop();
     if (info.jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
       table.appendChild(el('p', { class: 'note', text: 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));
-      timer = setTimeout(async () => {
-        if (!document.body.contains(table)) return;
-        try { info = await ctx.rawApi('history', { site: p.id }); draw(); } catch (e) { /* next time */ }
-      }, 15000);
+      stop = poll(table, 15000, async () => { info = await ctx.rawApi('history', { site: p.id }); draw(); });
     }
   };
   draw();

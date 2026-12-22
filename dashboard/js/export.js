@@ -7,12 +7,15 @@ import { filterText } from './filters.js';
 import { dialog, downloadUrl, segmented, spinner } from './ui.js';
 
 let reports = [];
-// Views announce the reports they show: {label, endpoint: 'breakdown'|'overview'|'goals', params, rows?}
-export function registerReport(report) {
+let page = null; // the context of the page shown
+// Views announce the reports they show: {label, endpoint: 'breakdown'|'overview'|'goals', params, rows?}, with the
+// context they were given. One that arrives after its page was left, or its period changed, is not on screen: ignored.
+export function registerReport(ctx, report) {
+  if (ctx !== page) return;
   reports = reports.filter((r) => r.label !== report.label);
   reports.push(report);
 }
-export function clearReports() { reports = []; }
+export function clearReports(ctx) { reports = []; page = ctx; }
 
 const FORMATS = [
   { id: 'xlsx', label: 'Excel', hint: '.xlsx, with a sheet describing the export' },

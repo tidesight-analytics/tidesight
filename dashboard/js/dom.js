@@ -26,6 +26,17 @@ export function s(tag, attrs = {}) {
   return node;
 }
 
+// The answer to a request whose result `node` shows: `const res = await newest(node, api(…))`. When the node has asked for
+// something else meanwhile, a late answer (or error) is dropped: the promise never settles, so nothing after `await` runs.
+const asked = new WeakMap();
+export function newest(node, promise) {
+  const mine = {};
+  asked.set(node, mine);
+  return new Promise((resolve, reject) => {
+    promise.then((v) => { if (asked.get(node) === mine) resolve(v); }, (e) => { if (asked.get(node) === mine) reject(e); });
+  });
+}
+
 export function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }

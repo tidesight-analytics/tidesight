@@ -370,6 +370,22 @@ def derived_path(data_dir: str) -> str:
     return os.path.join(data_dir, "derived.db")
 
 
+# A rebuild is made beside derived.db, then takes its place. REBUILD_FILE says how far it is, for people: what a
+# rebuild that was stopped goes on from is the watermark of its own database.
+NEXT_SUFFIX = ".next"
+REBUILD_FILE = "rebuild.json"
+
+
+def drop_next(derived_file: str) -> None:
+    """Forget a rebuild that is over, or that must not be gone on with (the job lock held)."""
+    paths = [derived_file + NEXT_SUFFIX + suffix for suffix in ("", "-wal", "-shm", "-journal")]
+    for path in paths + [os.path.join(os.path.dirname(derived_file), REBUILD_FILE)]:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def open_derived(path: str, journal_mode: str = "wal", busy_timeout_ms: int = 30000) -> sqlite3.Connection:
     conn = connect(path, journal_mode=journal_mode, synchronous="normal", busy_timeout_ms=busy_timeout_ms)
     migrate(conn, DERIVED_MIGRATIONS)
@@ -401,6 +417,10 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+class JobRunning(RuntimeError):
+    """Another run holds the lock: it is doing the job."""
 
 
 class JobLock:
@@ -444,7 +464,7 @@ class JobLock:
 
     def __enter__(self) -> "JobLock":
         if not self.acquire():
-            raise RuntimeError("another Tidesight job is running (lock: %s)" % self.path)
+            raise JobRunning("another Tidesight job is running (lock: %s)" % self.path)
         return self
 
     def __exit__(self, *exc: Any) -> None:

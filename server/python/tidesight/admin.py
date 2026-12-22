@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import re
 import secrets
@@ -25,6 +26,8 @@ from .config import (FEATURE_DEFAULTS, PRIVACY_DEFAULTS, Config, ConfigError, Co
                      normalize_origin)
 from .query import ApiError, parse_filters
 from .webdb import WebDB
+
+log = logging.getLogger("tidesight.admin")
 
 MAX_BODY = 64 * 1024
 MAX_SEGMENTS = 200      # per property, and for every property together
@@ -334,8 +337,7 @@ class Admin:
     def cancel_update(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
         from . import updates
         self._require_update_admin()
-        req = updates.state(self.cfg)["request"]
-        if req and req.get("started_at"):
+        if updates.phase(self.cfg) == "installing":
             raise ApiError(409, "the update is being installed: it can no longer be withdrawn")
         updates.cancel(self.cfg)
         return updates.state(self.cfg)
@@ -593,9 +595,9 @@ class Admin:
         wanted = body.get("id")
         if wanted is not None and (not isinstance(wanted, str) or not properties.ID_RE.match(wanted)):
             raise ApiError(400, "a property id has 1 to 63 lower-case letters, digits and dashes")
-        pending = {p["site_id"] for p in self.web.purges()}
 
         def add(tables: Dict[str, Dict[str, Any]]) -> str:
+            pending = {p["site_id"] for p in self.web.purges()}  # under the lock: a deletion may be under way
             taken = set(self.cfg.sites) | set(tables) | pending
             if wanted:
                 if wanted in taken:
@@ -642,13 +644,31 @@ class Admin:
             raise ApiError(400, "confirm with the property id")
         delete_data = bool(body.get("delete_data"))
 
-        def remove(tables: Dict[str, Dict[str, Any]]) -> None:
-            tables.pop(site.id, None)
+        queued = {"purge": False}
 
-        self._save(remove)
-        if delete_data:
-            self.web.add_purge(site.id, self.user)
+        def remove(tables: Dict[str, Dict[str, Any]]) -> None:
+            # The deletion of the data is queued before the property goes, under the same lock: cut short between the
+            # two, the property is still there to delete again, and its data is never left behind without a request.
+            tables.pop(site.id, None)
+            if delete_data:
+                self.web.add_purge(site.id, self.user)
+                queued["purge"] = True
+
+        try:
+            self._save(remove)
+        except sqlite3.Error as exc:
+            raise ApiError(503, "the deletion could not be noted (%s): nothing was deleted, try again" % exc)
+        except ApiError:
+            if queued["purge"]:  # the property stays: so does its data
+                self._withdraw_purge(site.id)
+            raise
         return {"deleted": site.id, "data": "scheduled for deletion" if delete_data else "kept"}
+
+    def _withdraw_purge(self, site_id: str) -> None:
+        try:
+            self.web.purge_done(site_id)
+        except sqlite3.Error:  # the next cron run drops it: the property is still configured
+            log.exception("a deletion could not be withdrawn")
 
     def _save(self, change: Any) -> Any:
         try:

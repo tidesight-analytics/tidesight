@@ -2,40 +2,7 @@
 // exports, goals, search engines, paths, properties, the command palette, signing in, the first account, people, updates, and the public page. No test may
 // leave an error in the page.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { expect, test as base } from '@playwright/test';
-
-const PORT = Number(process.env.TIDESIGHT_TEST_PORT || 8795);
-const at = (n, path = '/dashboard/') => 'http://127.0.0.1:' + (PORT + n) + path;
-const OPEN = at(0);
-const AUTH = at(1);
-const FRESH = at(2); // no user yet (test/dashboard/serve.py)
-const DEMO = at(3); // [dashboard] demo: read-only, open to anyone
-const SETUP_CODE = fileURLToPath(new URL('./.data/' + PORT + '/setup/data/setup-code.txt', import.meta.url));
-const DATA_DIR = fileURLToPath(new URL('./.data/' + PORT + '/data/', import.meta.url)); // the data of 8795 and 8796
-
-const test = base.extend({
-  errors: [async ({ page }, use) => {
-    const errors = [];
-    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-    page.on('console', (m) => { if (m.type() === 'error' && !/status of 401/.test(m.text())) errors.push(m.text()); });
-    await use(errors);
-    expect(errors, 'errors in the page').toEqual([]);
-  }, { auto: true }],
-});
-
-// The previous view stays on screen until the next one is ready (main.js, render): mark it, then wait for its
-// replacement, so that nothing is read or clicked in the view being left.
-async function open(page, hash = '#/overview') {
-  await page.evaluate((url) => {
-    const grid = document.querySelector('#view > .grid');
-    if (grid && location.href !== url) grid.dataset.stale = '1';
-  }, OPEN + hash).catch(() => {});
-  await page.goto(OPEN + hash);
-  await expect(page.locator('#view > .grid:not([data-stale])')).toBeVisible();
-  await page.waitForLoadState('networkidle');
-}
-const hashParams = (page) => new URLSearchParams(new URL(page.url()).hash.split('?')[1] || '');
+import { at, AUTH, DATA_DIR, DEMO, expect, FRESH, hashParams, open, OPEN, SETUP_CODE, test } from './helpers.mjs';
 
 test('the overview shows KPIs, the trend and breakdowns', async ({ page }) => {
   await open(page);
@@ -589,9 +556,20 @@ test('admins see a newer release, and its installation', async ({ page }) => {
     await expect(card.getByRole('button', { name: 'Update to 99.0.0' })).toBeDisabled(); // the tests run from a git checkout
     await expect(card).toContainText('git pull');
     writeFileSync(DATA_DIR + 'update-request.json', JSON.stringify({ version: '99.0.0', requested_by: 'admin', requested_at: Date.now() - 60000, started_at: Date.now() - 5000 }));
+    await page.reload(); // no process holds the update lock: the one that started it was stopped
+    await expect(card).toContainText('The installation of Tidesight 99.0.0 was stopped before its end');
+    await expect(card.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    await page.route('**/api/update', async (r) => { // as while a process is installing it
+      const doc = await (await r.fetch()).json();
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...doc, state: 'installing' }) });
+    });
     await page.reload();
     await expect(card).toContainText('Installing Tidesight 99.0.0');
-    await expect(card.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: /Cancel|Withdraw|Try again/ })).toHaveCount(0);
+    await page.unroute('**/api/update');
+    await page.reload();
+    await card.getByRole('button', { name: 'Withdraw' }).click();
+    await expect(card).toContainText('Tidesight 99.0.0 is available');
   } finally {
     rmSync(DATA_DIR + 'update.json', { force: true });
     rmSync(DATA_DIR + 'update-request.json', { force: true });

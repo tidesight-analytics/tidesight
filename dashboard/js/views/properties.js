@@ -4,9 +4,9 @@ import { send } from '../api.js';
 import { card, el, icon, sparkline } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
-import { refreshSites } from '../main.js';
+import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, state } from '../state.js';
-import { dialog, field, menu, toast } from '../ui.js';
+import { dialog, field, menu, poll, toast } from '../ui.js';
 import { confirmDelete, snippetBlock } from './property.js';
 
 export async function render(root, ctx) {
@@ -131,7 +131,6 @@ const PRESETS = [
 function addWizard(ctx, listing, { id: presetId } = {}) {
   let step = 1;
   let created = null;
-  let poll = null;
   const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { return 'UTC'; } })();
   const domain = el('input', { class: 'input wide', placeholder: 'example.com', autocomplete: 'off', spellcheck: 'false', autofocus: true,
     'aria-describedby': 'domain-help' });
@@ -175,11 +174,10 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
   const steps = el('ol', { class: 'wizard-steps' });
   const back = el('button', { type: 'button', class: 'btn', text: 'Back' });
   const next = el('button', { type: 'button', class: 'btn primary', text: 'Continue' });
+  // The new property in the picker and in the list behind; if that fails, the next look at the list shows it.
+  const showCreated = () => refreshSites().then(() => { if (ctx.current()) ctx.go('properties', {}, true); else redrawHead(); }).catch(() => {});
   const d = dialog({ title: 'Add a property', width: 720, body: el('div', {}, steps, body), actions: [back, next],
-    onClose: () => {
-      clearInterval(poll);
-      if (created) refreshSites().then(() => { if (location.hash.startsWith('#/properties')) ctx.go('properties', {}, true); });
-    } });
+    onClose: () => { if (created) showCreated(); } });
 
   const origins = () => {
     const dm = cleanDomain(domain.value);
@@ -215,7 +213,6 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
         if (p && p.last_hit) {
           status.className = 'wait-box ok';
           status.append(icon('check'), el('div', {}, el('b', { text: 'Data is arriving.' }), el('div', { class: 'note', text: 'First hit received ' + fmt.ago(p.last_hit) + '. Reports fill in as the enrichment job runs (every few minutes).' })));
-          clearInterval(poll);
         } else {
           status.className = 'wait-box';
           status.append(el('span', { class: 'pulse' }), el('div', {}, el('b', { text: 'Waiting for the first visit…' }),
@@ -225,9 +222,8 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       setWaiting(created);
       body.append(el('p', {}, 'Paste this tag into the ', el('code', { text: '<head>' }), ' of every page of ', el('b', { text: created.label }), ':'),
         snippetBlock(created, state.me && state.me.public_url), status);
-      poll = setInterval(async () => {
-        try { const p = await ctx.rawApi('property', { site: created.id }); setWaiting(p); } catch (e) { /* keep waiting */ }
-      }, 4000);
+      const id = created.id;
+      poll(status, 4000, async () => { const p = await ctx.rawApi('property', { site: id }); setWaiting(p); return !p.last_hit; });
       next.textContent = 'Open its reports';
     }
   };
@@ -244,21 +240,25 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       try {
         created = await send('POST', 'properties', { domains: origins(), name: name.value.trim() || undefined, timezone: zone.value,
           preset, id: idIn.value.trim() || undefined });
-        toast('Property created', { kind: 'success' });
-        await refreshSites();
-        step = 3;
-        drawStep();
       } catch (e) {
         err.textContent = e.message;
         err.hidden = false;
         if (e.status === 409 || /domain|id/i.test(e.message)) { step = 1; drawStep(); err.textContent = e.message; err.hidden = false; }
-      } finally {
         next.disabled = false;
+        return;
       }
+      // Created: whatever fails from here on, asking again would create a second one.
+      toast('Property created', { kind: 'success' });
+      if (!d.el.isConnected) { showCreated(); return; } // the dialog was closed meanwhile
+      await refreshSites().catch(() => {});
+      next.disabled = false;
+      step = 3;
+      drawStep();
     } else {
-      clearInterval(poll);
       const id = created.id;
+      if (!state.sites.some((s) => s.id === id)) await refreshSites().catch(() => {}); // it could not be a moment ago
       created = null;
+      if (!d.el.isConnected) return; // left meanwhile
       d.close();
       go('overview', { site: id, filters: null, goal: null });
     }

@@ -1,5 +1,6 @@
 // Funnels: ordered steps (pages or events, * wildcards) completed within one visit.
 import { card, cssVar, el, table } from '../charts.js';
+import { newest } from '../dom.js';
 import * as fmt from '../fmt.js';
 
 const storeKey = (site) => 'ts_dash_funnel_' + site;
@@ -44,7 +45,7 @@ export async function render(root, ctx) {
   const draw = async () => {
     result.root.classList.add('loading');
     try {
-      const res = await ctx.api('funnel', { steps: JSON.stringify(steps.filter((s) => s.value)) });
+      const res = await newest(result.body, ctx.api('funnel', { steps: JSON.stringify(steps.filter((s) => s.value)) }));
       result.body.replaceChildren();
       const first = res.steps.length ? res.steps[0].sessions : 0;
       const n = res.steps.length;

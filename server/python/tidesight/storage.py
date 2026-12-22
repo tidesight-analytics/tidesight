@@ -924,7 +924,8 @@ def _read_complete_lines(path: str, offset: int, max_bytes: int) -> Tuple[List[b
 def load_spool(data_dir: str, journal_mode: str = "wal", synchronous: str = "normal",
                busy_timeout_ms: int = 10000, batch_bytes: int = 4 * 1024 * 1024,
                delete_after_days: int = 2, now_ms: Optional[int] = None) -> Dict[str, int]:
-    """Import spool files into SQLite. Idempotent: progress is committed with the rows."""
+    """Import spool files into SQLite. Idempotent: progress is committed with the rows, and checked again before they
+    are written, so that two imports at once (cron, and `jobs.py load-spool` by hand) never load a line twice."""
     store = SQLiteStore(data_dir, journal_mode, synchronous, busy_timeout_ms)
     root = os.path.join(data_dir, "spool")
     stats = {"requests": 0, "chunks": 0, "counters": 0, "corrupt": 0, "files_done": 0, "files_deleted": 0}
@@ -935,24 +936,31 @@ def load_spool(data_dir: str, journal_mode: str = "wal", synchronous: str = "nor
         for path in _spool_files(root, stream):
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             day = rel.split("/")[1]
-            row = conn.execute("SELECT offset, done FROM spool_progress WHERE path = ?", (rel,)).fetchone()
-            offset, done = (row[0], row[1]) if row else (0, 0)
+            offset, done = _spool_progress(conn, rel)
             if not done:
                 while True:
-                    lines, new_offset = _read_complete_lines(path, offset, batch_bytes)
+                    try:
+                        lines, new_offset = _read_complete_lines(path, offset, batch_bytes)
+                    except FileNotFoundError:  # another import finished it and deleted it meanwhile
+                        lines = []
                     if not lines:
                         break
                     conn.execute("BEGIN IMMEDIATE")
                     try:
-                        for raw in lines:
-                            _load_line(conn, store, stream, raw, stats)
-                        conn.execute("INSERT OR REPLACE INTO spool_progress(path, offset, done) VALUES (?, ?, 0)",
-                                     (rel, new_offset))
+                        reached, _done = _spool_progress(conn, rel)
+                        if reached == offset:
+                            for raw in lines:
+                                _load_line(conn, store, stream, raw, stats)
+                            conn.execute("INSERT OR REPLACE INTO spool_progress(path, offset, done) VALUES (?, ?, 0)",
+                                         (rel, new_offset))
+                            reached = new_offset
                         conn.execute("COMMIT")
                     except BaseException:
                         conn.execute("ROLLBACK")
                         raise
-                    offset = new_offset
+                    offset = reached  # where another import got to, if it was here first
+                if not os.path.exists(path):
+                    continue
                 if day < yesterday and offset >= os.path.getsize(path):
                     conn.execute("INSERT OR REPLACE INTO spool_progress(path, offset, done) VALUES (?, ?, 1)",
                                  (rel, offset))
@@ -970,6 +978,12 @@ def load_spool(data_dir: str, journal_mode: str = "wal", synchronous: str = "nor
                     pass
     store.close()
     return stats
+
+
+def _spool_progress(conn: sqlite3.Connection, rel: str) -> Tuple[int, int]:
+    """How far a spool file was imported: (offset, whether it is finished)."""
+    row = conn.execute("SELECT offset, done FROM spool_progress WHERE path = ?", (rel,)).fetchone()
+    return (row[0], row[1]) if row else (0, 0)
 
 
 def _load_line(conn: sqlite3.Connection, store: SQLiteStore, stream: str, raw: bytes,

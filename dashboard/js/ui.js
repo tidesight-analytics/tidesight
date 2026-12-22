@@ -81,9 +81,10 @@ const openDialogs = [];
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && openDialogs.length && !current) { openDialogs[openDialogs.length - 1].close(); e.preventDefault(); }
 });
-// Navigating away closes what is open (the browser's Back button included).
+// Navigating away closes what is open (the browser's Back button included). `onClose` is told so ('navigation'): it must
+// not navigate in turn.
 export function closeDialogs() {
-  while (openDialogs.length) openDialogs[openDialogs.length - 1].close();
+  while (openDialogs.length) openDialogs[openDialogs.length - 1].close('navigation');
 }
 export function dialog({ title, body, actions = [], width = 560, className = '', onClose, subtitle } = {}) {
   closePopover();
@@ -104,12 +105,12 @@ export function dialog({ title, body, actions = [], width = 560, className = '',
   const previous = document.activeElement;
   const handle = {
     el: box, body: content, foot,
-    close() {
+    close(reason) {
       back.remove();
       const i = openDialogs.indexOf(handle);
       if (i >= 0) openDialogs.splice(i, 1);
       if (!openDialogs.length) document.body.classList.remove('modal-open');
-      onClose && onClose();
+      onClose && onClose(reason);
       if (previous && previous.focus) previous.focus();
     },
   };
@@ -128,12 +129,12 @@ export function dialog({ title, body, actions = [], width = 560, className = '',
 }
 
 // Ask before something destructive; `confirmText` must be typed when given.
-export function confirm({ title, message, confirmLabel = 'Confirm', danger = false, confirmText, extra } = {}) {
+export function confirm({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, confirmText, extra } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const input = confirmText ? el('input', { class: 'input wide mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Type ' + confirmText + ' to confirm' }) : null;
     const ok = el('button', { type: 'button', class: 'btn ' + (danger ? 'danger' : 'primary'), text: confirmLabel, disabled: confirmText ? true : null });
-    const cancel = el('button', { type: 'button', class: 'btn', text: 'Cancel' });
+    const cancel = el('button', { type: 'button', class: 'btn', text: cancelLabel });
     const body = el('div', { class: 'stack' }, typeof message === 'string' ? el('p', { text: message }) : message, extra || null,
       input ? el('label', { class: 'field' }, el('span', {}, 'Type ', el('code', { text: confirmText }), ' to confirm'), input) : null);
     const d = dialog({ title, body, actions: [cancel, ok], width: 480, onClose: () => { if (!done) resolve(false); } });
@@ -255,9 +256,18 @@ export function toggle(checked, onChange, { label, id, disabled } = {}) {
   return el('label', { class: 'switch-row' }, input, el('span', { text: label }));
 }
 
+// A control with its label and help. Only a plain input, list or text area goes inside a <label>: a click anywhere in a
+// <label> presses the first control it holds, so a click on the text around a row of buttons would press the first one.
 export function field(label, control, help, { wide = false } = {}) {
-  return el('label', { class: 'field' + (wide ? ' wide' : '') }, el('span', { class: 'field-label', text: label }), control,
-    help ? el('span', { class: 'field-help', text: help }) : null);
+  const plain = /^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName);
+  const name = el('span', { class: 'field-label', text: label });
+  if (!plain) {
+    const entry = control.querySelector('input:not([type=checkbox]):not([type=radio]), select, textarea');
+    if (entry && !entry.getAttribute('aria-label')) entry.setAttribute('aria-label', label);
+    name.addEventListener('click', () => entry && entry.focus());
+  }
+  return el(plain ? 'label' : 'div', { class: 'field' + (wide ? ' wide' : ''), role: plain ? null : 'group', 'aria-label': plain ? null : label },
+    name, control, help ? el('span', { class: 'field-help', text: help }) : null);
 }
 
 export function spinner() { return el('span', { class: 'spinner', 'aria-hidden': 'true' }); }
@@ -266,6 +276,36 @@ export function debounce(fn, ms = 250) {
   let t = null;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
+
+// Call `fn` every `ms` for as long as `node` is on the page and the page is ready (main.js: not signed out). One timer,
+// never two calls at once; hidden pages wait; a call that fails is made again at the next turn. `fn` ends it by
+// answering false. Returns the function that stops it.
+export function poll(node, ms, fn) {
+  let timer = null;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  const turn = async () => {
+    if (!node.isConnected || document.body.dataset.shell !== 'ready') { timer = null; return; }
+    const mine = timer;
+    let more = true;
+    if (document.visibilityState === 'visible') try { more = (await fn()) !== false; } catch (e) { /* at the next turn */ }
+    if (timer === mine) timer = more ? setTimeout(turn, ms) : null; // not stopped meanwhile
+  };
+  timer = setTimeout(turn, ms);
+  return stop;
+}
+
+// Draw a page again: `draw(into)` makes the new content first, which then replaces what `root` shows. A failure (the
+// promise is rejected) leaves the page as it was, never blank.
+export async function redraw(root, draw) {
+  const fresh = el('div');
+  await draw(fresh);
+  root.replaceChildren(...fresh.childNodes);
+}
+
+// The same after a change that went through: a failure to read the page again is said, not thrown.
+export const redrawAfter = (root, draw) => redraw(root, draw).catch(() => {
+  toast('Done, but this page could not be read again. Reload it to see the change.', { kind: 'error' });
+});
 
 // A list of short texts edited as chips (domains, paths): Enter or comma adds, Backspace removes the last.
 export function tagInput(values, { placeholder = '', validate, normalize, onChange, disabled } = {}) {

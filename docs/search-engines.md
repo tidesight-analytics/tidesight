@@ -82,7 +82,7 @@ searches made there.
   Tidesight's copy is the only one. The **Export** dialog downloads them (*Search engine queries*), and so does
   `jobs.py export --what search`.
 - A property names its Search Console property and its Bing site in its settings (`search_console`, `bing_site`:
-  `docs/configuration.md`). Choosing another one replaces the figures of the previous one.
+  `docs/configuration.md`). Choosing another one replaces the figures of the previous one, once the new one has answered: after a wrong choice, or one without access, choose the right one again and nothing is lost.
 
 ## From the command line
 

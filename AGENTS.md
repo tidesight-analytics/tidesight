@@ -14,6 +14,7 @@ Tidesight is self-hosted web analytics for any number of sites. A small JavaScri
 |---|---|
 | Principles, decision log, trade-offs | `docs/design.md` |
 | Components, data flow, database files | `docs/architecture.md` |
+| What Tidesight is doing (states, where each is kept, what changes it) | "Lifecycles" in `docs/architecture.md`; ask with `jobs.py status` |
 | Installing and using the tracker (commands, markup, CSP) | `docs/tracker.md` |
 | Wire protocol (endpoints, payloads, versioning) | `docs/protocol.md` |
 | Dashboard API (reports, changes, sign-in, files) for the dashboard and scripts | `docs/api.md` |
@@ -57,6 +58,7 @@ server/python/
   tidesight/wsgi.py, auth.py, webdb.py    # web app (dashboard + share pages + collector), sign-in sessions, web.db
   tidesight/admin.py, properties.py       # properties, people, segments, annotations (properties.json is stdlib-only: config loads it)
   tidesight/jobs.py, maintenance.py    # cron CLI: enrich, rollup, backup, privacy-clean, archive, export…
+  tidesight/states.py             # what Tidesight is doing, in one place: the `state` of `jobs.py status` and the API
   tidesight/fcgi.py               # standard-library FastCGI server (mod_fcgid), CGI fallback, code-change restart
   tidesight/users.py              # people (users.json: hashes, roles), the first account's setup code
   tidesight/webcheck.py           # data inside the website's folder: its .htaccess, the outside download check (cron)

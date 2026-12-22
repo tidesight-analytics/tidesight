@@ -8,9 +8,11 @@ system names), and the reports add them for the days before the property's first
 switch leaves no gap and counts nothing twice.
 
 An import is a job: queued by the dashboard (or `jobs.py history`), carried out by `jobs.py cron` within a time
-budget, step by step (each step can run again: it first deletes what it wrote). A job's days replace those of an
-earlier import. Imports run once: when a tool changes its API or its export later, the history already imported
-stays.
+budget, step by step. A step writes its figures and the job's progress in one transaction, in which the job must still
+exist: a deleted import writes nothing more, and a step cut short runs again from its start. The reports show an import
+as it comes in, unless an earlier one has figures for the same days: then its rows wait under other names (staged()),
+and take the earlier ones' place, all at once, when it is complete. One that fails leaves the earlier one as it was.
+Imports run once: when a tool changes its API or its export later, the history already imported stays.
 
 Limits, said in the reports: figures summed over days count a visitor once per day; filters, segments and goals
 cannot apply to imported days (they hold no visits), so a filtered report shows Tidesight's own data only.
@@ -28,7 +30,7 @@ import sqlite3
 import time
 import zipfile
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 from urllib.parse import urlencode, urlsplit
 
 from .config import Config
@@ -49,6 +51,7 @@ MATOMO_FIRST_DAY = "2008-01-01"
 MAX_UPLOAD = 16 * 1024 * 1024    # what the dashboard accepts (FastCGI keeps 16 MB of a body); larger: jobs.py
 MAX_UNZIPPED = 2 * 1024 ** 3     # bytes read out of an export, in all
 MAX_TEXT = 1000
+RETRY_MS = 10 * 60000            # after an error that may pass
 
 HISTORY_MIGRATIONS: List[Tuple[int, List[str]]] = [
     (1, [
@@ -99,6 +102,10 @@ class HistoryError(Exception):
     @property
     def transient(self) -> bool:
         return self.kind in ("rate", "server", "network")
+
+
+class Stopped(Exception):
+    """The import was deleted while it was being carried out: nothing more of it is written."""
 
 
 def _now_ms() -> int:
@@ -254,11 +261,28 @@ def attribution(name: str = "", referrer: str = "", utm_source: str = "", utm_me
 # Writing
 # ---------------------------------------------------------------------------
 
-class Writer:
-    """Daily figures of one job, summed per day, dimension and value, written in one transaction per flush."""
+def _exists(conn: sqlite3.Connection, job_id: int, created_at: int) -> bool:
+    """Whether this very job is still there: the id of a deleted import may be given to the next one."""
+    return conn.execute("SELECT 1 FROM history_jobs WHERE id = ? AND created_at = ?", (job_id, created_at)).fetchone() is not None
 
-    def __init__(self, conn: sqlite3.Connection, site_id: str, job_id: int) -> None:
-        self.conn, self.site_id, self.job_id = conn, site_id, job_id
+
+def _later_days(conn: sqlite3.Connection, site_id: str, job_id: int, start: str, end: str) -> Set[str]:
+    """The days that an import asked for after this one has."""
+    return {r[0] for r in conn.execute("SELECT DISTINCT day FROM imported WHERE site_id = ? AND dim = '' AND day BETWEEN ? "
+                                       "AND ? AND job_id > ?", (site_id, start, end, job_id))}
+
+
+def staged(job_id: int) -> str:
+    """What the dimensions' names start with in the rows of an import that is to replace an earlier one: no report
+    reads them."""
+    return "new%d:" % job_id
+
+
+class Writer:
+    """Daily figures of one job: summed per day, dimension and value, then written a step at a time."""
+
+    def __init__(self, conn: sqlite3.Connection, site_id: str, job_id: int, created_at: int) -> None:
+        self.conn, self.site_id, self.job_id, self.created_at = conn, site_id, job_id, created_at
         self.acc: Dict[Tuple[str, str, str], List[float]] = {}
         self.rows = 0
 
@@ -272,35 +296,32 @@ class Writer:
         for i, v in enumerate((visitors, visits, pageviews, bounces, duration_s)):
             acc[i] += _num(v)
 
-    def clear(self, dims: Sequence[str], start: Optional[str] = None, end: Optional[str] = None) -> None:
-        """What this job wrote for these dimensions (and days): a step that runs again starts clean."""
-        for dim in dims:
-            sql, args = "DELETE FROM imported WHERE job_id = ? AND dim = ?", [self.job_id, dim]
-            if start:
-                sql, args = sql + " AND day BETWEEN ? AND ?", args + [start, end]
-            self.conn.execute(sql, args)
-
-    def flush(self) -> int:
-        if not self.acc:
-            return 0
+    def write(self, dims: Sequence[str], start: str, end: str, progress: Dict[str, Any]) -> None:
+        """What was added, and the job's progress, at once. It is all this job has for these dimensions and days: a step
+        that runs again starts clean. The days a later import has stay as they are."""
+        acc, self.acc = self.acc, {}
+        prefix = staged(self.job_id) if progress.get("staged") else ""
+        args = [self.site_id] + [prefix + dim for dim in dims] + [start, end, self.job_id]
         self.conn.execute("BEGIN IMMEDIATE")
         try:
-            self.conn.executemany(
-                "INSERT INTO imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, duration_s) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(site_id, dim, day, value) DO UPDATE SET "
-                "job_id = excluded.job_id, visitors = visitors + excluded.visitors, visits = visits + excluded.visits, "
-                "pageviews = pageviews + excluded.pageviews, bounces = bounces + excluded.bounces, "
-                "duration_s = duration_s + excluded.duration_s",
-                [(self.site_id, d, dim, v, self.job_id, int(a[0]), int(a[1]), int(a[2]), int(a[3]), a[4])
-                 for (d, dim, v), a in self.acc.items()])
+            if not _exists(self.conn, self.job_id, self.created_at):
+                raise Stopped()
+            self.conn.execute("DELETE FROM imported WHERE site_id = ? AND dim IN (%s) AND day BETWEEN ? AND ? AND job_id <= ?"
+                              % ",".join("?" * len(dims)), args)
+            later = _later_days(self.conn, self.site_id, self.job_id, start, end)
+            rows = [(self.site_id, d, prefix + dim, v, self.job_id, int(a[0]), int(a[1]), int(a[2]), int(a[3]), a[4])
+                    for (d, dim, v), a in acc.items() if start <= d <= end and d not in later]
+            self.conn.executemany("INSERT INTO imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, "
+                                  "duration_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            before = "0" if "" in dims else "rows"  # the day totals come first: the count starts with them
+            self.conn.execute("UPDATE history_jobs SET progress = ?, rows = " + before + " + ?, first_day = ?, last_day = ? "
+                              "WHERE id = ?", (json.dumps(progress), len(rows), progress.get("first"), progress.get("last"),
+                                               self.job_id))
             self.conn.execute("COMMIT")
         except BaseException:
             self.conn.execute("ROLLBACK")
             raise
-        n = len(self.acc)
-        self.rows += n
-        self.acc = {}
-        return n
+        self.rows += len(rows)
 
 
 def _num(v: Any) -> float:
@@ -331,7 +352,8 @@ def create_job(cfg: Config, site_id: str, source: str, params: Dict[str, Any], u
 
 
 def jobs(cfg: Config, site_id: str) -> List[Dict[str, Any]]:
-    """A property's imports, newest first (never their secrets)."""
+    """A property's imports, newest first (never their secrets). `state` is `status`, but `retrying` for an import that
+    waits until `retry_at` after an error."""
     conn = open_readonly(cfg.data_dir)
     if conn is None:
         return []
@@ -343,7 +365,9 @@ def jobs(cfg: Config, site_id: str) -> List[Dict[str, Any]]:
             kept = conn.execute("SELECT MIN(day), MAX(day), COUNT(DISTINCT day) FROM imported WHERE job_id = ? AND dim = ''",
                                 (r["id"],)).fetchone()
             out.append({"id": r["id"], "source": r["source"], "label": SOURCES.get(r["source"], r["source"]),
-                        "status": r["status"], "params": shown, "created_at": r["created_at"],
+                        "status": r["status"],
+                        "state": "retrying" if r["status"] == "running" and r["retry_at"] else r["status"],
+                        "params": shown, "created_at": r["created_at"],
                         "created_by": r["created_by"], "started_at": r["started_at"], "finished_at": r["finished_at"],
                         "first_day": r["first_day"], "last_day": r["last_day"], "rows": r["rows"], "error": r["error"],
                         "retry_at": r["retry_at"], "progress": _loads(r["progress"]),
@@ -354,22 +378,30 @@ def jobs(cfg: Config, site_id: str) -> List[Dict[str, Any]]:
 
 
 def delete_job(cfg: Config, site_id: str, job_id: int) -> bool:
-    """Forget an import: its figures, its uploaded file, the job (a running one stops at its next step)."""
+    """Forget an import: its figures, its uploaded file, the job (one being carried out writes nothing more)."""
     if not os.path.exists(db_path(cfg.data_dir)):
         return False
     conn = open_db(cfg)
     try:
-        row = conn.execute("SELECT params FROM history_jobs WHERE id = ? AND site_id = ?", (job_id, site_id)).fetchone()
-        if row is None:
-            return False
-        conn.execute("BEGIN IMMEDIATE")
-        conn.execute("DELETE FROM imported WHERE job_id = ?", (job_id,))
-        conn.execute("DELETE FROM history_jobs WHERE id = ?", (job_id,))
-        conn.execute("COMMIT")
-        _remove_upload(cfg, _loads(row["params"]))
-        return True
+        return _forget(cfg, conn, "id = ? AND site_id = ?", "job_id = ? AND site_id = ?", [job_id, site_id]) > 0
     finally:
         conn.close()
+
+
+def _forget(cfg: Config, conn: sqlite3.Connection, which: str, figures: str, args: List[Any]) -> int:
+    """Delete imports and their figures in one transaction, then their uploaded files. How many imports there were."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        gone = conn.execute("SELECT params FROM history_jobs WHERE " + which, args).fetchall()
+        conn.execute("DELETE FROM imported WHERE " + figures, args)
+        conn.execute("DELETE FROM history_jobs WHERE " + which, args)
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    for r in gone:
+        _remove_upload(cfg, _loads(r["params"]))
+    return len(gone)
 
 
 def purge_site(cfg: Config, site_id: str, apply: bool) -> Dict[str, int]:
@@ -383,10 +415,7 @@ def purge_site(cfg: Config, site_id: str, apply: bool) -> Dict[str, int]:
             if n:
                 out["history.db:" + table] = n
         if apply:
-            for r in conn.execute("SELECT params FROM history_jobs WHERE site_id = ?", (site_id,)).fetchall():
-                _remove_upload(cfg, _loads(r["params"]))
-            conn.execute("DELETE FROM imported WHERE site_id = ?", (site_id,))
-            conn.execute("DELETE FROM history_jobs WHERE site_id = ?", (site_id,))
+            _forget(cfg, conn, "site_id = ?", "site_id = ?", [site_id])
     finally:
         conn.close()
     return out
@@ -409,6 +438,25 @@ def _loads(raw: Optional[str]) -> Dict[str, Any]:
     return v if isinstance(v, dict) else {}
 
 
+def _tidy(cfg: Config, conn: sqlite3.Connection) -> None:
+    """What a crash may have left behind: the token of an import that is over, and uploaded files no import uses."""
+    used = set()
+    for r in conn.execute("SELECT id, status, params FROM history_jobs WHERE params LIKE '%\"token\"%' OR params LIKE '%\"file\"%'"
+                          ).fetchall():
+        params = _loads(r["params"])
+        if r["status"] in ("done", "failed"):
+            conn.execute("UPDATE history_jobs SET params = ? WHERE id = ?", (json.dumps(_without_secrets(params)), r["id"]))
+        else:
+            used.add(params.get("file"))
+    folder = uploads_dir(cfg.data_dir)
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        try:
+            if name not in used and os.path.getmtime(os.path.join(folder, name)) < time.time() - 3600:  # not one just sent
+                _remove_upload(cfg, {"file": name})
+        except OSError:
+            pass
+
+
 def run(cfg: Config, max_seconds: float = 25.0, job_id: Optional[int] = None) -> Dict[str, Any]:
     """Carry imports forward within a time budget (the rest at the next run)."""
     from .enrich.db import JobLock
@@ -417,6 +465,7 @@ def run(cfg: Config, max_seconds: float = 25.0, job_id: Optional[int] = None) ->
         return {}
     conn = open_db(cfg)
     try:
+        _tidy(cfg, conn)
         sql = "SELECT id FROM history_jobs WHERE status IN ('queued', 'running')"
         args: List[Any] = []
         if job_id is not None:
@@ -443,78 +492,109 @@ def run(cfg: Config, max_seconds: float = 25.0, job_id: Optional[int] = None) ->
         conn.close()
 
 
-def _run_job(cfg: Config, conn: sqlite3.Connection, jid: int, deadline: float) -> Dict[str, Any]:
-    row = conn.execute("SELECT * FROM history_jobs WHERE id = ?", (jid,)).fetchone()
-    if row is None:
-        return {"gone": True}
-    if cfg.site(row["site_id"]) is None:
-        _finish(conn, jid, "failed", "the property no longer exists")
-        return {"error": "the property no longer exists"}
-    params, progress = _loads(row["params"]), _loads(row["progress"])
-    if row["status"] == "queued":
-        conn.execute("UPDATE history_jobs SET status = 'running', started_at = ?, error = NULL WHERE id = ?",
-                     (_now_ms(), jid))
-    job = Job(cfg, conn, dict(row), params, progress, deadline)
+def _property_gone(cfg: Config, site_id: str) -> bool:
+    """Whether the property no longer exists, by the configuration as its files are now: `cfg` may have been read before
+    the property was added. While they cannot be read, the import waits: nothing is failed on a doubt."""
     try:
+        fresh = cfg.reread()
+    except (OSError, ValueError) as exc:
+        raise HistoryError("the configuration cannot be read now: %s" % exc, "server")
+    if fresh.properties_error:
+        raise HistoryError("the configuration cannot be read now: %s" % fresh.properties_error, "server")
+    return fresh.site(site_id) is None
+
+
+def _run_job(cfg: Config, conn: sqlite3.Connection, jid: int, deadline: float) -> Dict[str, Any]:
+    found = conn.execute("SELECT * FROM history_jobs WHERE id = ?", (jid,)).fetchone()
+    if found is None:
+        return {"gone": True}
+    row = dict(found)
+    try:
+        if _property_gone(cfg, row["site_id"]):
+            raise HistoryError("the property no longer exists")
+        conn.execute("UPDATE history_jobs SET status = 'running', started_at = COALESCE(started_at, ?), error = NULL, "
+                     "retry_at = NULL WHERE id = ? AND created_at = ?", (_now_ms(), jid, row["created_at"]))
+        job = Job(cfg, conn, row, _loads(row["params"]), _loads(row["progress"]), deadline)
         done = {"ga4": job.ga4, "plausible": job.plausible, "matomo": job.matomo}[row["source"]]()
+        if done and not _end(cfg, conn, row, "done", None, job.progress):
+            return {"gone": True}
+        return {"rows": job.writer.rows, "done": bool(done)}
+    except Stopped:
+        _remove_upload(cfg, _loads(row["params"]))  # it was open when the import was deleted: some systems keep it then
+        return {"gone": True}
     except HistoryError as exc:
-        job.save()
         if exc.transient:
-            conn.execute("UPDATE history_jobs SET error = ?, retry_at = ? WHERE id = ?",
-                         (str(exc), _now_ms() + 10 * 60000, jid))
+            conn.execute("UPDATE history_jobs SET status = 'running', error = ?, retry_at = ? WHERE id = ? AND created_at = ?",
+                         (str(exc), _now_ms() + RETRY_MS, jid, row["created_at"]))
         else:
-            _finish(conn, jid, "failed", str(exc))
-            _forget_secrets(cfg, conn, jid, params)
+            _end(cfg, conn, row, "failed", str(exc))
         return {"error": str(exc)}
-    except Exception as exc:  # a file or an answer nobody expected: the job fails, cron goes on
+    except sqlite3.OperationalError:  # locked, a full disk: nothing was written, and the next run goes on
+        raise
+    except Exception as exc:  # a file or an answer nobody expected: the import fails, cron goes on
         log.exception("history import %s failed", jid)
-        job.save()
-        _finish(conn, jid, "failed", "unexpected error: %s" % exc)
-        _forget_secrets(cfg, conn, jid, params)
+        _end(cfg, conn, row, "failed", "unexpected error: %s" % exc)
         return {"error": str(exc)}
-    job.save()
-    if done:
-        _finish(conn, jid, "done", None)
-        _forget_secrets(cfg, conn, jid, params)
-    return {"rows": job.writer.rows, "done": bool(done)}
 
 
-def _finish(conn: sqlite3.Connection, jid: int, status: str, error: Optional[str]) -> None:
-    conn.execute("UPDATE history_jobs SET status = ?, finished_at = ?, error = ?, retry_at = NULL WHERE id = ?",
-                 (status, _now_ms(), error, jid))
+def _replace_earlier(conn: sqlite3.Connection, site_id: str, job_id: int, first: str, last: str) -> None:
+    """A complete import: earlier ones leave its days, and the rows that waited get their names, but for the days a later
+    import has."""
+    conn.execute("DELETE FROM imported WHERE site_id = ? AND job_id < ? AND day BETWEEN ? AND ?", (site_id, job_id, first, last))
+    prefix = staged(job_id)
+    later = _later_days(conn, site_id, job_id, first, last)
+    conn.executemany("DELETE FROM imported WHERE job_id = ? AND dim LIKE ? AND day = ?", [(job_id, prefix + "%", d) for d in sorted(later)])
+    conn.execute("UPDATE imported SET dim = SUBSTR(dim, ?) WHERE job_id = ? AND dim LIKE ?", (len(prefix) + 1, job_id, prefix + "%"))
 
 
-def _forget_secrets(cfg: Config, conn: sqlite3.Connection, jid: int, params: Dict[str, Any]) -> None:
-    """A finished import keeps no token, and no uploaded file."""
+def _without_secrets(params: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in params.items() if k not in ("token", "file")}
+
+
+def _end(cfg: Config, conn: sqlite3.Connection, row: Dict[str, Any], status: str, error: Optional[str],
+         progress: Optional[Dict[str, Any]] = None) -> bool:
+    """The import is over: its outcome, and neither its token nor its file's name kept, in one write; then its uploaded
+    file goes. `progress`, when it ended well: its figures take the place of what earlier imports have for its days.
+    False when the import was deleted meanwhile."""
+    params = _loads(row["params"])
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        there = _exists(conn, row["id"], row["created_at"])
+        if there:
+            if progress:
+                _replace_earlier(conn, row["site_id"], row["id"], progress["first"], progress["last"])
+            conn.execute("DELETE FROM imported WHERE job_id = ? AND dim LIKE ?", (row["id"], staged(row["id"]) + "%"))
+            conn.execute("UPDATE history_jobs SET status = ?, finished_at = ?, error = ?, retry_at = NULL, params = ? WHERE id = ?",
+                         (status, _now_ms(), error, json.dumps(_without_secrets(params)), row["id"]))
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
     _remove_upload(cfg, params)
-    kept = {k: v for k, v in params.items() if k not in ("token", "file")}
-    conn.execute("UPDATE history_jobs SET params = ? WHERE id = ?", (json.dumps(kept), jid))
+    return there
 
 
 class Job:
-    """One import being carried out: its steps, its progress (saved after each step), its writer."""
+    """One import being carried out: its steps, its progress (written with each step's figures), its writer."""
 
     def __init__(self, cfg: Config, conn: sqlite3.Connection, row: Dict[str, Any], params: Dict[str, Any],
                  progress: Dict[str, Any], deadline: float) -> None:
         self.cfg, self.conn, self.row, self.params, self.progress, self.deadline = cfg, conn, row, params, progress, deadline
         self.id, self.site_id = row["id"], row["site_id"]
-        self.writer = Writer(conn, self.site_id, self.id)
+        self.writer = Writer(conn, self.site_id, self.id, row["created_at"])
 
-    def save(self) -> None:
-        self.writer.flush()
-        self.conn.execute("UPDATE history_jobs SET progress = ?, rows = rows + ?, first_day = ?, last_day = ? WHERE id = ?",
-                          (json.dumps(self.progress), self.writer.rows, self.progress.get("first"),
-                           self.progress.get("last"), self.id))
-        self.writer.rows = 0
+    def begin(self, first: str, last: str) -> None:
+        """The days this import covers are known: its progress starts."""
+        self.progress = {"first": first, "last": last, "done": []}
+        if self.conn.execute("SELECT 1 FROM imported WHERE site_id = ? AND dim = '' AND day BETWEEN ? AND ? AND job_id < ? LIMIT 1",
+                             (self.site_id, first, last, self.id)).fetchone():
+            self.progress["staged"] = True
+
+    def write(self, dims: Sequence[str], start: str, end: str) -> None:
+        self.writer.write(dims, start, end, self.progress)
 
     def out_of_time(self) -> bool:
         return time.monotonic() > self.deadline
-
-    def claim_days(self, first: str, last: str) -> None:
-        """This import's days replace those of earlier imports of the property."""
-        self.progress.update(first=first, last=last)
-        self.conn.execute("DELETE FROM imported WHERE site_id = ? AND job_id != ? AND day BETWEEN ? AND ?",
-                          (self.site_id, self.id, first, last))
 
     def range(self, first_default: str) -> Tuple[str, str]:
         start = self.params.get("from") or first_default
@@ -553,12 +633,10 @@ class Job:
             days = sorted(r[0] for r in rows if _num(r[2]) > 0 or _num(r[3]) > 0)
             if not days:
                 raise HistoryError("Google Analytics has no visits for this property between %s and %s" % (start, end))
-            self.writer.clear([""])
-            self.claim_days(days[0], days[-1])
             for d, users, sessions, views, engaged, avg in rows:
                 self.writer.add(d, "", "", users, sessions, views, _num(sessions) - _num(engaged), _num(avg) * _num(sessions))
-            self.progress["done"] = []
-            self.save()
+            self.begin(days[0], days[-1])
+            self.write([""], days[0], days[-1])
         for step, dims, metrics in self.GA4_STEPS:
             if step in self.progress["done"]:
                 continue
@@ -568,15 +646,19 @@ class Job:
                 key = "%s:%s" % (step, start)
                 if key in self.progress["done"]:
                     continue
-                written = ["source", "medium", "campaign", "referrer"] if step == "source" else [step]
-                self.writer.clear(written, start, end)
                 for r in _ga4_rows(client, prop, start, end, dims, metrics):
                     self._ga4_add(step, r)
-                self.progress["done"].append(key)
-                self.save()
-            self.progress["done"] = [k for k in self.progress["done"] if not k.startswith(step + ":")] + [step]
-            self.save()
+                self._step_done(step, key, end)
+                self.write(["source", "medium", "campaign", "referrer"] if step == "source" else [step], start, end)
         return True
+
+    def _step_done(self, step: str, key: str, end: str) -> None:
+        """Note a part of a step as done ("page:2025-01-01"), or the step when it was the last one ("page")."""
+        done = self.progress["done"]
+        if end == self.progress["last"]:
+            done = [k for k in done if not k.startswith(step + ":")]
+            key = step
+        self.progress["done"] = done + [key]
 
     def _ga4_add(self, step: str, r: Sequence[str]) -> None:
         d = r[0]
@@ -619,17 +701,15 @@ class Job:
                 raise HistoryError("the export has no day between %s and %s (Tidesight's own data starts after)"
                                    % (start, end))
             first, last = within[0], within[-1]
-            self.writer.clear([""] + list(DIMS))
-            self.claim_days(first, last)
-            for table, fn in _PLAUSIBLE.items():
+            self.begin(first, last)  # from its start each time: the file is at hand
+            for table, (dims, fn) in _PLAUSIBLE.items():
                 if table not in tables:
                     continue
                 for row in _csv_rows(z, tables[table], budget):
                     d = row.get("date", "")
                     if first <= d <= last:
                         fn(self.writer, d, row)
-                if len(self.writer.acc) > 200000:
-                    self.writer.flush()
+                self.write(dims, first, last)
         return True
 
     # -- Matomo -----------------------------------------------------------------------------------------------
@@ -644,15 +724,13 @@ class Job:
             days = sorted(d for d, v in visits.items() if isinstance(v, dict) and _num(v.get("nb_visits")) > 0)
             if not days:
                 raise HistoryError("Matomo has no visits for this site between %s and %s" % (start, end))
-            self.writer.clear([""])
-            self.claim_days(days[0], days[-1])
             for d in days:
                 v = visits[d]
                 a = actions.get(d) if isinstance(actions.get(d), dict) else {}
                 self.writer.add(d, "", "", v.get("nb_uniq_visitors") or v.get("nb_visits"), v.get("nb_visits"),
                                 a.get("nb_pageviews", v.get("nb_actions")), v.get("bounce_count"), v.get("sum_visit_length"))
-            self.progress["done"] = []
-            self.save()
+            self.begin(days[0], days[-1])
+            self.write([""], days[0], days[-1])
         for step, method, written in MATOMO_STEPS:
             if step in self.progress["done"]:
                 continue
@@ -662,16 +740,13 @@ class Job:
                 key = "%s:%s" % (step, start)
                 if key in self.progress["done"]:
                     continue
-                self.writer.clear(written, start, end)
                 extra = {"flat": "1"} if method.startswith("Actions.") else {}
                 for d, rows in api.call(method, start, end, **extra).items():
                     for r in rows if isinstance(rows, list) else []:
                         if isinstance(r, dict):
                             _matomo_add(self.writer, step, d, r)
-                self.progress["done"].append(key)
-                self.save()
-            self.progress["done"] = [k for k in self.progress["done"] if not k.startswith(step + ":")] + [step]
-            self.save()
+                self._step_done(step, key, end)
+                self.write(written, start, end)
         return True
 
 
@@ -804,11 +879,14 @@ def _p_dim(dim: str, column: str) -> Callable[[Writer, str, Dict[str, str]], Non
     return add
 
 
-_PLAUSIBLE: Dict[str, Callable[[Writer, str, Dict[str, str]], None]] = {
-    "imported_visitors": _p_visitors, "imported_sources": _p_sources, "imported_pages": _p_pages,
-    "imported_entry_pages": _p_entry, "imported_exit_pages": _p_exit,
-    "imported_locations": _p_dim("country", "country"), "imported_devices": _p_dim("device", "device"),
-    "imported_browsers": _p_dim("browser", "browser"), "imported_operating_systems": _p_dim("os", "operating_system"),
+_PLAUSIBLE: Dict[str, Tuple[List[str], Callable[[Writer, str, Dict[str, str]], None]]] = {  # table: what it writes, how
+    "imported_visitors": ([""], _p_visitors),
+    "imported_sources": (["source", "medium", "campaign", "channel", "referrer"], _p_sources),
+    "imported_pages": (["page"], _p_pages), "imported_entry_pages": (["entry"], _p_entry),
+    "imported_exit_pages": (["exit"], _p_exit), "imported_locations": (["country"], _p_dim("country", "country")),
+    "imported_devices": (["device"], _p_dim("device", "device")),
+    "imported_browsers": (["browser"], _p_dim("browser", "browser")),
+    "imported_operating_systems": (["os"], _p_dim("os", "operating_system")),
 }
 
 

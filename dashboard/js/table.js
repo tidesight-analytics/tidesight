@@ -118,7 +118,7 @@ export function reportTable(container, ctx, opts) {
       if (mine !== token) return;
       data = res;
       render();
-      registerReport({ label: (opts.title ? opts.title + ': ' : '') + (DIM_LABEL[st.dim] || st.dim) + (st.dim2 ? ' × ' + DIM_LABEL[st.dim2] : ''),
+      registerReport(ctx, { label: (opts.title ? opts.title + ': ' : '') + (DIM_LABEL[st.dim] || st.dim) + (st.dim2 ? ' × ' + DIM_LABEL[st.dim2] : ''),
         endpoint: 'breakdown', description: fmt.plural(res.total_rows, 'row') + (st.q ? ' matching “' + st.q + '”' : '') + ', sorted as on screen',
         params: ctx.query({ dim: st.dim, dim2: st.dim2, sort: st.sort, dir: st.dir, q: st.q || null, goal: ctx.goal }) });
       if (opts.onData) opts.onData(res, { ...st });

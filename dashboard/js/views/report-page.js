@@ -27,21 +27,18 @@ export function reportPage(root, ctx, { tabs, chart = true, title, emptyHint, ta
     chartCard.body.append(el('div', { class: 'chart-box' }), el('p', { class: 'note chart-note' }));
     root.appendChild(chartCard.root);
   }
-  let chartToken = 0;
   const drawChart = async () => {
     if (!chartCard) return;
-    const mine = ++chartToken;
     const box = chartCard.body.firstChild;
     const note = chartCard.body.lastChild;
     try {
       const res = await trendChart(box, ctx, { metricKey: chartMetric, plotted, dim, interval: p.get('interval') || undefined, height: 220 });
-      if (mine !== chartToken) return;
       const imported = importedNote(res && res.imported);
       note.textContent = (plotted.length
         ? (explicit ? 'The rows you ticked in the table.' : 'The top ' + plotted.length + ' rows of the table: tick rows to choose others.')
         : 'All rows together.') + (imported ? ' ' + imported.textContent : '');
     } catch (e) {
-      if (mine === chartToken) box.replaceChildren(el('div', { class: 'empty', text: e.message }));
+      box.replaceChildren(el('div', { class: 'empty', text: e.message }));
     }
   };
   const tableCard = card({ title: title || 'Report', span: tableSpan, className: 'report-card',

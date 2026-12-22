@@ -11,9 +11,7 @@ let main = null; // the shell's functions (set by registerShortcuts)
 
 function commands(ctx) {
   const out = [];
-  const views = (main && main.views) || [];
-  for (const v of views) {
-    if (v.group || v.hidden || (v.id === 'property' && !ctx.site)) continue;
+  for (const v of main ? main.offered(ctx) : []) {
     out.push({ group: 'Go to', label: v.title, hint: v.sub || '', run: () => go(v.id) });
   }
   for (const site of state.sites) {
@@ -113,6 +111,7 @@ export function openShortcuts() {
 export function registerShortcuts(shell) {
   main = shell;
   document.addEventListener('keydown', (e) => {
+    if (document.body.dataset.shell !== 'ready') return; // signed out: the keys are for the form
     const target = e.target;
     const typing = target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); openPalette(context()); return; }

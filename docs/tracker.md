@@ -62,7 +62,7 @@ Every command is available as `tidesight('name', …)` and, once the script has 
 | `tidesight('search', query, results, category)` | A site search, when the query is not in the URL. Queries in the URL parameters listed in `search_params` (`q`, `s`, `search`, …) are picked up without any call. |
 | `tidesight('status', 404)` | Flag the current page's status after its pageview was sent, for example an SPA route whose content was not found. |
 | `tidesight('consent', true)` | The visitor agrees to be recognised: ids may be kept in this browser, from now on and on their next visits (the choice is remembered). `tidesight('consent', false)` takes it back: every id in the browser goes, and visits are counted without them. For sites with `cookieless` on, or with a consent banner (`docs/privacy.md`, "Without cookies"). |
-| `tidesight('ignore')` | Stop tracking this browser (remembered in localStorage); `tidesight('ignore', false)` resumes. Run it once in your own browser's console to keep your visits out of the statistics. |
+| `tidesight('ignore')` | Stop tracking this browser (remembered in localStorage); `tidesight('ignore', false)` resumes, and the page it is called on counts from then on. Both take effect at once, even before the script has loaded. Run it once in your own browser's console to keep your visits out of the statistics. |
 | `tidesight('flush')` | Send queued events now. Events are otherwise batched every few seconds and when the page is hidden or left. |
 
 ## Marking up the page
@@ -77,9 +77,17 @@ Every command is available as `tidesight('name', …)` and, once the script has 
 
 Form analytics never record what visitors type, and session replays never record password fields; other inputs, and the text of rich-text editors, are masked by default (`replay.mask_all_inputs`).
 
+## Prerendered pages
+
+A page the browser prepares in the background (speculation rules, `prerender` links) counts when it is shown. Until then nothing is sent, and the commands the page calls wait; if it is never shown, they are dropped with it.
+
 ## Single-page applications
 
 Route changes through the History API (`pushState`, `replaceState`, back and forward) are pageviews, and so are hash routes (`#/…`, `#!…`) by default. The site's `hash_mode` and `spa_replace` settings refine this (`docs/configuration.md`). On each route change the tracker reports the engaged time of the page being left, so time on page stays right in an SPA.
+
+## Visits
+
+A visit ends after 30 minutes without activity (`session_timeout_min`), and the next sign of activity on the page still open, even a mouse move, starts a new one: a visit can therefore begin without a pageview, and is then counted as direct.
 
 ## Reliability
 

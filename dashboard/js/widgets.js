@@ -2,7 +2,7 @@
 import { fileUrl } from './api.js';
 import { barList, card, el, lineChart, table } from './charts.js';
 import { DIM_LABEL, DRILL_NOUN, drillDim, labelFor as dimLabel, metric, pinnedValue, prefixFor as dimPrefix } from './dims.js';
-import { hint, icon } from './dom.js';
+import { hint, icon, newest } from './dom.js';
 import * as fmt from './fmt.js';
 import { registerReport } from './export.js';
 import { hrefFor } from './state.js';
@@ -68,8 +68,8 @@ export function breakdownCard(ctx, { title, span = 6, tabs, metric: defaultMetri
 
 // Draw the top values of one dimension into body (bar list) and alt (table twin).
 export async function renderBreakdown(ctx, body, alt, tab, { metric: defaultMetric = 'visitors', limit = 10 } = {}) {
-  const res = await ctx.api('breakdown', { dim: tab.dim, limit: 100 });
-  if (!ctx.public) registerReport({ label: DIM_LABEL[tab.dim] || tab.label, endpoint: 'breakdown', params: ctx.query({ dim: tab.dim, goal: ctx.goal }) });
+  const res = await newest(body, ctx.api('breakdown', { dim: tab.dim, limit: 100 }));
+  if (!ctx.public) registerReport(ctx, { label: DIM_LABEL[tab.dim] || tab.label, endpoint: 'breakdown', params: ctx.query({ dim: tab.dim, goal: ctx.goal }) });
   let m = tab.metric || (res.scope === 'page' ? 'pageviews' : res.scope === 'event' ? 'count' : defaultMetric);
   if (res.rows.length && res.rows[0][m] === undefined) m = 'visitors'; // public pages carry visitors and pageviews only
   const md = metric(m);
@@ -153,14 +153,14 @@ export async function trendChart(container, ctx, { metricKey = 'visitors', inter
   try {
     const md = metric(metricKey);
     if (plotted.length && dim) {
-      const res = await ctx.api('breakdown_series', { dim, values: JSON.stringify(plotted.map((p) => p.value)), metric: metricKey, interval }, { compare: false });
+      const res = await newest(container, ctx.api('breakdown_series', { dim, values: JSON.stringify(plotted.map((p) => p.value)), metric: metricKey, interval }, { compare: false }));
       const f = bucketFormat(res.interval);
       lineChart(container, { labels: res.keys, height, format: md.compact || md.format, labelFormat: f.short, titleFormat: f.long, upIsGood: md.up !== false,
         series: res.series.map((sr, i) => ({ name: plotted[i] ? plotted[i].label : sr.value, values: sr.values, color: PLOT_COLORS[i] })) });
       return res;
     }
-    const data = await ctx.api('overview', { interval, goal: ctx.goal });
-    registerReport({ label: 'Trend', endpoint: 'overview', description: 'One row per ' + data.interval + ' with every metric',
+    const data = await newest(container, ctx.api('overview', { interval, goal: ctx.goal }));
+    registerReport(ctx, { label: 'Trend', endpoint: 'overview', description: 'One row per ' + data.interval + ' with every metric',
       params: ctx.query({ interval: data.interval, goal: ctx.goal }) });
     drawTrend(container, ctx, data, metricKey, { height });
     return data;

@@ -89,6 +89,31 @@ def test_sso_happy_path_single_use_and_session(tmp_path):
     assert code3 == 401
 
 
+def test_sso_signs_in_someone_invited_in_the_dashboard(tmp_path):
+    from tidesight import users
+    from tidesight.webdb import WebDB
+    secret = "test-sso-secret-32-chars-minimum!!"
+    app = create_app(_make_cfg(tmp_path, secret))
+    data = str(tmp_path / "data")
+    users.update(data, lambda t: t.update({"alice": {"hash": None, "role": "viewer", "created_at": 5, "created_by": "owner"}}))
+    token, _expires = WebDB(data).create_link("alice", "invite", "owner", 24)
+
+    def sso(jti, role="viewer"):
+        claims = {"u": "alice", "r": role, "exp": time.time() + 60, "jti": jti}
+        return _call(app, "POST", "/dashboard/sso", urlencode({"t": _sign(secret, claims)}).encode(),
+                     "application/x-www-form-urlencoded")
+
+    code, headers, _ = sso("n" * 16)
+    assert code == 200 and headers["Set-Cookie"].startswith("ts_login=")
+    entry = users.records(data)["alice"]
+    assert entry["hash"] and entry["role"] == "viewer" and entry["created_at"] == 5 and entry["created_by"] == "owner"
+    assert WebDB(data).link(token) is None  # the invitation would let anyone who has it choose her password
+    # Again, with another role: the same account, the same password.
+    assert sso("m" * 16, "admin")[0] == 200
+    again = users.records(data)["alice"]
+    assert again["role"] == "admin" and again["hash"] == entry["hash"]
+
+
 def test_sso_rejects_bad_sig_expired_and_http(tmp_path):
     secret = "super-secret-shared-key-for-sso-test"
     app = create_app(_make_cfg(tmp_path, sso_secret=secret))

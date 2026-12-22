@@ -268,18 +268,116 @@ def test_google_import(linked):
     with pytest.raises(ApiError):
         api.call("seo", dict(rng, tab="nope"))
 
-    # Another Search Console property: the figures of the previous one go.
+    # Another Search Console property, which this account may not read: the figures of the previous one stay.
     cfg.site("example").settings["search_console"] = "https://example.com/"
     google.deny = "User does not have sufficient permission for site 'https://example.com/'."
     out = se.run(cfg)
     assert "sufficient permission" in out["example:google"]["error"] and "add tidesight@" in out["example:google"]["error"]
-    assert query_db(db, "SELECT COUNT(*) AS n FROM search_rows WHERE engine = 'google'")[0]["n"] == 0
+    assert query_db(db, "SELECT COUNT(*) AS n FROM search_rows WHERE engine = 'google'")[0]["n"] == 4
     google.calls.clear()
     assert se.run(cfg) == {} and google.calls == []  # it waits before asking again…
     se.clear_retries(cfg, site_id="example")  # …unless the settings change
     assert "error" in se.run(cfg)["example:google"]
     status = se.status(cfg, "example")["google"]
     assert status["target"] == "https://example.com/" and status["error"] and status["retry_at"]
+    assert status["figures_of"] == "sc-domain:example.com" and status["days"] == 2
+    # Back to the right one: nothing was lost, and nothing is asked for again.
+    cfg.site("example").settings["search_console"] = "sc-domain:example.com"
+    google.deny = None
+    se.clear_retries(cfg, site_id="example")
+    google.calls.clear()
+    assert se.run(cfg) == {} and google.calls == []
+    assert "figures_of" not in se.status(cfg, "example")["google"]
+
+
+OTHER = "https://other.example/"
+
+
+@pytest.fixture
+def relinked(linked, monkeypatch):
+    """Google's and Bing's figures of one site imported, then the property linked to another one, whose figures are 100
+    clicks each; `fail_after`: how many calls about it are answered before it is refused."""
+    cfg, google, bing = linked
+    se.connect_engine(cfg, "google", key_file(), "admin")
+    se.connect_engine(cfg, "bing", "0123456789abcdef0123456789abcdef", "admin")
+    se.run(cfg, max_seconds=60)
+
+    class Other:
+        fail_after = None
+        asked = 0
+
+    before = se.http_request
+
+    def fake(method, url, data=None, headers=None, timeout=None):
+        if "other.example" not in url:
+            return before(method, url, data, headers, timeout)
+        Other.asked += 1
+        if Other.fail_after is not None and Other.asked > Other.fail_after:
+            return 403, json.dumps({"error": {"code": 403, "message": "no"}, "ErrorCode": 14, "Message": "no"}).encode()
+        url = url.replace("https%3A%2F%2Fother.example%2F", "sc-domain%3Aexample.com" if "google" in url
+                          else "https%3A%2F%2Fexample.com%2F")
+        code, body = before(method, url, data, headers, timeout)
+        doc = json.loads(body)
+        for row in doc.get("rows", []) or doc.get("d", []):
+            row["clicks" if "clicks" in row else "Clicks"] = 100
+        return code, json.dumps(doc).encode()
+
+    monkeypatch.setattr(se, "http_request", fake)
+    cfg.site("example").settings["search_console"] = OTHER
+    cfg.site("example").settings["bing_site"] = OTHER
+    db = se.db_path(cfg.data_dir)
+
+    def clicks(engine):
+        return {r["clicks"] for r in query_db(db, "SELECT clicks FROM search_rows WHERE engine = '%s' UNION ALL "
+                                                  "SELECT clicks FROM search_totals WHERE engine = '%s'" % (engine, engine))}
+
+    return cfg, Other, clicks
+
+
+def test_another_site_replaces_the_figures_once_it_has_answered(relinked):
+    cfg, other, clicks = relinked
+    assert 100 not in clicks("google") | clicks("bing")
+    out = se.run(cfg, max_seconds=60)
+    assert "error" not in out["example:google"] and "error" not in out["example:bing"]
+    assert clicks("google") == {100} and clicks("bing") == {100}  # at once, however recent the last import was
+    status = se.status(cfg, "example")
+    assert status["google"]["target"] == OTHER and "figures_of" not in status["google"] and "figures_of" not in status["bing"]
+
+
+@pytest.mark.parametrize("answered", [0, 1, 2, 3, 4])
+def test_figures_of_two_sites_are_never_mixed(relinked, answered):
+    """The new site stops answering after its first, second… answer: the figures are all of one site, and the next run
+    finishes with the other's."""
+    cfg, other, clicks = relinked
+    for engine in ("google", "bing"):
+        other.asked, other.fail_after = 0, answered
+        se.run(cfg, max_seconds=60, engine=engine)
+        found = clicks(engine)
+        assert found <= {100} or 100 not in found
+        if answered == 0:
+            assert found and 100 not in found and se.status(cfg, "example")[engine]["figures_of"] != OTHER
+        assert se.status(cfg, "example")[engine]["target"] == OTHER
+    other.fail_after = None
+    se.clear_retries(cfg)
+    se.run(cfg, max_seconds=60, force=True)
+    assert clicks("google") == {100} and clicks("bing") == {100}
+
+
+def test_an_import_killed_after_the_first_answer_goes_on(relinked, monkeypatch):
+    class Killed(BaseException):
+        pass
+
+    def killed(*args):
+        raise Killed()
+
+    cfg, other, clicks = relinked
+    with monkeypatch.context() as m:
+        m.setattr(se, "_google_day", killed)
+        with pytest.raises(Killed):
+            se.run(cfg, max_seconds=60, engine="google")
+    assert clicks("google") == set()  # it had answered: the other site's figures went with its first answer
+    se.run(cfg, max_seconds=60, engine="google")
+    assert clicks("google") == {100}
 
 
 def test_bing_import(linked):

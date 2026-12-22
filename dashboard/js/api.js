@@ -39,15 +39,16 @@ async function request(method, endpoint, params, body) {
   const init = { method, credentials: 'same-origin', headers };
   if (body !== undefined) { headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
   const qs = query(params);
-  const res = await transport(address(endpoint, qs), init);
+  return answer(endpoint, await transport(address(endpoint, qs), init), 'Request failed');
+}
+
+// The JSON of an answer, or its error thrown.
+async function answer(endpoint, res, failed) {
   let data = null;
   try { data = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok) {
-    const err = new ApiError(res.status, (data && data.error) || res.statusText || 'Request failed', data);
-    if (res.status === 401 && !['login', 'setup', 'password_link'].includes(endpoint)) events.dispatchEvent(new CustomEvent('signedout'));
-    throw err;
-  }
-  return data;
+  if (res.ok) return data;
+  if (res.status === 401 && !['login', 'setup', 'password_link'].includes(endpoint)) events.dispatchEvent(new CustomEvent('signedout'));
+  throw new ApiError(res.status, (data && data.error) || res.statusText || failed, data);
 }
 
 export const api = (endpoint, params = {}) => request('GET', endpoint, params);
@@ -56,10 +57,7 @@ export async function upload(endpoint, file, params = {}) {
   const qs = query(params);
   const res = await transport(address(endpoint, qs), { method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'X-Tidesight': '1', 'Content-Type': file.type || 'application/zip' }, body: file });
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* not JSON */ }
-  if (!res.ok) throw new ApiError(res.status, (data && data.error) || res.statusText || 'Upload failed', data);
-  return data;
+  return answer(endpoint, res, 'Upload failed');
 }
 export const send = (method, endpoint, body = {}, params = {}) => request(method, endpoint, params, body);
 

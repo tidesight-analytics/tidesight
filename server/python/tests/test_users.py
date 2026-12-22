@@ -307,3 +307,31 @@ def test_paths_shown_from_the_home_folder(tmp_path):
     assert _home_path(os.path.join(home, "site", "data", "setup-code.txt")) == "~/site/data/setup-code.txt"
     assert _home_path(os.path.join(os.path.dirname(home), "someone-else", "x.txt")) is None
     assert _home_path(home) is None
+
+
+@pytest.mark.parametrize("content", ['{"format": "tidesight-users/2", "users": {"boss": ', ""])
+def test_unreadable_users_are_not_no_user(fresh, monkeypatch, capsys, content):
+    """users.json cut short before the server starts: nobody is offered to create "the first account"."""
+    _app, data_dir, path = fresh
+    os.makedirs(data_dir)
+    with open(users.path(data_dir), "w", encoding="utf-8") as fh:
+        fh.write(content)
+    app = App(ConfigHolder(path, check_interval=0))
+    good = {"code": "AAAA-BBBB-CCCC-DDDD", "user": "new", "password": "long enough"}
+    for method, endpoint, body in (("GET", "me", None), ("GET", "sites", None), ("POST", "setup", good),
+                                   ("POST", "login", {"user": "boss", "password": "boss-pass"})):
+        res = call(app, method, "/dashboard/api/" + endpoint, body=json.dumps(body).encode() if body else b"", headers=WRITE)
+        assert res.code == 503 and res.json()["access"] == "unreadable" and "setup" not in res.json(), endpoint
+        assert data_dir not in res.json()["error"]  # no path of the server for someone who is not signed in
+    assert not os.path.exists(users.setup_path(data_dir))
+    assert jobs.main(["--config", path, "status"]) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said["state"]["access"] == "unreadable" and "nobody can sign in" in said["next_step"]
+    with pytest.raises(SystemExit, match="cannot be read"):
+        jobs.main(["--config", path, "setup-link"])
+    os.remove(users.path(data_dir))  # really no user: the first account can be created
+    app = App(ConfigHolder(path, check_interval=0))
+    assert call(app, "GET", "/dashboard/api/me", headers=WRITE).json()["setup"] is True
+    jobs.main(["--config", path, "status"])
+    said = json.loads(capsys.readouterr().out)
+    assert said["state"]["access"] == "none" and "setup code" in said["next_step"]

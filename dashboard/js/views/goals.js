@@ -5,7 +5,8 @@ import { metric } from '../dims.js';
 import { hint } from '../dom.js';
 import { registerReport } from '../export.js';
 import * as fmt from '../fmt.js';
-import { hrefFor } from '../state.js';
+import { refreshSites } from '../main.js';
+import { hrefFor, state } from '../state.js';
 import { segmented } from '../ui.js';
 import { bucketFormat } from '../widgets.js';
 import { reportPage } from './report-page.js';
@@ -26,7 +27,7 @@ export async function render(root, ctx) {
     return;
   }
   const res = await ctx.api('goals', { interval: ctx.params.get('interval') || undefined, goal: ctx.goal });
-  registerReport({ label: 'Goals', endpoint: 'goals', params: ctx.query({}) });
+  registerReport(ctx, { label: 'Goals', endpoint: 'goals', params: ctx.query({}) });
   const selected = res.selected;
   const list = card({ title: 'Goals', span: 12, info: 'Conversions are visits that completed the goal; the rate is conversions per visit.' });
   const manage = el('a', { class: 'card-link', href: hrefFor('property', { site: ctx.site, tab: 'goals' }) }, icon('gear'), el('span', { text: 'Manage goals' }));
@@ -76,8 +77,14 @@ export async function render(root, ctx) {
       titleFormat: series.length > 1 ? () => m.label : f.long, compareIndex: series.length > 1 ? 1 : null, height: 220 });
   };
   draw();
-  if (ctx.goal !== selected) {
-    // The breakdowns below, and the bar's goal chip, follow the goal in the state: render again with it.
+  // The breakdowns below, and the bar's goal chip, follow the goal of the address: render again with it. A goal this
+  // page has not heard of (another admin changed them) is learnt first: until then the address reads as "no goal".
+  const known = () => (state.sites.find((x) => x.id === ctx.site) || {}).goals || [];
+  if (!known().some((g) => g.id === selected)) {
+    await refreshSites();
+    if (!ctx.current()) return;
+    if (known().some((g) => g.id === selected)) { ctx.go('goals', {}, true); return; }
+  } else if (ctx.goal !== selected) {
     ctx.go('goals', { goal: selected }, true);
     return;
   }

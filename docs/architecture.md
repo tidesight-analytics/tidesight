@@ -63,20 +63,41 @@ dashboard (static) ──► wsgi.py: sign-in (session cookie, or HTTP Basic for
 
 | File | Written by | Contents |
 |---|---|---|
-| `events.db` | collector (and `load-spool`) | `raw_requests`, `raw_hits`, `rate_limits`, `meta`. The source of truth. |
+| `events.db` | collector (and `load-spool`, safe to run twice at once) | `raw_requests`, `raw_hits`, `rate_limits`, `meta`. The source of truth. |
 | `replay.db` | collector (and `load-spool`) | `chunks`: compressed replay and mouse-movement data. |
 | `derived.db` | jobs | Everything computed: lookups, sessions, pageviews, visitors, rollups, job state. Can be deleted and rebuilt. |
+| `derived.db.next`, `rebuild.json` | jobs | While `derived.db` is rebuilt: the new one, and how far it is. The new one takes the old one's place at the end; a rebuild that was stopped goes on from it. |
 | `search.db` | jobs | The search engines' figures (Google Search Console, Bing Webmaster Tools): rows per query and page, totals, import state (`docs/search-engines.md`). Not rebuildable: backed up. |
 | `history.db` | jobs | History imported from GA4, Plausible or Matomo: daily totals per dimension, and the imports (`docs/history.md`). Not rebuildable: backed up. |
 | `search-engines.json` | dashboard, `jobs.py search` | The Google service account's key and the Bing API key (mode 600, never shown again). |
 | `web.db` | dashboard | Sign-in sessions (token hashes), the sign-in throttle, saved segments, annotations, and the properties whose data `jobs.py cron` is to delete. Deleting it signs everyone out and forgets segments and notes. |
 | `properties.json` | dashboard | The properties added in the dashboard, as `[sites.<id>]` tables (written atomically, under a lock). |
 | `users.json` | the Users page, `jobs.py user`, the first-account form | People who can sign in: password hash and role, merged with the configuration file's `[dashboard] users` (written atomically, under a lock). |
+| `cron.json` | `jobs.py cron` | How the scheduled run went: when the last one started and ended, and the last outcome of each of its jobs (`states.py`). Deleting it loses nothing: the next run writes it again. |
 | `update.json`, `update-request.json` | `jobs.py cron`, the Status page | The latest release on GitHub (looked for once a day), an admin's request to install it, and the last update's outcome (`updates.py`). |
 | `.htaccess`, `web-root.json`, `web-check.json` | the web app, `jobs.py cron` | With the data inside the website's folder: the data directory's own `.htaccess` (refusing every request), the web server's folder as the app saw it, and the last outside check that its files cannot be downloaded (`webcheck.py`). |
 | `setup-code.txt` | dashboard | While there is no user: the one-time code that lets the first account be created in the dashboard (mode 600, deleted once a user exists). |
 
 The schema and its migrations are documented in `docs/schema.md`.
+
+## Lifecycles
+
+What Tidesight is doing has a name, computed in one place (`states.py`) and given under `state` by `jobs.py status` and by the API's `GET status`: the dashboard, a script and an agent read the same thing. Nothing else should work out a state again from the files below.
+
+| `state.` | Names | Kept in | What changes it |
+|---|---|---|---|
+| `access` | `open` (a read-only demo), `ready` (people sign in), `none` (no user yet: the setup code creates the first account), `unreadable` (`users.json` cannot be read: nobody can sign in) | `users.json`, `[dashboard]` of the configuration file | The first account, the Users page, `jobs.py user`; `Config.access` names it. |
+| `cron.state` | `never`, `running`, `ok`, `failed` (a job failed the last time it ran), `interrupted` (runs start and none has ended for 15 minutes) | `cron.json` | `jobs.py cron` writes when it starts, after each job, and when it ends. |
+| `cron.steps.<job>` | `state`: `ok`, `failed`, `skipped` (another run was doing it); `at`, `seconds`, `error`, and `since` when it fails (the first failure in a row) | `cron.json` | The job, each time it runs. One that is not due keeps its last outcome. |
+| `derived.state` | `empty` (no enrichment yet), `current`, `rebuilding` (`done` of `total` hits, `started_at`, and `updated_at`, its last sign of life; the reports show the previous data until the end) | `derived.db`, `derived.db.next`, `rebuild.json` | Enrichment. What it depends on is summed up in a version (parsers, geo databases, the properties' settings, the last `privacy-clean`): another version means a rebuild. A rebuild that was stopped goes on where it was if the version is still the same, and starts again if not, or after `enrich --rebuild`, or when a property's data was deleted. |
+| `deletions` | The properties whose data waits to be deleted: `site_id`, `requested_at` | `web.db` | The dashboard adds one with **Delete property and data**; the next cron run carries it out. |
+| `update` | `idle`, `available` (a newer release), `requested`, `installing`, `interrupted` (its process was stopped before the end), `installed` (the last update, which runs), `failed` (the code is as it was), `rolled_back` | `update.json`, `update-request.json`, and the lock `.update.lock` (`updates.phase`) | The daily look at GitHub, the Status page, `jobs.py update`, the process installing it. |
+
+A job of the cron run is a function called through `_step` in `jobs.py`, under the name it has in the command's output. A job that fails is recorded and logged, the next ones run, and the command exits with 1.
+
+A history import (`history.py`, given by `GET history` and `jobs.py history list`) has a `state` too: `queued`, `running`, `retrying` (an error that may pass: it goes on at `retry_at`), `done` or `failed`. Each step writes its figures and the progress in one transaction, in which the import must still exist.
+
+The dashboard's page names its own states in attributes, for its code, its tests and anyone who drives it: `data-shell` on `<body>` is `starting`, `unreachable` (the API does not answer), `first-account`, `password-link`, `signed-out` or `ready` (`setShell` in `dashboard/js/main.js`). Only a `ready` page draws views, answers keyboard shortcuts and refreshes itself. On a property's settings, `data-state` of the bar with the Save button (`.save-bar`) is `clean`, `dirty` (edits not saved yet), `saving` or `failed` (the last save did not go through; Save tries again); `dashboard/js/form.js` owns the edits, and the page asks before it is left with some. A part of a page that refreshes itself uses `poll(node, ms, fn)` of `dashboard/js/ui.js`: one timer, stopped when the part leaves the page, and a failed call is made again at the next turn.
 
 ## Wire protocol
 

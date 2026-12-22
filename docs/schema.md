@@ -69,7 +69,7 @@ Indexes: `(site_id, received_at)`, `request_id`.
 | `rate_limits(key, minute, hits)` | Per-minute allowances used (pruned after an hour, in batches; *migration 3* indexes `minute`): `r:<id>` requests, `kb:<id>` kilobytes, `f:<id>` and `*f` flagged requests (`docs/configuration.md`, "Limits and abuse protection"). `<id>` is a keyed hash of the client (`h:` + 16 hex digits), never its address. |
 | `counters(day, site_id, name, n)` | Operational counters per UTC day, under a configured site or `""`: `hits` (stored), `rate_limited`, `chunk_rate_limited`, `flagged_limited`, `over_quota`, `chunk_too_large`, `dropped_dnt`, `dropped_gpc`. |
 | `spool_progress(path, offset, done)` | How far each spool file has been loaded. |
-| `meta(key, value)` | Reserved. |
+| `meta(key, value)` | `cleaned_at`: when `jobs.py privacy-clean` last changed the raw data (ms): what was derived before is derived again. |
 
 ## replay.db
 
@@ -122,7 +122,7 @@ elsewhere: never rebuilt, backed up nightly (Google keeps only 16 months).
 | `search_rows(site_id, engine, day, query, page, clicks, impressions, position)` | Google: one row per day, query and page (rare queries are not given). Bing: per week (the Saturday) and query with `page` `''`, or per week and page with `query` `''`. `position`: the engine's average position for the row. Index `(site_id, engine, day)`. |
 | `search_totals(site_id, engine, day, country, device, clicks, impressions, position)` | Per day, every search included: Google per country (ISO alpha-2, from Search Console's alpha-3) and device; Bing's daily totals with `country` and `device` `''` and no position. |
 | `search_days(site_id, engine, day, fetched_at, final, rows)` | Google's days imported (or found empty), and whether their figures are final (four days on): recent days are fetched again every 6 hours until then. |
-| `search_state(site_id, engine, target, last_run, last_ok, error, error_at, retry_at)` | Each import: the engine's site it reads (`target`; another one clears the property's figures), the last run and success, the last error and when to try again. |
+| `search_state(site_id, engine, target, last_run, last_ok, error, error_at, retry_at)` | Each import: the engine's site the stored figures come from (`target`; another one replaces them in the transaction that writes its first answer), the last run and success, the last error and when to try again. |
 
 ## history.db
 
@@ -131,8 +131,8 @@ up nightly.
 
 | Table | Contents |
 |---|---|
-| `imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, duration_s)` | Daily totals in Tidesight's names: `dim` `''` (with `value` `''`) for the day's totals, else `page`, `entry`, `exit`, `source`, `medium`, `campaign`, `channel`, `referrer`, `country`, `region`, `city`, `device`, `browser` or `os` (`(none)` for a value the tool did not know). `duration_s`: the visits' total time in seconds. Primary key `(site_id, dim, day, value)`; index `(job_id, dim, day)`. One import per day: a new import of the same days replaces the older one's rows. |
-| `history_jobs(id, site_id, source, params, status, created_at, created_by, started_at, finished_at, progress, first_day, last_day, rows, error, retry_at)` | Each import: `source` (`ga4`, `plausible`, `matomo`), its parameters (a Matomo token and an uploaded file's name only until it ends), `queued` → `running` → `done` or `failed`, the steps done (`progress`), its days. |
+| `imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, duration_s)` | Daily totals in Tidesight's names: `dim` `''` (with `value` `''`) for the day's totals, else `page`, `entry`, `exit`, `source`, `medium`, `campaign`, `channel`, `referrer`, `country`, `region`, `city`, `device`, `browser` or `os` (`(none)` for a value the tool did not know). `duration_s`: the visits' total time in seconds. Primary key `(site_id, dim, day, value)`; index `(job_id, dim, day)`. One import per day: a new import of the same days replaces the older one's rows once it is complete; until then its own rows carry `new<job>:` before the dimension's name, which no report reads. |
+| `history_jobs(id, site_id, source, params, status, created_at, created_by, started_at, finished_at, progress, first_day, last_day, rows, error, retry_at)` | Each import: `source` (`ga4`, `plausible`, `matomo`), its parameters (a Matomo token and an uploaded file's name only until it ends), `queued` → `running` → `done` or `failed` (`retry_at` while a running one waits after an error), the steps done (`progress`; `staged` when it is to replace an earlier import), its days. |
 
 ## web.db
 
@@ -144,7 +144,7 @@ The dashboard's own state, apart from the analytics data (only the Python app re
 | `throttle(client, failures, since)` | Sign-in attempts (counted before the password check, given back when it was right) and share-token guesses per client key (the same keyed hash as the collector's allowances), within the 10-minute window; bounded to 20,000 rows. |
 | `segments(id, site_id, name, filters, created_by, created_at)` | Saved filter sets; `site_id` NULL for every property. `filters` is the API's JSON list. |
 | `annotations(id, site_id, day, text, created_by, created_at)` | Notes shown on a property's charts. |
-| `purges(site_id, requested_by, requested_at)` | *(migration 2)* Properties deleted with their data: `jobs.py cron` deletes everything stored under the id (raw and archived hits, recordings, derived rows, segments, notes), then the row. |
+| `purges(site_id, requested_by, requested_at)` | *(migration 2)* Properties deleted with their data, noted before the property itself goes: `jobs.py cron` reads the properties again, then deletes everything stored under the id (raw and archived hits, recordings, derived rows, segments, notes), then the row. |
 | `calls(client, minute, n)` | *(migration 3)* Public share-page API calls per client (keyed hash) in the current minute, when each request is its own process (CGI); older minutes are deleted as they pass. |
 | `password_links(token_hash, user, kind, created_by, created_at, expires)` | *(migration 4)* One-time links to choose a password: `invite` or `reset`. Only the SHA-256 of the token; one link per user (a new one replaces it); deleted when used. |
 | `sign_ins(user, at)` | *(migration 4)* Each user's last sign-in, shown on the Users page. |
