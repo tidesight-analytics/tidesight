@@ -277,6 +277,28 @@ def test_live_counts_recent_visitors(tmp_path, monkeypatch):
     assert Api(cfg).call("live", {"site": "example"}) == {"active": 1}
 
 
+def test_live_counts_visitors_without_cookies(tmp_path, monkeypatch):
+    import time as _time
+    cfg = make_config(tmp_path)
+    cfg.enrich["trusted_proxies"] = ["203.0.113.0/24"]
+    tr = Traffic(cfg, monkeypatch)
+    now = int(_time.time() * 1000)
+    page = "https://example.com/%s"
+    for i, ip in enumerate(["81.2.69.1", "81.2.69.2", "81.2.69.1"]):  # two people, one of them on two pages
+        tr.batch(now - 60000 + i, None, None, [pv("n%d" % i, "pN%d" % i, page % i, now - 60000 + i)], ip=ip)
+    for i in (3, 4):  # two more, behind one proxy
+        tr.batch(now - 50000 + i, None, None, [pv("n%d" % i, "pN%d" % i, page % 3, now - 50000 + i)], ip="203.0.113.9",
+                 extra_headers={"X-Forwarded-For": "81.2.69.%d" % i})
+    # The first one accepts cookies: still the same visitor.
+    tr.batch(now - 40000, "visitorNOW001", "sessN1", [pv("n5", "pN5", page % 5, now - 40000)], ip="81.2.69.1")
+    tr.batch(now - 20 * 60000, None, None, [pv("n6", "pN6", page % 6, now - 20 * 60000)], ip="81.2.69.9")
+    tr.h.close()
+    api = Api(cfg)
+    assert api.call("live", {"site": "example"}) == {"active": 4}
+    rt = api.call("realtime", {"site": "example"})
+    assert rt["active"] == 4 and sorted(m["visitors"] for m in rt["per_minute"] if m["visitors"]) == [1, 2, 3]
+
+
 def test_export_catalog_counts_rows(world):  # noqa: F811
     pipeline.run(world)
     cat = {d["id"]: d for d in Api(world).call("export_catalog", dict(RANGE))["datasets"]}

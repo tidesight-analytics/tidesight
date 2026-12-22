@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 
 from . import __repository__, __version__, states, webcheck
 from .config import Config, SiteConfig
+from .enrich.ip import client_ip
 from .enrich.timeutil import local_day, zone
 from .enrich.util import url_parts
 
@@ -640,19 +641,38 @@ class Api:
                 "props": {k: [{"value": v, "count": n} for v, n in c.most_common(20)] for k, c in props.items()}}
 
     def ep_live(self, params: Dict[str, str], public: bool) -> Any:
-        """Visitors seen in the last 5 minutes (the dashboard's "now" indicator): one indexed count."""
+        """Visitors seen in the last 5 minutes (the dashboard's "now" indicator)."""
         site_id = params.get("site", "")
         if self.cfg.site(site_id) is None:
             raise ApiError(404, "unknown site")
         ev = self._conn("events.db")
         if ev is None:
             return {"active": 0}
+        since = int(time.time() * 1000) - 5 * 60000
         try:
-            n = ev.execute("SELECT COUNT(DISTINCT visitor_id) FROM raw_hits WHERE site_id = ? AND received_at > ? "
-                           "AND site_ok = 1", (site_id, int(time.time() * 1000) - 5 * 60000)).fetchone()[0]
+            row = ev.execute("SELECT COUNT(DISTINCT visitor_id) AS n, SUM(COALESCE(visitor_id, '') = '') AS nameless FROM raw_hits "
+                             "WHERE site_id = ? AND received_at > ? AND site_ok = 1", (site_id, since)).fetchone()
+            n = len(set(self._senders(ev, site_id, since).values())) if row["nameless"] else row["n"]
         finally:
             ev.close()
         return {"active": n}
+
+    def _senders(self, ev: sqlite3.Connection, site_id: str, since: int) -> Dict[int, str]:
+        """Who sent each request since then. Visits that keep nothing in the browser carry no visitor id: their address and
+        browser stand for one, as in the reports (enrich/ip.py). Someone who accepts cookies half-way stays one visitor."""
+        e = self.cfg.enrich
+        trusted = tuple(e["trusted_proxies"])
+        known: Dict[str, str] = {}
+        out: Dict[int, str] = {}
+        for r in ev.execute("SELECT r.id, r.ip, r.headers, MAX(COALESCE(h.visitor_id, '')) AS vid FROM raw_hits h "
+                            "JOIN raw_requests r ON r.id = h.request_id WHERE h.site_id = ? AND h.received_at > ? "
+                            "AND h.site_ok = 1 GROUP BY r.id ORDER BY vid DESC, r.id DESC LIMIT 20000", (site_id, since)):
+            headers = _json_or(r["headers"], {})
+            sender = "%s %s" % (client_ip(r["ip"], headers, e["ip_header"], trusted)[0] or r["ip"] or "", headers.get("user-agent") or "")
+            if r["vid"]:
+                known.setdefault(sender, r["vid"])
+            out[r["id"]] = r["vid"] or known.get(sender, sender)
+        return out
 
     def ep_realtime(self, params: Dict[str, str], public: bool) -> Any:
         site_id = params.get("site", "")
@@ -670,9 +690,11 @@ class Api:
                 "CASE WHEN h.type = 'pageview' AND length(h.data) <= 65536 THEN h.data END AS data FROM raw_hits h "
                 "WHERE h.site_id = ? AND h.received_at > ? AND h.site_ok = 1 ORDER BY h.id DESC LIMIT ?",
                 (site_id, since, 5000 if public else 20000)).fetchall()
+            senders = self._senders(ev, site_id, since) if any(not r["visitor_id"] for r in rows) else {}
         finally:
             ev.close()
-        active = {r["visitor_id"] for r in rows if r["visitor_id"] and r["received_at"] > now - 5 * 60000}
+        who = {r["request_id"]: senders.get(r["request_id"]) or r["visitor_id"] for r in rows}
+        active = {who[r["request_id"]] for r in rows if r["received_at"] > now - 5 * 60000}
         per_min: Dict[int, Dict[str, Any]] = {}
         pages: Counter = Counter()
         refs: Counter = Counter()
@@ -682,19 +704,18 @@ class Api:
         for r in rows:
             m = (now - r["received_at"]) // 60000
             b = per_min.setdefault(m, {"pageviews": 0, "visitors": set()})
-            if r["visitor_id"]:
-                b["visitors"].add(r["visitor_id"])
+            b["visitors"].add(who[r["request_id"]])
             if r["type"] == "pageview":
                 b["pageviews"] += 1
                 path = _path(r["url"], hash_mode)
                 pages[path] += 1
-                page_vis[path].add(r["visitor_id"])
+                page_vis[path].add(who[r["request_id"]])
                 data = _json_or(r["data"], {})
                 ref = data.get("ref") if isinstance(data, dict) else None
                 host, page_host = _host(ref), _host(r["url"])
                 if host and host != page_host:
                     refs[host[:253]] += 1
-                    ref_vis[host[:253]].add(r["visitor_id"])
+                    ref_vis[host[:253]].add(who[r["request_id"]])
         series = [{"m": -m, "pageviews": per_min.get(m, {}).get("pageviews", 0),
                    "visitors": len(per_min.get(m, {}).get("visitors", ()))} for m in range(minutes - 1, -1, -1)]
         if public:  # only what the site's public metrics show, and only what several visitors did
