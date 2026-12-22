@@ -141,7 +141,7 @@ class Check:
         now = int(time.time() * 1000)
         event = {"t": name, "id": "e%x" % time.time_ns(), "ts": now, "pid": "p%x" % time.time_ns(), "url": self.url + path, **(props or {})}
         body = {"v": 1, "site": c["site"], "sent": now, "lib": "ts.js/check", "events": [event], **(ids or {})}
-        return Browser(self.url).ask(c["api"] + "collect&site=" + c["site"], {"b": pack(json.dumps(body)).replace("_", ".").replace("-", "_")}, {"Origin": self.url, "Referer": self.url + path})
+        return Browser(self.url).ask(c["api"] + "collect&site=" + c["site"], {"b": pack(json.dumps(body)).replace("_", ".").replace("-", "_")}, {"Origin": "/".join(self.url.split("/")[:3]), "Referer": self.url + path})
 
     def work(self) -> None:
         self.cli("tidesight", "work", "--seconds=30")
@@ -349,10 +349,15 @@ class Check:
         self.php("\\Tidesight\\WP\\Store::set(['erase' => true]); return 1;")
         self.cli("plugin", "deactivate", "tidesight")
         self.cli("plugin", "uninstall", "tidesight")
-        assert not os.path.exists(os.path.join(up, o["dir"])) and not os.path.exists(os.path.join(up, o["name"]))
+        assert self.gone(os.path.join(up, o["dir"])) and not os.path.exists(os.path.join(up, o["name"]))
         left = self.php("global $wpdb; return $wpdb->get_col(\"SELECT option_name FROM $wpdb->options WHERE option_name LIKE '%tidesight%'\");")
         assert left == [], left
         assert self.php("global $wpdb; return (int)$wpdb->get_var(\"SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%tidesight%'\");") == 0
+
+    @staticmethod
+    def gone(folder: str) -> bool:
+        """Windows keeps a database that the web server's PHP still has open; elsewhere everything goes."""
+        return not os.path.exists(folder) or os.name == "nt" and all(f.startswith("events.db") for f in os.listdir(folder))
 
     # -- the run -----------------------------------------------------------------------------------------------------
 

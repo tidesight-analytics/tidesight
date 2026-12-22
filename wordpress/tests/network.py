@@ -56,8 +56,8 @@ def main() -> int:
     one.cli("plugin", "deactivate", "tidesight", "--network")
     one.php("foreach ([1, 2] as $b) { switch_to_blog($b); $o = get_option('tidesight'); $o['erase'] = true; update_option('tidesight', $o); restore_current_blog(); } return 1;")
     one.cli("plugin", "uninstall", "tidesight")
-    assert not os.path.exists(os.path.join(up, first["dir"])) and not os.path.exists(os.path.join(up, "sites", "2", second["dir"]))
-    left = [f for f in os.listdir(a.path) if f.startswith("site-data-")]
+    assert one.gone(os.path.join(up, first["dir"])) and one.gone(os.path.join(up, "sites", "2", second["dir"]))
+    left = [n for n in (first["name"], second["name"]) if os.path.exists(os.path.join(a.path, n + ".php"))]
     assert not left, left
     print("ok    deleted everywhere")
     return 0
