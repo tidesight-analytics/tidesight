@@ -8,7 +8,7 @@ The plugin is all of Tidesight, installed as any other plugin: the tracker, the 
 2. In WordPress: **Plugins → Add New → Upload Plugin**, choose the zip, **Install Now**, **Activate**.
 3. Open **Tidesight** in the menu. Visits appear within seconds.
 
-There is no code to paste and nothing to configure. If the host's PHP lacks something, WordPress says what when you click Activate, and nothing is left half installed. Visits of administrators and editors do not count: open the website in a private window to see one arrive. For countries and cities, allow the download of the location databases in **Tidesight → Settings** (about 180 MB on the disk).
+There is no code to paste and nothing to configure. If the host's PHP lacks something, WordPress says what when you click Activate, and nothing is left half installed. Visits of administrators and editors do not count: open the website in a private window to see one arrive. For countries and cities, allow the download of the location databases in **Tidesight → Settings** (about 60 MB).
 
 New versions appear on WordPress's **Updates** page, as for every plugin.
 
