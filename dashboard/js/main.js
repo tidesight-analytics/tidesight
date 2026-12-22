@@ -323,6 +323,7 @@ export function toggleTheme() {
 // ---- render -------------------------------------------------------------------------------------------------------
 let renderToken = 0;
 export async function render() {
+  if (shell() !== 'ready') return;
   const token = ++renderToken;
   tip.hide();
   closePopover();
@@ -384,13 +385,35 @@ function welcome() {
   return g;
 }
 
+// ---- the shell ---------------------------------------------------------------------------------------------------
+// Where the page is, in one word, also on the body (data-shell) for styles, tests and agents: starting, unreachable (the
+// API does not answer), first-account, password-link, signed-out or ready. Only a ready page draws views, answers
+// shortcuts and refreshes itself; leaving that state closes what is open over the page.
+const SIGN_IN = ['first-account', 'password-link', 'signed-out'];
+const shell = () => document.body.dataset.shell;
+function setShell(name) {
+  document.body.dataset.shell = name;
+  const signIn = SIGN_IN.includes(name);
+  document.body.classList.toggle('signed-out', signIn);
+  document.getElementById('login').hidden = !signIn;
+  document.getElementById('shell').hidden = signIn;
+  if (name !== 'ready') { tip.hide(); closePopover(); closeDialogs(); }
+}
+
+function showUnreachable(err) {
+  setShell('unreachable');
+  const retry = el('button', { type: 'button', class: 'btn small', text: 'Try again' });
+  retry.addEventListener('click', () => location.reload());
+  document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, icon('alert'), el('div', {},
+    el('strong', { text: err.body && err.body.access === 'unreadable' ? 'Nobody can sign in now. ' : 'The dashboard API is not reachable. ' }),
+    el('span', { text: err.message })), retry));
+}
+
 // ---- sign-in ----------------------------------------------------------------------------------------------------
-function showLogin(setup = false, message = '') {
-  if (setup) { showSetup(); return; }
-  document.body.classList.add('signed-out');
+function showLogin(message = '') {
+  if (shell() === 'signed-out') return; // the form is there, perhaps half filled in: a late 401 does not empty it
+  setShell('signed-out');
   const root = document.getElementById('login');
-  root.hidden = false;
-  document.getElementById('shell').hidden = true;
   const user = el('input', { class: 'input', name: 'username', autocomplete: 'username', required: true, autofocus: true, 'aria-label': 'User name' });
   const pass = el('input', { class: 'input', name: 'password', type: 'password', autocomplete: 'current-password', required: true, 'aria-label': 'Password' });
   const show = el('button', { type: 'button', class: 'icon-btn eye', 'aria-label': 'Show the password' }, icon('eye'));
@@ -434,12 +457,9 @@ function takeFromHash(re) {
   return m[1];
 }
 
-function showCard(title, sub, ...children) {
-  document.body.classList.add('signed-out');
-  const root = document.getElementById('login');
-  root.hidden = false;
-  document.getElementById('shell').hidden = true;
-  root.replaceChildren(el('div', { class: 'login-card' }, brand(), el('h1', { text: title }),
+function showCard(name, title, sub, ...children) {
+  setShell(name);
+  document.getElementById('login').replaceChildren(el('div', { class: 'login-card' }, brand(), el('h1', { text: title }),
     sub ? el('p', { class: 'login-sub', text: sub }) : null, ...children));
 }
 
@@ -509,12 +529,12 @@ function showSetup(code = '', codeFile = null) {
         : pw.problem()),
     payload: () => ({ code: codeInput.value, user: user.value, password: pw.pass.value }),
     onError: (ex, fail) => {
-      if (ex.status === 409) { showLogin(false, 'Tidesight already has an account: sign in.'); return true; }
+      if (ex.status === 409) { showLogin('Tidesight already has an account: sign in.'); return true; }
       fail(ex.message, ex.status === 401 ? codeInput : null);
       return true;
     },
   });
-  showCard('Welcome', 'Create the first account of this Tidesight.', form);
+  showCard('first-account', 'Welcome', 'Create the first account of this Tidesight.', form);
   setTimeout(() => (code ? user : codeInput).focus(), 0);
 }
 
@@ -524,9 +544,12 @@ async function showPasswordLink(token) {
   try {
     info = await send('POST', 'password_link', { token });
   } catch (ex) {
-    showCard('This link does not work', ex.status === 429 ? ex.message
-      : 'It was used already, replaced by a newer link, or it expired. Ask an admin for a new one.',
-    el('a', { class: 'btn primary wide', href: location.pathname, text: 'Go to the sign-in page' }));
+    const dead = ex.status === 401;
+    const again = el('button', { type: 'button', class: 'btn primary wide', text: 'Try again' }); // the address no longer holds the link
+    again.addEventListener('click', () => showPasswordLink(token));
+    showCard('password-link', dead ? 'This link does not work' : 'This link could not be checked', dead
+      ? 'It was used already, replaced by a newer link, or it expired. Ask an admin for a new one.' : ex.message,
+    dead ? el('a', { class: 'btn primary wide', href: location.pathname, text: 'Go to the sign-in page' }) : again);
     return;
   }
   const user = el('input', { class: 'input', name: 'username', autocomplete: 'username', value: info.user, readonly: true, 'aria-label': 'User name' });
@@ -537,7 +560,7 @@ async function showPasswordLink(token) {
     submitLabel: invite ? 'Choose the password and sign in' : 'Save the new password', busyLabel: 'Saving…', endpoint: 'password_link',
     check: pw.problem, payload: () => ({ token, password: pw.pass.value }),
   });
-  showCard(invite ? 'Welcome, ' + info.user : 'A new password', invite ? 'You are invited to this Tidesight: choose your password.'
+  showCard('password-link', invite ? 'Welcome, ' + info.user : 'A new password', invite ? 'You are invited to this Tidesight: choose your password.'
     : 'Choose a new password for ' + info.user + '. Every other session of yours ends.', form);
   setTimeout(() => pw.pass.focus(), 0);
 }
@@ -578,10 +601,11 @@ function showUpdate() {
 }
 
 async function boot() {
+  setShell('starting');
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
   document.getElementById('theme').addEventListener('click', toggleTheme);
-  events.addEventListener('signedout', () => { if (!PUBLIC) showLogin(false, 'Your session ended: sign in again.'); });
+  events.addEventListener('signedout', () => { if (!PUBLIC && shell() === 'ready') showLogin('Your session ended: sign in again.'); });
   if (!PUBLIC) {
     const setupCode = takeFromHash(/^#setup=([0-9A-Za-z-]{4,40})$/);
     const passwordToken = takeFromHash(/^#password=([A-Za-z0-9_-]{20,200})$/);
@@ -591,8 +615,7 @@ async function boot() {
     } catch (err) {
       if (err.status === 401) { showLogin(); return; }
       if (err.status === 403 && err.body && err.body.setup) { showSetup(setupCode); return; }
-      document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, el('strong', {
-        text: err.body && err.body.access === 'unreadable' ? 'Nobody can sign in now. ' : 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
+      showUnreachable(err);
       return;
     }
     if (state.me && state.me.setup) { showSetup(setupCode, state.me.code_file); return; }
@@ -603,9 +626,7 @@ async function boot() {
     if (state.me && state.me.demo) showDemoBanner();
     showUpdate();
   } catch (err) {
-    if (err.status === 401) return;
-    document.getElementById('view').replaceChildren(el('div', { class: 'error-box' },
-      el('strong', { text: 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
+    if (err.status === 401 && !PUBLIC) showLogin(); else showUnreachable(err);
     return;
   }
   const source = state.repository
@@ -628,8 +649,9 @@ async function boot() {
     // Keep "Updated … ago" honest on a long-open page, and the progress of a rebuild moving.
     let looks = 0;
     const rebuilding = () => state.freshness && state.freshness.derived && state.freshness.derived.state === 'rebuilding';
-    setInterval(() => { if (document.visibilityState === 'visible' && (++looks % 20 === 0 || rebuilding())) refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 15000);
+    setInterval(() => { if (shell() === 'ready' && document.visibilityState === 'visible' && (++looks % 20 === 0 || rebuilding())) refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 15000);
   }
+  setShell('ready');
   render();
 }
 
