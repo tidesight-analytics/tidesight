@@ -365,6 +365,45 @@ def test_export_and_backup(world, tmp_path):
         "admin": {"hash": "pbkdf2_sha256$1000$c2FsdA$aGFzaA"}}
 
 
+def test_a_visit_goes_on_once_its_address_is_allowed(tmp_path, monkeypatch):
+    cfg = make_config(tmp_path)
+    tr = Traffic(cfg, monkeypatch)
+    here = "http://localhost:8000"
+    send = lambda n, page: tr.batch(T0 + n * 1000, "visitorLOCL01", "sessL1", [  # noqa: E731
+        pv("l%d" % n, page, here + "/", T0 + n * 1000), {"t": "event", "id": "m%d" % n, "pid": page, "ts": T0 + n * 1000, "n": "signup"}], origin=here)
+    send(1, "pL1")
+    pipeline.run(cfg)
+    assert [r["site_ok"] for r in sessions(cfg).values()] == [0]
+    cfg.sites["example"].origins.append(here)
+    send(20, "pL1")  # the page that was open all along, then another
+    send(40, "pL2")
+    pipeline.run(cfg)
+    got = sessions(cfg)
+    assert {k: (r["site_ok"], r["pageviews"], r["events"]) for k, r in got.items()} == {"example/sessL1": (1, 2, 2), "example/sessL1-refused": (0, 1, 1)}
+
+
+def test_a_backup_that_fails_leaves_the_good_ones(world, monkeypatch):
+    from tidesight import maintenance
+    root = os.path.join(world.data_dir, "backups")
+    good = os.path.basename(maintenance.backup(world, keep=2)["backup"])
+
+    def full(cfg, target, *more):
+        with open(os.path.join(target, "events.db.gz"), "wb") as f:
+            f.write(b"half")
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(maintenance, "_backup_into", full)
+        for _ in range(3):
+            with pytest.raises(OSError):
+                maintenance.backup(world, keep=2)
+    assert os.listdir(root) == [good]
+    os.mkdir(os.path.join(root, "20260101-000000.part"))  # one that was killed, long ago
+    os.utime(os.path.join(root, "20260101-000000.part"), (1e9, 1e9))
+    again = os.path.basename(maintenance.backup(world, keep=2)["backup"])  # in the same second, perhaps
+    assert sorted(os.listdir(root)) == sorted([good, again]) and again != good
+
+
 def test_page_status_from_meta_and_status_event(tmp_path, monkeypatch):
     cfg = make_config(tmp_path)
     tr = Traffic(cfg, monkeypatch)

@@ -57,15 +57,45 @@ def _utc_day_start(day: str) -> int:
 # Backup
 # ---------------------------------------------------------------------------
 
+PART = ".part"  # the folder of a backup being made
+
+
 def backup(cfg: Config, dest: Optional[str] = None, keep: int = 7, with_replay: bool = False,
            with_derived: bool = False, with_archives: bool = False) -> Dict[str, Any]:
     """Consistent online copies (SQLite backup API), gzip-compressed, rotated: the raw data, the dashboard's own
     data (web.db: segments, notes), the search engines' figures (search.db: they cannot be fetched again beyond 16
-    months), the history imported from other tools (history.db) and the settings kept in the data directory (properties, users, search engine accounts)."""
+    months), the history imported from other tools (history.db) and the settings kept in the data directory (properties, users, search engine accounts).
+    A backup has its name once it is whole: one that fails leaves nothing, and never takes the place of a good one."""
     root = dest or os.path.join(cfg.data_dir, "backups")
-    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
-    target = os.path.join(root, stamp)
-    os.makedirs(target, exist_ok=True)
+    os.makedirs(root, exist_ok=True)
+    for name in os.listdir(root):  # one that was killed
+        if name.endswith(PART) and time.time() - os.path.getmtime(os.path.join(root, name)) > 86400:
+            shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+    while True:
+        target = os.path.join(root, time.strftime("%Y%m%d-%H%M%S", time.gmtime()))
+        try:
+            if not os.path.exists(target):
+                os.mkdir(target + PART)
+                break
+        except FileExistsError:
+            pass
+        time.sleep(0.2)  # another one began in the same second
+    try:
+        done = _backup_into(cfg, target + PART, with_replay, with_derived, with_archives)
+        os.rename(target + PART, target)
+    except BaseException:
+        shutil.rmtree(target + PART, ignore_errors=True)
+        raise
+    # Rotation: keep the newest `keep` backup folders.
+    folders = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d[:8].isdigit() and not d.endswith(PART))
+    removed = []
+    for old in folders[:-keep] if keep > 0 else []:
+        shutil.rmtree(os.path.join(root, old), ignore_errors=True)
+        removed.append(old)
+    return {"backup": target, "files": done, "removed": removed}
+
+
+def _backup_into(cfg: Config, target: str, with_replay: bool, with_derived: bool, with_archives: bool) -> List[Dict[str, Any]]:
     names = (["events.db", "web.db", "search.db", "history.db"] + (["replay.db"] if with_replay else [])
              + (["derived.db"] if with_derived else []))
     if with_archives:
@@ -94,13 +124,7 @@ def backup(cfg: Config, dest: Optional[str] = None, keep: int = 7, with_replay: 
         if os.path.exists(src_path):
             shutil.copy2(src_path, os.path.join(target, name))
             done.append({"file": name})
-    # Rotation: keep the newest `keep` backup folders.
-    folders = sorted(d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d)) and d[:8].isdigit())
-    removed = []
-    for old in folders[:-keep] if keep > 0 else []:
-        shutil.rmtree(os.path.join(root, old), ignore_errors=True)
-        removed.append(old)
-    return {"backup": target, "files": done, "removed": removed}
+    return done
 
 
 # ---------------------------------------------------------------------------
@@ -179,8 +203,8 @@ def _delete_in_batches(conn: sqlite3.Connection, table: str, where: str, args: T
 def _hold_numbers(econn: sqlite3.Connection) -> None:
     """Before raw visits are deleted from events.db. SQLite gives the number of its last row again once that row is gone,
     but enrichment goes on after the last number it has seen, and archives keep their rows under their numbers: a number
-    given twice is a visit nobody counts. An empty hit and an empty request take the next ones; no reader sees them, as
-    the hit has no request and the request no site, and the ones of last time go."""
+    given twice is a visit nobody counts. An empty hit and an empty request take the next ones. The hit has no request
+    (request_id = 0) and the request no site, so no report sees them; the hit of last time goes."""
     if os.path.basename(econn.execute("PRAGMA database_list").fetchone()[2]) != "events.db":
         return  # an archive: its rows come from events.db with their numbers
     now = int(time.time() * 1000)
