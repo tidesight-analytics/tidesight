@@ -126,6 +126,9 @@ svg { flex: none; }
 .brand-mark { width: 34px; height: 34px; flex: none; }
 .brand-mark .wave { animation: drift 7s ease-in-out infinite alternate; transform-origin: center; }
 @keyframes drift { from { transform: translateX(-2px); } to { transform: translateX(2px); } }
+.skip { position: fixed; left: 8px; top: -60px; z-index: 200; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); font: inherit; }
+.skip:focus { top: 8px; }
+.page-title:focus { outline: none; }
 /* Endless animations rest while nobody uses the page (main.js, restWhenIdle). */
 .idle .brand-mark .wave { animation-play-state: paused; }
 .idle :is(.live-now i, .live-pill i, .pulse) { animation: none; }
@@ -201,7 +204,7 @@ svg { flex: none; }
   .filters { position: static; }
   .bar-right { flex-wrap: wrap; margin-left: 0; }
   .ctl-label { display: none; }
-  .head-tools { flex-wrap: wrap; } .head-tools kbd, .bar-sep { display: none; }
+  .head-tools { flex-wrap: wrap; } kbd, .head-tools .search-label, .bar-sep { display: none; }
 }
 .ctl {
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 8px;
@@ -637,6 +640,7 @@ table.report.compact td { padding-top: 6px; padding-bottom: 6px; }
 .funnel-step { display: grid; grid-template-columns: 220px 1fr 120px; align-items: center; gap: 12px; padding: 6px 0; }
 .funnel-step .track { height: 22px; background: var(--surface-sunk); border-radius: 0 4px 4px 0; position: relative; }
 .funnel-step .track span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; }
+@media (max-width: 880px) { .funnel-step { grid-template-columns: minmax(0, 1fr) auto; } .funnel-step .track { grid-column: 1 / -1; grid-row: 2; } }
 
 /* ---- heatmap & replay viewers ------------------------------------------------------------ */
 .viewer { position: relative; border: 1px solid var(--border); border-radius: 8px; overflow: auto; background: var(--surface-sunk); max-height: 78vh; }

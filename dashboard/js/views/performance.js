@@ -33,7 +33,7 @@ export async function render(root, ctx) {
       el('a', { class: 'crumb', href: back, text: 'Every page' }), el('span', { class: 'crumb-sep', text: '›' }),
       el('b', { class: 'crumb-value', text: page }))), tiles.body);
   }
-  const grid = el('div', { class: 'tiles', style: { gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', borderBottom: '0' } });
+  const grid = el('div', { class: 'tiles', style: { gridTemplateColumns: 'repeat(auto-fit, minmax(132px, 1fr))', borderBottom: '0' } });
   for (const m of METRICS) {
     const v = res.vitals[m.key];
     const tile = el('div', { class: 'tile', style: { cursor: 'default' } });

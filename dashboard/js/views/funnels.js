@@ -28,7 +28,7 @@ export async function render(root, ctx) {
       const type = el('select', { class: 'input', 'aria-label': 'Step type' },
         el('option', { value: 'page', text: 'Page', selected: st.type === 'page' }), el('option', { value: 'event', text: 'Event', selected: st.type === 'event' }));
       type.addEventListener('change', () => { st.type = type.value; });
-      const value = el('input', { class: 'input', value: st.value, 'aria-label': 'Step value', placeholder: st.type === 'page' ? '/path or /blog/*' : 'event name', style: { flex: '1' } });
+      const value = el('input', { class: 'input', value: st.value, 'aria-label': 'Step value', placeholder: st.type === 'page' ? '/path or /blog/*' : 'event name', style: { flex: '1', minWidth: '0' } });
       value.addEventListener('input', () => { st.value = value.value; });
       const del = el('button', { class: 'btn', type: 'button', text: 'Remove', disabled: steps.length <= 1 });
       del.addEventListener('click', () => { steps.splice(i, 1); drawEditor(); });

@@ -247,7 +247,7 @@ function renderHead(ctx, meta) {
     }).catch(() => {});
   }
   const k = el('button', { type: 'button', class: 'ctl ghost', 'aria-label': 'Search and commands' }, icon('search'),
-    el('span', { text: 'Search' }), el('kbd', { text: navigator.platform && /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' }));
+    el('span', { class: 'search-label', text: 'Search' }), el('kbd', { text: navigator.platform && /Mac/.test(navigator.platform) ? '⌘K' : 'Ctrl K' }));
   k.addEventListener('click', () => openPalette(context()));
   tools.appendChild(k);
 }
@@ -287,7 +287,7 @@ function renderBar(ctx, meta) {
     hint(cmp, { previous: 'Compared with the previous period', year: 'Compared with the same period last year', custom: 'Compared with a custom period' }[ctx.compare.mode]);
     left.appendChild(cmp);
   } else if (!PUBLIC) {
-    const c = el('button', { type: 'button', class: 'ctl ghost' }, icon('compare'), el('span', { text: 'Compare' }));
+    const c = el('button', { type: 'button', class: 'ctl ghost', 'aria-label': 'Compare' }, icon('compare'), el('span', { class: 'ctl-label', text: 'Compare' }));
     hint(c, 'Compare with the previous period (C)');
     c.addEventListener('click', () => menu(c, [{ heading: 'Compare with' },
       { label: 'Previous period', hint: fmt.range(...shiftRange(ctx.from, ctx.to, -1)), onClick: () => go(ctx.view, { compare: 'previous' }) },
@@ -672,6 +672,7 @@ function restWhenIdle() {
 
 async function boot() {
   restWhenIdle();
+  document.getElementById('skip').addEventListener('click', () => document.getElementById('title').focus());
   setShell('starting');
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
