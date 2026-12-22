@@ -1,6 +1,6 @@
 // Chart components in plain SVG/HTML. Labels come from visitors' data, so text is always set with
 // textContent (never innerHTML). Colours come from CSS variables, so both themes render correctly.
-import { cssVar, el, hint, icon, icons, s, tip } from './dom.js';
+import { cssVar, el, hint, icon, icons, newest, s, tip } from './dom.js';
 import * as fmt from './fmt.js';
 import { exportRows, menu } from './ui.js';
 
@@ -441,7 +441,7 @@ export function projectEqualEarth(lon, lat) {
 }
 export async function worldMap(container, { values, format = fmt.num, label = 'Visitors', onClick, points = [] }) {
   container.classList.add('map', 'chart');
-  const world = await loadWorld();
+  const world = await newest(container, loadWorld());
   container.replaceChildren();
   const svgEl = s('svg', { viewBox: world.viewBox, role: 'img', 'aria-label': 'World map of ' + label.toLowerCase() });
   const vals = Object.values(values).filter((v) => v > 0).sort((a, b) => a - b);

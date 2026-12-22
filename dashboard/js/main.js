@@ -329,7 +329,7 @@ export async function render() {
   closePopover();
   closeDialogs();
   const ctx = context();
-  clearReports();
+  clearReports(ctx);
   if (PUBLIC && !PUBLIC_VIEWS.has(ctx.view)) { go('overview', {}, true); return; }
   const meta = metaOf(ctx.view);
   if (ctx.site && !PUBLIC) storage.set('ts_dash_site', ctx.site);
