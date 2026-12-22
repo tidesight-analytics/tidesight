@@ -17,6 +17,7 @@ import os
 import socket
 import tarfile
 import threading
+import time
 import types
 from typing import Any, Dict, Iterator, List
 
@@ -893,3 +894,88 @@ def test_download_mirror_reports_every_file(server, tmp_path):
 def test_download_mirror_rejects_bad_arguments(tmp_path, kwargs):
     with pytest.raises(ValueError):
         geo_update.download_mirror(str(tmp_path), **kwargs)
+
+
+class Ranges:
+    """A website that serves one file in slow pieces, and the rest of it when asked (Range, If-Range)."""
+
+    def __init__(self, body: bytes, tag: str) -> None:
+        self.body, self.tag, self.asked = body, tag, []
+        site = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                wanted, tag = self.headers.get("Range"), self.headers.get("If-Range")
+                site.asked.append(wanted)
+                start = int(wanted[6:-1]) if wanted and tag == site.tag else 0
+                self.send_response(206 if start else 200)
+                if start:
+                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(site.body) - 1, len(site.body)))
+                self.send_header("ETag", site.tag)
+                self.send_header("Content-Length", str(len(site.body) - start))
+                self.end_headers()
+                try:
+                    self.wfile.write(site.body[start:])
+                except OSError:  # the client had enough
+                    pass
+
+            def log_message(self, *args: Any) -> None:
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+
+@pytest.fixture
+def ranges(monkeypatch):
+    monkeypatch.setenv("no_proxy", "*")
+    monkeypatch.setattr(geo_update, "CHUNK_SIZE", 1000)
+    site = Ranges(gzip.compress(city_db(), 0), '"v1"')
+    yield site
+    site.httpd.shutdown()
+    site.httpd.server_close()
+
+
+def test_a_download_out_of_time_goes_on_where_it_was(ranges, tmp_path):
+    def call(until: Any = None) -> List[str]:
+        return download_dbip(str(tmp_path), kinds=["city"], month="2026-10", base_url=ranges.url, until=until)
+
+    calls = 0
+    while True:  # one piece per call
+        try:
+            paths = call(until=0.0)
+            break
+        except geo_update.Paused:
+            calls += 1
+            assert os.path.getsize(str(tmp_path / ".dbip-city-lite.mmdb.download")) == calls * 1000
+            assert not (tmp_path / "dbip-city-lite.mmdb").exists()
+    assert calls == (len(ranges.body) - 1) // 1000 and ranges.asked[:3] == [None, "bytes=1000-", "bytes=2000-"]
+    assert (tmp_path / "dbip-city-lite.mmdb").read_bytes() == city_db()
+    assert paths == [str(tmp_path / "dbip-city-lite.mmdb")] and os.listdir(str(tmp_path)) == ["dbip-city-lite.mmdb"]
+
+    # Stopped while unpacking: nothing is asked again.
+    with pytest.raises(geo_update.Paused):
+        call(until=0.0)
+    (tmp_path / ".dbip-city-lite.mmdb.download").write_bytes(ranges.body)
+    asked = len(ranges.asked)
+    call()
+    assert len(ranges.asked) == asked
+
+
+def test_a_download_starts_over_when_the_file_changed_meanwhile(ranges, tmp_path):
+    with pytest.raises(geo_update.Paused):
+        download_dbip(str(tmp_path), kinds=["city"], month="2026-10", base_url=ranges.url, until=0.0)
+    ranges.body, ranges.tag = gzip.compress(city_db(epoch=9), 0), '"v2"'
+    download_dbip(str(tmp_path), kinds=["city"], month="2026-10", base_url=ranges.url)
+    assert (tmp_path / "dbip-city-lite.mmdb").read_bytes() == city_db(epoch=9)
+
+
+def test_leftovers_are_removed(tmp_path):
+    old, now = time.time() - 4 * 86400, time.time() - 60
+    for name, at in ((".a.mmdb.x.part", old), (".b.mmdb.x.part", now), (".c.mmdb.download", old), (".c.mmdb.download.json", old),
+                     (".d.mmdb.download", now), ("e.mmdb", old)):
+        (tmp_path / name).write_bytes(b"x")
+        os.utime(str(tmp_path / name), (at, at))
+    geo_update.clean(str(tmp_path))
+    assert sorted(os.listdir(str(tmp_path))) == [".b.mmdb.x.part", ".d.mmdb.download", "e.mmdb"]

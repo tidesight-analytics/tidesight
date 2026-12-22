@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""The plugin on a network of websites (multisite): each has its own statistics, address and people.
+
+    python wordpress/tests/network.py --url http://localhost:8080 --path /srv/network --wp "wp"
+
+A WordPress network made for tests, in folders, with a second website at /second/. Same options as check.py.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+from check import Browser, Check, options
+
+
+def main() -> int:
+    a = options(__doc__).parse_args()
+    one = Check(a)
+    one.cli("plugin", "deactivate", "tidesight", "--network", ok=False)
+    one.copy()
+    a2 = options(__doc__).parse_args()
+    a2.url = a.url.rstrip("/") + "/second"
+    two = Check(a2)
+    for c in (one, two):
+        c.php("delete_option('tidesight'); return 1;")
+    print("activating on the whole network", flush=True)
+    one.cli("plugin", "activate", "tidesight", "--network")
+    two.php("return 1;")  # any request that is not a visitor's prepares the site
+    first, second = one.option(), two.option()
+    assert first["site"] and second["site"] and first["name"] != second["name"] and first["dir"] != second["dir"], (first, second)
+    print("ok    each website has its own statistics")
+    up = os.path.join(a.path, "wp-content", "uploads")
+    assert os.path.isfile(os.path.join(up, first["dir"], "properties.json"))
+    assert os.path.isfile(os.path.join(up, "sites", "2", second["dir"], "properties.json"))
+    page1, page2 = Browser(a.url).page("/"), Browser(a2.url).page("/")
+    c1, c2 = one.config(page1), two.config(page2)
+    assert first["name"] in c1["api"] and second["name"] in c2["api"], (c1, c2)
+    for c, conf, path in ((one, c1, "/"), (two, c2, "/")):
+        assert c.beacon(path, conf)[0] in (200, 204)
+    assert two.beacon("/hello-world/", c2)[0] in (200, 204)
+    time.sleep(1)
+    one.work()
+    two.work()
+    one.a.url = a.url
+    totals = []
+    for c in (one, two):
+        got = c.php("$o = \\Tidesight\\WP\\Stats::about('overview', 1); return $o['totals']['pageviews'];")
+        totals.append(got)
+    assert totals == [1, 2], totals
+    print("ok    visits are counted apart: %s" % totals)
+    assert Browser(a2.url).ask("/%s/health" % second["name"])[0] == 200
+    s = two.api("overview", {"site": second["site"]})
+    assert s[0] == 200 and s[1]["totals"]["pageviews"] == 2, s
+    print("ok    the second website's dashboard")
+    one.cli("plugin", "deactivate", "tidesight", "--network")
+    one.php("foreach ([1, 2] as $b) { switch_to_blog($b); $o = get_option('tidesight'); $o['erase'] = true; update_option('tidesight', $o); restore_current_blog(); } return 1;")
+    one.cli("plugin", "uninstall", "tidesight")
+    assert not os.path.exists(os.path.join(up, first["dir"])) and not os.path.exists(os.path.join(up, "sites", "2", second["dir"]))
+    left = [f for f in os.listdir(a.path) if f.startswith("site-data-")]
+    assert not left, left
+    print("ok    deleted everywhere")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

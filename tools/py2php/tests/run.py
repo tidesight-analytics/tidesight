@@ -32,7 +32,7 @@ NOT_FOR_PHP = {
     "test_toml": ("test_excessive_nesting",),  # PHP functions call each other until the memory is used up
     "test_ua": ("test_fake_uap", "test_pure_env"),
 }
-LEFT_OUT = {"test_fcgi", "test_updates", "test_conformance", "test_demo", "mp_helpers", "mmdb_writer"}
+LEFT_OUT = {"test_fcgi", "test_updates", "test_conformance", "test_demo", "test_install", "test_serve", "mp_helpers", "mmdb_writer"}
 
 
 class TestTranslator(py2php.Translator):

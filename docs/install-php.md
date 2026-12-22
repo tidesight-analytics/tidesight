@@ -1,0 +1,70 @@
+# Tidesight on a host with PHP
+
+The PHP edition is the whole of Tidesight for hosts that run PHP and nothing else: cPanel, Plesk, hPanel, or a folder reached by FTP. The same collector, analysis, dashboard and API as the Python edition, with nothing to configure: no database to create, no cron job, no command line.
+
+It needs **PHP 7.4 or later** (64-bit) with SQLite and mbstring, as nearly every host has. Tidesight checks it on the first visit, and says what is missing. For a WordPress website, take [the plugin](wordpress.md) instead.
+
+## Install
+
+1. **Make a place for it.** The best is a subdomain with HTTPS, `stats.example.com`, whose folder is empty. An empty folder of the website works too: `example.com/stats`.
+2. **Upload.** Download [tidesight-php.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip) and unpack it there: with the host's file manager (Upload, then Extract), or by FTP. Over SSH:
+   ```sh
+   cd ~/stats.example.com
+   curl -LO https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip
+   unzip -q tidesight-php.zip && rm tidesight-php.zip
+   ```
+   The folder then holds `index.php`, `.htaccess`, `.user.ini` and `tidesight/`. File managers and FTP programs may hide the two names that begin with a dot: make sure that they are there.
+3. **Open the address.** Tidesight writes `tidesight.toml` and `data/`, and asks for a setup code: it is in the file `data/setup-code.txt`. The code proves that the installation is yours; bots find new websites within minutes. Then choose a name and a password.
+4. **Add your website:** Properties → Add property. It gives the line to paste in the `<head>` of its pages, and turns green when the first visit arrives.
+
+## What happens by itself
+
+- **The jobs.** Reports are made once a minute at most, right after a request that was answered, so no visitor waits for them. A website without any visit has nothing to do. With a cron job they also run in quiet hours: open `https://stats.example.com/jobs` every few minutes (`curl -s https://stats.example.com/jobs`).
+- **Privacy of the data.** `.htaccess` sends every request to Tidesight, so that no file of the folder is ever handed out. Tidesight checks it from the outside every ten minutes, and stops if the web server ignores it.
+- **New versions.** The dashboard says when there is one (bottom left). **Update** downloads it, checks it, puts it in the place of `tidesight/` and keeps the previous one beside it, in `tidesight.previous/`. By hand: unpack the new zip over the old one; `tidesight.toml` and `data/` are not in it.
+
+## nginx
+
+nginx does not read `.htaccess`. On a server of your own, send everything to `index.php`:
+
+```nginx
+server {
+    server_name stats.example.com;
+    root /var/www/stats.example.com;
+    client_max_body_size 20m;
+
+    location / {
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root/index.php;
+        fastcgi_param SCRIPT_NAME /index.php;
+        fastcgi_pass unix:/run/php/php-fpm.sock;
+    }
+}
+```
+
+## Keep the data elsewhere
+
+To keep the databases out of the website's folder, move `data/` and say where it is in `tidesight.toml`:
+
+```toml
+[server]
+data_dir = "/home/USER/tidesight-data"
+log_file = "/home/USER/tidesight-data/tidesight.log"
+
+[enrich]
+geo_dir = "/home/USER/tidesight-data/geo"
+```
+
+All settings: [`configuration.md`](configuration.md). A Python installation and a PHP one read the same files: `tidesight.toml` and `data/` can move from one to the other.
+
+## If something is wrong
+
+- **"Tidesight cannot run here yet":** the page says what this PHP lacks. The host's panel usually has the choice of the PHP version and its extensions.
+- **"Tidesight has stopped: its files could be downloaded":** the web server ignores `.htaccess`, or it is missing from the folder. Upload it again (it is in the zip), or see nginx above.
+- **A white page or an error 500:** the reason is in the PHP error log of the host's panel, and in `data/tidesight.log`.
+- **Reports stay empty while visits arrive:** the website cannot open its own address, and its PHP cannot work after it answered. Add the cron job above.
+- **Countries are missing:** the location databases (about 100 MB) are downloaded in the first hour, a piece at a time. Property → Status shows them; a host that forbids outgoing connections cannot get them: upload the files to `data/geo/` then ([`configuration.md`](configuration.md)).
+
+## How it is made
+
+`python tools/build_php.py` translates `server/python` to PHP and adds the PHP collector, the dashboard and the tracker as they are: [`tools/py2php`](../tools/py2php/README.md). There is no second program to maintain, and the same tests run on both.

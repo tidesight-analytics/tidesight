@@ -5,6 +5,9 @@ database, checks that it opens as a valid MaxMind DB, then atomically
 replaces the previous copy: the file is written to a temporary name in the
 destination folder and moved into place with ``os.replace``. Readers never
 see a partial file, and a failed download leaves the old database in place.
+A download that runs out of time (``until``), or whose process is stopped,
+goes on from where it was at the next call: hosts stop scripts after a while,
+and these files are large.
 
 - **MaxMind GeoLite2 / GeoIP2** need an account ID and a license key (free
   for GeoLite2).
@@ -28,19 +31,21 @@ import datetime
 import functools
 import gzip
 import hashlib
+import json
 import os
 import posixpath
 import re
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import IO, Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import IO, Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from . import mmdb
 
-__all__ = ["GeoUpdateError", "download_dbip", "download_maxmind", "download_mirror"]
+__all__ = ["GeoUpdateError", "Paused", "clean", "download_dbip", "download_maxmind", "download_mirror"]
 
 USER_AGENT = "tidesight-geo-update"
 TIMEOUT_SECONDS = 60  # per connection attempt and per read, not for the whole download
@@ -80,12 +85,17 @@ class GeoUpdateError(RuntimeError):
         self.updated: List[str] = list(updated or [])
 
 
+class Paused(Exception):
+    """The time allowed is over. What was downloaded is kept: the next call goes on from there."""
+
+
 def download_maxmind(
     dest_dir: str,
     account_id: str,
     license_key: str,
     editions: Sequence[str] = ("GeoLite2-City", "GeoLite2-ASN"),
     base_url: str = MAXMIND_BASE_URL,
+    until: Optional[float] = None,
 ) -> List[str]:
     """Download MaxMind editions into *dest_dir* as ``<edition>.mmdb``.
 
@@ -107,8 +117,9 @@ def download_maxmind(
         url = f"{base}/geoip/databases/{edition}/download?suffix=tar.gz"
         dest = os.path.join(dest_dir, f"{edition}.mmdb")
         try:
-            with _open_url(url, authorization=f"Basic {token}") as response:
-                _install(dest, functools.partial(_extract_mmdb, response, f"{edition}.mmdb"))
+            _fetch(url, dest, functools.partial(_extract_mmdb, f"{edition}.mmdb"), until, f"Basic {token}")
+        except Paused:
+            raise
         except Exception as exc:  # report every edition, then raise once
             failures.append((f"{edition}: {_describe(exc, _MAXMIND_HINTS)}", exc))
         else:
@@ -122,6 +133,7 @@ def download_dbip(
     kinds: Sequence[str] = ("city", "asn"),
     month: Optional[str] = None,
     base_url: str = DBIP_BASE_URL,
+    until: Optional[float] = None,
 ) -> List[str]:
     """Download DB-IP Lite databases into *dest_dir* as ``dbip-<kind>-lite.mmdb``.
 
@@ -146,8 +158,9 @@ def download_dbip(
         dest = os.path.join(dest_dir, f"dbip-{kind}-lite.mmdb")
         urls = [f"{base}/dbip-{kind}-lite-{release}.mmdb.gz" for release in months]
         try:
-            with _open_first_published(urls) as response:
-                _install(dest, functools.partial(_gunzip, response))
+            _fetch(urls, dest, _gunzip, until)
+        except Paused:
+            raise
         except Exception as exc:  # report every kind, then raise once
             failures.append((f"dbip-{kind}-lite: {_describe(exc, _DBIP_HINTS)}", exc))
         else:
@@ -160,6 +173,7 @@ def download_mirror(
     dest_dir: str,
     names: Sequence[str] = MIRROR_FILES,
     base_url: str = MIRROR_BASE_URL,
+    until: Optional[float] = None,
 ) -> List[str]:
     """Download ip-location-db databases into *dest_dir* as ``<name>.mmdb``.
 
@@ -183,14 +197,109 @@ def download_mirror(
                 expected = response.read(1024).decode("ascii", "replace").split()
             if not expected or not _SHA256.match(expected[0]):
                 raise GeoUpdateError("the published checksum is not a SHA-256")
-            with _open_url(f"{base}/latest/{name}.mmdb") as response:
-                _install(dest, functools.partial(_copy_checked, response, expected[0].lower()))
+            _fetch(f"{base}/latest/{name}.mmdb", dest, functools.partial(_copy_checked, expected[0].lower()), until)
+        except Paused:
+            raise
         except Exception as exc:  # report every file, then raise once
             failures.append((f"{name}: {_describe(exc, {})}", exc))
         else:
             updated.append(dest)
     _raise_failures("ip-location-db", failures, updated)
     return updated
+
+
+def _fetch(
+    urls: Union[str, Sequence[str]],
+    dest: str,
+    unpack: Callable[[IO[bytes], IO[bytes]], None],
+    until: Optional[float],
+    authorization: Optional[str] = None,
+) -> None:
+    """Download a URL (or the first published of several), and put what *unpack* makes of it in *dest*."""
+    path = _partial(dest)
+    try:
+        _download(urls, path, until, authorization)
+        with open(path, "rb") as source:
+            _install(dest, functools.partial(unpack, source))
+    except Paused:
+        raise
+    except BaseException:
+        _forget(path)
+        raise
+    _forget(path)
+
+
+def _partial(dest: str) -> str:
+    return os.path.join(os.path.dirname(os.path.abspath(dest)), f".{os.path.basename(dest)}.download")
+
+
+def _forget(path: str) -> None:
+    _remove(path)
+    _remove(path + ".json")
+
+
+def _download(urls: Union[str, Sequence[str]], path: str, until: Optional[float], authorization: Optional[str]) -> None:
+    """Download to *path*, after what an earlier call left there if the server still has that very file (its ETag or
+    date, asked with If-Range). ``Paused`` once ``time.monotonic()`` passes *until*."""
+    left = _read_note(path + ".json")
+    known = [urls] if isinstance(urls, str) else list(urls)
+    have = os.path.getsize(path) if left.get("url") in known and left.get("tag") and os.path.exists(path) else 0
+    if have and have == left.get("size"):
+        return  # it is all there: the call was stopped while unpacking it
+    headers = {"Range": f"bytes={have}-", "If-Range": str(left["tag"])} if have else {}
+    if have:
+        url, answer = str(left["url"]), _open_url(str(left["url"]), authorization, headers)
+    elif isinstance(urls, str):
+        url, answer = urls, _open_url(urls, authorization)
+    else:
+        url, answer = _open_first_published(urls)
+    with answer as response:
+        mode = "ab"
+        if response.status != 206 or not str(response.headers.get("Content-Range")).startswith(f"bytes {have}-"):
+            have, mode = 0, "wb"
+        length = str(response.headers.get("Content-Length") or "")
+        size = have + int(length) if length.isdigit() else None
+        tag = response.headers.get("ETag") or ""
+        if not tag.startswith('"'):  # a weak one does not say that the bytes are the same
+            tag = response.headers.get("Last-Modified") or ""
+        with open(path + ".json", "w", encoding="utf-8") as fh:
+            json.dump({"url": url, "tag": tag, "size": size}, fh)
+        with open(path, mode) as out:
+            while True:
+                chunk = response.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                have += len(chunk)
+                if have > MAX_DATABASE_SIZE:
+                    raise GeoUpdateError(f"the database is larger than {MAX_DATABASE_SIZE} bytes")
+                out.write(chunk)
+                if until is not None and time.monotonic() > until and have != size:
+                    raise Paused(os.path.basename(path))
+    if size is not None and have != size:
+        raise GeoUpdateError("the download was cut short")
+
+
+def _read_note(path: str) -> Dict[str, Any]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            note = json.load(fh)
+        return note if isinstance(note, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def clean(dest_dir: str, older_than: float = 3 * 86400) -> None:
+    """Remove what calls that were stopped left behind: files half unpacked for more than an hour, and downloads that
+    nothing went on with for *older_than* seconds."""
+    now = time.time()
+    for name in os.listdir(dest_dir):
+        limit = 3600 if name.endswith(".part") else older_than if name.endswith((".download", ".download.json")) else None
+        path = os.path.join(dest_dir, name)
+        try:
+            if name.startswith(".") and limit is not None and now - os.path.getmtime(path) > limit:
+                os.remove(path)
+        except OSError:
+            pass
 
 
 class _Hashing:
@@ -205,7 +314,7 @@ class _Hashing:
         self.out.write(chunk)
 
 
-def _copy_checked(source: IO[bytes], sha256: str, out: IO[bytes]) -> None:
+def _copy_checked(sha256: str, source: IO[bytes], out: IO[bytes]) -> None:
     """Copy *source* to *out*; raise unless its SHA-256 is *sha256*."""
     hashing = _Hashing(out)
     _copy_stream(source, hashing)  # type: ignore[arg-type]
@@ -213,20 +322,20 @@ def _copy_checked(source: IO[bytes], sha256: str, out: IO[bytes]) -> None:
         raise GeoUpdateError("the download does not match its published SHA-256 (try again later)")
 
 
-def _open_url(url: str, authorization: Optional[str] = None) -> Any:
+def _open_url(url: str, authorization: Optional[str] = None, headers: Optional[Dict[str, str]] = None) -> Any:
     """GET *url*; HTTP errors raise urllib.error.HTTPError."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
     if authorization:
         # Unredirected headers are not copied to the request a redirect makes.
         request.add_unredirected_header("Authorization", authorization)
     return urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)
 
 
-def _open_first_published(urls: Sequence[str]) -> Any:
-    """Open the first URL that is not a 404."""
+def _open_first_published(urls: Sequence[str]) -> Tuple[str, Any]:
+    """Open the first URL that is not a 404: (the URL, its answer)."""
     for url in urls:
         try:
-            return _open_url(url)
+            return url, _open_url(url)
         except urllib.error.HTTPError as exc:
             exc.close()
             if exc.code != 404:
@@ -265,7 +374,7 @@ def _verify(path: str) -> None:
         raise GeoUpdateError(f"the download is not a valid MaxMind DB: {exc}") from exc
 
 
-def _extract_mmdb(source: IO[bytes], member_name: str, out: IO[bytes]) -> None:
+def _extract_mmdb(member_name: str, source: IO[bytes], out: IO[bytes]) -> None:
     """Copy *member_name* out of a streamed .tar.gz without touching other paths."""
     wanted = member_name.lower()
     with tarfile.open(fileobj=source, mode="r|gz") as archive:

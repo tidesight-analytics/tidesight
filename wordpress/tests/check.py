@@ -396,8 +396,8 @@ class Check:
         return 1 if failed else 0
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+def options(about: str | None) -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=about, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", required=True)
     ap.add_argument("--path", required=True)
     ap.add_argument("--wp", default="wp")
@@ -407,7 +407,11 @@ def main() -> int:
     ap.add_argument("--apache", action="store_true")
     ap.add_argument("--only", help="only these checks (the start of their names, separated by commas), on the plugin as it is there")
     ap.add_argument("--keep", action="store_true", help="leave the plugin active at the end")
-    return Check(ap.parse_args()).run()
+    return ap
+
+
+def main() -> int:
+    return Check(options(__doc__).parse_args()).run()
 
 
 if __name__ == "__main__":
