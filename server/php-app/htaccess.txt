@@ -1,0 +1,18 @@
+# Tidesight's PHP edition: every request goes to index.php, for files that exist too, so the web server never hands out
+# a file of this folder. Only the tracker's scripts, which are public, are served directly.
+Options -Indexes
+DirectoryIndex index.php
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule ^\.well-known/ - [L]
+RewriteRule ^(ts\.js|ts\.all\.js|ts/[A-Za-z0-9_-]+\.js)$ tidesight/tracker/build/$1 [END]
+RewriteCond %{HTTP:Authorization} .
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^index\.php(/|$) - [L]
+RewriteRule ^ index.php [L]
+</IfModule>
+<IfModule !mod_rewrite.c>
+<FilesMatch "(?i)\.(toml|db|json|log|txt|jsonl)$|-(wal|shm|journal)$">
+Require all denied
+</FilesMatch>
+</IfModule>

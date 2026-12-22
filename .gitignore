@@ -37,3 +37,8 @@ tracker/test/dashboard/.data/
 # The website build (tools/build_site.py)
 _site/
 site/.cache/
+
+# The PHP edition and the WordPress plugin (tools/build_php.py, tools/build_wordpress.py), and scratch builds
+/_php/
+/_wordpress/
+/build/
