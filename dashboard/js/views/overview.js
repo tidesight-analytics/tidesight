@@ -186,5 +186,5 @@ function annotationsDialog(ctx, data, day) {
   draw();
   dialog({ title: 'Annotations', subtitle: 'Shared with everyone who sees this property', width: 620,
     body: el('div', { class: 'stack' }, el('div', { class: 'ann-add' }, field('Day', dayIn), field('Note', text, null, { wide: true }), add), list),
-    onClose: () => { if (changed) ctx.go(ctx.view, {}, true); } });
+    onClose: (reason) => { if (changed && reason !== 'navigation') ctx.go(ctx.view, {}, true); } });
 }

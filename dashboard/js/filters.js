@@ -255,7 +255,7 @@ function saveSegmentDialog(ctx, existing = null) {
       await loadSegments(ctx, true);
       d.close();
       toast(existing ? 'Segment renamed' : 'Segment saved', { kind: 'success' });
-      ctx.go(ctx.view, {}, true);
+      if (ctx.current()) ctx.go(ctx.view, {}, true);
     } catch (e) {
       save.disabled = false;
       toast(e.message, { kind: 'error' });
@@ -286,7 +286,7 @@ async function manageSegments(ctx) {
       el('span', { class: 'spacer' }), rename, del));
     }
   };
-  const d = dialog({ title: 'Segments', body, width: 560, onClose: () => ctx.go(ctx.view, {}, true) });
+  const d = dialog({ title: 'Segments', body, width: 560, onClose: (reason) => { if (reason !== 'navigation') ctx.go(ctx.view, {}, true); } });
   draw(list);
 }
 

@@ -4,8 +4,8 @@ import { collectorBase, send } from '../api.js';
 import { card, columnChart, el, icon } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
-import { refreshSites } from '../main.js';
-import { go, hrefFor } from '../state.js';
+import { redrawHead, refreshSites } from '../main.js';
+import { go, hrefFor, route } from '../state.js';
 import { confirm, copyText, field, segmented, tagInput, toast, toggle } from '../ui.js';
 import { historyImports } from './property-history.js';
 import { searchEngines } from './property-search.js';
@@ -65,7 +65,7 @@ export async function render(root, ctx) {
   try {
     p = await ctx.rawApi('property', { site });
   } catch (e) {
-    if (e.status === 404) { go('properties'); return; }
+    if (e.status === 404) { if (ctx.current()) go('properties'); return; }
     throw e;
   }
   const tab = TABS.some((t) => t.key === ctx.params.get('tab')) ? ctx.params.get('tab') : 'general';
@@ -96,7 +96,7 @@ export async function render(root, ctx) {
       const fresh = await send('PUT', 'property', changes, { site: p.id });
       toast(message, { kind: 'success' });
       await refreshSites();
-      ctx.go('property', { site: p.id, tab }, true);
+      if (ctx.current()) ctx.go('property', { site: p.id, tab }, true); else redrawHead();
       return fresh;
     } catch (e) {
       toast(e.message, { kind: 'error', timeout: 6000 });
@@ -360,8 +360,8 @@ export async function confirmDelete(ctx, p) {
   try {
     const res = await send('DELETE', 'property', { confirm: p.id, delete_data: deleteData }, { site: p.id });
     toast(res.data === 'kept' ? 'Property deleted; its data is kept' : 'Property deleted; its data will be removed', { kind: 'success' });
-    await refreshSites();
-    go('properties', { site: null });
+    await refreshSites().catch(() => {}); // deleted: the menu can wait
+    if (ctx.current() || route().params.get('site') === p.id) go('properties', { site: null }); else redrawHead();
   } catch (e) {
     toast(e.message, { kind: 'error' });
   }

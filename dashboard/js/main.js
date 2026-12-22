@@ -579,6 +579,13 @@ export async function refreshSites() {
   state.freshness = res.freshness || null;
 }
 
+// The property's name in the picker and the head, again: the list changed while another page is shown, which stays as it is.
+export function redrawHead() {
+  const ctx = context();
+  renderSitePicker(ctx);
+  renderHead(ctx, metaOf(ctx.view));
+}
+
 // The read-only demo ([dashboard] demo) says what it is, above every page.
 function showDemoBanner() {
   const get = state.repository ? el('a', { class: 'demo-get', href: state.repository, rel: 'noopener' }, githubMark(), el('span', { text: 'Get Tidesight' })) : null;

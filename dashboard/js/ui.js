@@ -81,9 +81,10 @@ const openDialogs = [];
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && openDialogs.length && !current) { openDialogs[openDialogs.length - 1].close(); e.preventDefault(); }
 });
-// Navigating away closes what is open (the browser's Back button included).
+// Navigating away closes what is open (the browser's Back button included). `onClose` is told so ('navigation'): it must
+// not navigate in turn.
 export function closeDialogs() {
-  while (openDialogs.length) openDialogs[openDialogs.length - 1].close();
+  while (openDialogs.length) openDialogs[openDialogs.length - 1].close('navigation');
 }
 export function dialog({ title, body, actions = [], width = 560, className = '', onClose, subtitle } = {}) {
   closePopover();
@@ -104,12 +105,12 @@ export function dialog({ title, body, actions = [], width = 560, className = '',
   const previous = document.activeElement;
   const handle = {
     el: box, body: content, foot,
-    close() {
+    close(reason) {
       back.remove();
       const i = openDialogs.indexOf(handle);
       if (i >= 0) openDialogs.splice(i, 1);
       if (!openDialogs.length) document.body.classList.remove('modal-open');
-      onClose && onClose();
+      onClose && onClose(reason);
       if (previous && previous.focus) previous.focus();
     },
   };

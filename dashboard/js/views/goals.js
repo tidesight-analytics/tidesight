@@ -82,6 +82,7 @@ export async function render(root, ctx) {
   const known = () => (state.sites.find((x) => x.id === ctx.site) || {}).goals || [];
   if (!known().some((g) => g.id === selected)) {
     await refreshSites();
+    if (!ctx.current()) return;
     if (known().some((g) => g.id === selected)) { ctx.go('goals', {}, true); return; }
   } else if (ctx.goal !== selected) {
     ctx.go('goals', { goal: selected }, true);

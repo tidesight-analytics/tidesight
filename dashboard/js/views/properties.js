@@ -4,7 +4,7 @@ import { send } from '../api.js';
 import { card, el, icon, sparkline } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
-import { refreshSites } from '../main.js';
+import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, state } from '../state.js';
 import { dialog, field, menu, poll, toast } from '../ui.js';
 import { confirmDelete, snippetBlock } from './property.js';
@@ -175,7 +175,7 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
   const back = el('button', { type: 'button', class: 'btn', text: 'Back' });
   const next = el('button', { type: 'button', class: 'btn primary', text: 'Continue' });
   // The new property in the picker and in the list behind; if that fails, the next look at the list shows it.
-  const showCreated = () => refreshSites().then(() => { if (location.hash.startsWith('#/properties')) ctx.go('properties', {}, true); }).catch(() => {});
+  const showCreated = () => refreshSites().then(() => { if (ctx.current()) ctx.go('properties', {}, true); else redrawHead(); }).catch(() => {});
   const d = dialog({ title: 'Add a property', width: 720, body: el('div', {}, steps, body), actions: [back, next],
     onClose: () => { if (created) showCreated(); } });
 
@@ -258,6 +258,7 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       const id = created.id;
       if (!state.sites.some((s) => s.id === id)) await refreshSites().catch(() => {}); // it could not be a moment ago
       created = null;
+      if (!d.el.isConnected) return; // left meanwhile
       d.close();
       go('overview', { site: id, filters: null, goal: null });
     }
