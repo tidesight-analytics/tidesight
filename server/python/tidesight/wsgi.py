@@ -132,6 +132,10 @@ def _cookie(environ: Dict[str, Any], name: str) -> Optional[str]:
     return found[0]
 
 
+class SessionsUnavailable(Exception):
+    """web.db cannot be read now, so nobody can say whether a session is valid."""
+
+
 class App:
     SHARE_API_PER_MINUTE = 120  # public stats pages: API calls per client and minute
 
@@ -208,15 +212,17 @@ class App:
         return not self.require_auth or cfg.dashboard["demo"] or cfg.role(user) == "admin"
 
     def session_user(self, cfg: Config, environ: Dict[str, Any]) -> Optional[str]:
-        """The user of a valid session cookie (a session ends when its user's password changes)."""
+        """The user of a valid session cookie (a session ends when its user's password changes). Raises
+        SessionsUnavailable when web.db cannot say: that is not a "no"."""
         from .webdb import WebDB
         token = _cookie(environ, COOKIE)
         if not token:
             return None
         try:
             found = WebDB(cfg.data_dir).session_user(token)
-        except Exception:
-            return None
+        except Exception as exc:
+            log.error("sign-in sessions could not be read: %s", exc)
+            raise SessionsUnavailable(str(exc))
         if not found:
             return None
         encoded = cfg.dashboard["users"].get(found["user"])
@@ -224,15 +230,28 @@ class App:
             return None
         return found["user"]
 
+    def _has_session(self, cfg: Config, environ: Dict[str, Any]) -> bool:
+        try:
+            return self.session_user(cfg, environ) is not None
+        except SessionsUnavailable:
+            return False
+
     def _authenticate(self, cfg: Config, environ: Dict[str, Any],
                       start_response: StartResponse) -> Tuple[Optional[str], str, Optional[List[bytes]]]:
         """(user, how, None) or (None, "", the response refusing the request)."""
         if not self.require_auth:
             return "local", "none", None
-        user = self.session_user(cfg, environ)
+        header = environ.get("HTTP_AUTHORIZATION")
+        try:
+            user = self.session_user(cfg, environ)
+        except SessionsUnavailable:
+            if not header:  # the session may well be valid: the cookie stays, and the page asks again
+                return None, "", _json(start_response, "503 Service Unavailable",
+                                       {"error": "Your sign-in could not be checked just now: try again in a moment."},
+                                       [("Retry-After", "5")])
+            user = None
         if user:
             return user, "session", None
-        header = environ.get("HTTP_AUTHORIZATION")
         if header:
             user, status = self.authenticator(cfg).verify(header, self._client(cfg, environ))
             if status == "throttled":
@@ -660,7 +679,7 @@ class App:
             return _respond(start_response, "404 Not Found", [("Content-Type", "text/plain")], b"not found\n")
         signed_out = False
         if os.path.splitext(rel)[1].lower() in ("", ".html"):
-            signed_out = self.require_auth and not cfg.dashboard["demo"] and self.session_user(cfg, environ) is None
+            signed_out = self.require_auth and not cfg.dashboard["demo"] and not self._has_session(cfg, environ)
         return self.static(cfg, environ, start_response, rel, share=signed_out)
 
     def dashboard_api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse,

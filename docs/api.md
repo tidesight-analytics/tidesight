@@ -25,7 +25,7 @@ curl -u admin:… -H "X-Tidesight: 1" -H "Content-Type: application/json" \
      -d '{"domains": ["shop.example.com"], "timezone": "Europe/Paris"}' https://stats.example.com/dashboard/api/properties
 ```
 
-Errors answer with a status code and `{"error": "…"}`: `400` for a bad parameter or setting, `401` without valid credentials, `403` for what the user may not do, `404` for an unknown site, endpoint or record, `409` for a conflict (an id taken, a property of the configuration file), `413`/`415` for a body too large or not JSON, `429` after too many failed sign-ins, `503` while no enrichment has run yet.
+Errors answer with a status code and `{"error": "…"}`: `400` for a bad parameter or setting, `401` without valid credentials, `403` for what the user may not do, `404` for an unknown site, endpoint or record, `409` for a conflict (an id taken, a property of the configuration file), `413`/`415` for a body too large or not JSON, `429` after too many failed sign-ins, `503` while no enrichment has run yet, or when something could not be read or saved just now (a session that cannot be checked is not a session that ended: `503`, never `401`): try again.
 
 ## Common parameters
 
