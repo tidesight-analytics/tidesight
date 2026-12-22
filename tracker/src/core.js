@@ -5,7 +5,7 @@
 // Rule: nothing in here may ever throw into the host page.
 ((w, d) => {
   'use strict';
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   // Markup on the host page can shadow globals and document properties (DOM clobbering: <a id="tidesight">,
   // <img name="currentScript">…). Nothing read from them is trusted unless it has the expected type.
   const prev = w.tidesight;
@@ -554,7 +554,7 @@
   const enabled = (f) => !!(cfg.features[f] && sampled(f));
   const wanted = (n) => !PLUGINS[n] || PLUGINS[n].some(enabled);
   const initPlugin = (n) => { // after the first pageview (its page id), so never on an excluded page
-    if (inited[n] || !started || silent || (!pageSent && cfg.features.pageviews) || !wanted(n)) return;
+    if (inited[n] || !started || silent || held || (!pageSent && cfg.features.pageviews) || !wanted(n)) return;
     inited[n] = 1;
     try { plugins[n](api); } catch (e) { log(e); }
   };
@@ -642,27 +642,37 @@
     reset: () => { flush(); uid = undefined; lsSet('ts_uid'); },
     search: (q, n, cat) => enqueue({ t: 'search', q: str(q, 200), n, cat }),
     status: (st) => enqueue({ t: 'status', st }),
-    ignore: (off) => { silent = off !== false; lsSet('ts_ignore', silent ? 1 : null); },
+    ignore: (off) => {
+      optedOut = off !== false;
+      lsSet('ts_ignore', optedOut ? 1 : null);
+      silent = muted();
+      if (!silent && started && !live) { started = 0; start(); } // this page was started silent: start it for good
+    },
     flush: () => flush()
   };
+  // Commands wait here until the start, and while the browser prerenders the page: nobody has seen it yet. `ignore` never
+  // waits.
   const pending = [];
+  let held = 0;
   const run = (args) => {
     const name = args[0], fn = cmds[name];
     if (!fn) return log('?', name);
-    if (!started && name[0] !== '_') return pending.push(args);
+    if ((!started || held) && name[0] !== '_' && name !== 'ignore') return pending.push(args);
     fn(...[].slice.call(args, 1));
   };
 
   // ---- startup
-  let cfgTimer = 0;
+  let cfgTimer = 0, live = 0, optedOut = lsGet('ts_ignore') === '1';
+  // Nothing may be sent: this browser opted out, asks not to be tracked, or shows the page in the dashboard's heatmap.
+  const muted = () => optedOut || w.name === 'ts-heatmap' || (cfg.dnt && (nav.doNotTrack === '1' || w.doNotTrack === '1')) ||
+    (cfg.gpc && nav.globalPrivacyControl === true) ? 1 : 0;
   const start = () => {
     if (started) return;
     clearTimeout(cfgTimer);
     started = 1;
-    if (silent || (cfg.dnt && (nav.doNotTrack === '1' || w.doNotTrack === '1')) || (cfg.gpc && nav.globalPrivacyControl === true)) {
-      silent = 1;
-      return;
-    }
+    silent = muted();
+    if (silent) { pending.length = 0; return; }
+    live = 1;
     loadVisitor();
     listen(d, 'visibilitychange', () => {
       engTick();
@@ -675,15 +685,17 @@
     listen(w, 'online', retry);
     ['mousemove', 'keydown', 'scroll', 'pointerdown', 'touchstart', 'wheel'].forEach((e) => listen(d, e, activity, { passive: true, capture: true }));
     if (cfg.heartbeat_sec > 0) setInterval(safe(() => { if (engaged()) engagement('hb'); }), cfg.heartbeat_sec * 1000);
+    held = dget('prerendering') === true;
     const go = safe(() => {
-      if (auto) {
-        if (dget('prerendering') === true) listen(d, 'prerenderingchange', () => pageview({ nav: 'prerender' }), { once: true });
-        else pageview();
-      }
+      const o = held ? { nav: 'prerender' } : {};
+      held = 0;
+      if (auto) pageview(o);
+      loadPlugins();
       pending.splice(0).forEach(run);
     });
     if (auto) hookHistory();
-    Promise.race([uadReady, new Promise((r) => setTimeout(r, 100))]).then(go, go);
+    if (held) listen(d, 'prerenderingchange', go, { once: true });
+    else Promise.race([uadReady, new Promise((r) => setTimeout(r, 100))]).then(go, go);
     loadPlugins();
     setTimeout(safe(retry), 1000);
   };
@@ -693,7 +705,7 @@
   Object.keys(cmds).forEach((k) => { if (k[0] !== '_') ts[k] = (...a) => ts(k, ...a); });
   const q = typeof prev === 'function' && Array.isArray(prev.q) ? prev.q : [];
   w.tidesight = ts;
-  if (lsGet('ts_ignore') === '1' || w.name === 'ts-heatmap') silent = 1;
+  silent = muted();
   safe(loadUad)();
   q.forEach((a) => { try { ts.apply(null, a); } catch (e) { log(e); } }); // may include a _config from an early config.js
   if (!cfgLoaded) {

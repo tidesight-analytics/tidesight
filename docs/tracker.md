@@ -59,7 +59,7 @@ Every command is available as `tidesight('name', …)` and, once the script has 
 | `tidesight('reset')` | Forget the user id (on logout). |
 | `tidesight('search', query, results, category)` | A site search, when the query is not in the URL. Queries in the URL parameters listed in `search_params` (`q`, `s`, `search`, …) are picked up without any call. |
 | `tidesight('status', 404)` | Flag the current page's status after its pageview was sent, for example an SPA route whose content was not found. |
-| `tidesight('ignore')` | Stop tracking this browser (remembered in localStorage); `tidesight('ignore', false)` resumes. Run it once in your own browser's console to keep your visits out of the statistics. |
+| `tidesight('ignore')` | Stop tracking this browser (remembered in localStorage); `tidesight('ignore', false)` resumes, and the page it is called on counts from then on. Both take effect at once, even before the script has loaded. Run it once in your own browser's console to keep your visits out of the statistics. |
 | `tidesight('flush')` | Send queued events now. Events are otherwise batched every few seconds and when the page is hidden or left. |
 
 ## Marking up the page
@@ -73,6 +73,10 @@ Every command is available as `tidesight('name', …)` and, once the script has 
 | `data-ts-form="name"` | Groups form fields that are not inside a `<form>` (for example a multi-step widget) and names them in form analytics. |
 
 Form analytics never record what visitors type, and session replays never record password fields; other inputs, and the text of rich-text editors, are masked by default (`replay.mask_all_inputs`).
+
+## Prerendered pages
+
+A page the browser prepares in the background (speculation rules, `prerender` links) counts when it is shown. Until then nothing is sent, and the commands the page calls wait; if it is never shown, they are dropped with it.
 
 ## Single-page applications
 
