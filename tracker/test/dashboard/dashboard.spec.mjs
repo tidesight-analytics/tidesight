@@ -2,40 +2,7 @@
 // exports, goals, search engines, paths, properties, the command palette, signing in, the first account, people, updates, and the public page. No test may
 // leave an error in the page.
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { expect, test as base } from '@playwright/test';
-
-const PORT = Number(process.env.TIDESIGHT_TEST_PORT || 8795);
-const at = (n, path = '/dashboard/') => 'http://127.0.0.1:' + (PORT + n) + path;
-const OPEN = at(0);
-const AUTH = at(1);
-const FRESH = at(2); // no user yet (test/dashboard/serve.py)
-const DEMO = at(3); // [dashboard] demo: read-only, open to anyone
-const SETUP_CODE = fileURLToPath(new URL('./.data/' + PORT + '/setup/data/setup-code.txt', import.meta.url));
-const DATA_DIR = fileURLToPath(new URL('./.data/' + PORT + '/data/', import.meta.url)); // the data of 8795 and 8796
-
-const test = base.extend({
-  errors: [async ({ page }, use) => {
-    const errors = [];
-    page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-    page.on('console', (m) => { if (m.type() === 'error' && !/status of 401/.test(m.text())) errors.push(m.text()); });
-    await use(errors);
-    expect(errors, 'errors in the page').toEqual([]);
-  }, { auto: true }],
-});
-
-// The previous view stays on screen until the next one is ready (main.js, render): mark it, then wait for its
-// replacement, so that nothing is read or clicked in the view being left.
-async function open(page, hash = '#/overview') {
-  await page.evaluate((url) => {
-    const grid = document.querySelector('#view > .grid');
-    if (grid && location.href !== url) grid.dataset.stale = '1';
-  }, OPEN + hash).catch(() => {});
-  await page.goto(OPEN + hash);
-  await expect(page.locator('#view > .grid:not([data-stale])')).toBeVisible();
-  await page.waitForLoadState('networkidle');
-}
-const hashParams = (page) => new URLSearchParams(new URL(page.url()).hash.split('?')[1] || '');
+import { at, AUTH, DATA_DIR, DEMO, expect, FRESH, hashParams, open, OPEN, SETUP_CODE, test } from './helpers.mjs';
 
 test('the overview shows KPIs, the trend and breakdowns', async ({ page }) => {
   await open(page);
