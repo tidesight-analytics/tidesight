@@ -534,7 +534,7 @@ function signInForm({ fields, submitLabel, busyLabel, check, endpoint, payload, 
 
 // The first account, while Tidesight has no user: the setup code, which Tidesight writes in a file on the server,
 // proves the installation is the visitor's own (bots that find a new site first cannot claim it).
-function showSetup(code = '', codeFile = null) {
+function showSetup(code = '', codeFile = null, where = null) {
   const codeInput = el('input', { class: 'input mono', name: 'setup-code', value: code, required: true, autocomplete: 'one-time-code',
     spellcheck: 'false', autocapitalize: 'characters', placeholder: 'XXXX-XXXX-XXXX-XXXX', 'aria-label': 'Setup code', 'aria-describedby': 'setup-help' });
   const user = el('input', { class: 'input', name: 'username', required: true, autocomplete: 'username', placeholder: 'admin', 'aria-label': 'User name', 'aria-describedby': 'user-help' });
@@ -543,7 +543,7 @@ function showSetup(code = '', codeFile = null) {
     fields: [
       labelled('Setup code', codeInput, el('span', { class: 'field-help', id: 'setup-help' },
         ...(codeFile ? ['On the server: ', el('code', { text: 'cat ' + codeFile })]
-          : ['It is in the file ', el('code', { text: 'setup-code.txt' }), ' of Tidesight\'s data directory, on the server']),
+          : ['It is in the file ', el('code', { text: 'setup-code.txt' }), where ? ', ' + where : ' of Tidesight\'s data directory, on the server']),
         '. It stops working once the account exists.')),
       labelled('User name', user, el('span', { class: 'field-help', id: 'user-help', text: 'Letters, digits and . _ @ + -' })),
       ...pw.fields],
@@ -649,7 +649,7 @@ async function boot() {
       showUnreachable(err);
       return;
     }
-    if (state.me && state.me.setup) { showSetup(setupCode, state.me.code_file); return; }
+    if (state.me && state.me.setup) { showSetup(setupCode, state.me.code_file, state.me.code_where); return; }
   }
   try {
     await refreshSites();

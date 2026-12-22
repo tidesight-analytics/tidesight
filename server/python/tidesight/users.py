@@ -33,6 +33,9 @@ ROLES = ("admin", "viewer")
 INVITE_HOURS = 7 * 24  # an invitation link is good for a week
 RESET_HOURS = 24       # a password link for someone who has a password, for a day
 SETUP_FILE = "setup-code.txt"
+# Where that file is, said to anyone who opens a dashboard without users: None for the command that shows it. The PHP edition
+# gives neither the command nor the folder's name, which is what keeps its files private on some web servers.
+SETUP_WHERE: Optional[str] = None
 SETUP_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford's base 32: no I, L, O or U to misread
 SETUP_LENGTH = 16
 _SETUP_TYPOS = str.maketrans({"O": "0", "I": "1", "L": "1"})

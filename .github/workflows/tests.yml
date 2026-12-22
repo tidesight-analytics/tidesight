@@ -48,6 +48,10 @@ jobs:
           coverage: none
       - name: The Python tests, in PHP
         run: python tools/py2php/tests/run.py --php "$(command -v php)" --jobs 4
+      - name: The PHP edition, from its zip to an update
+        run: |
+          python tools/build_php.py
+          python server/php-app/tests/check.py --php "$(command -v php)"
 
   wordpress:
     runs-on: ubuntu-24.04

@@ -127,10 +127,14 @@ def _dummy_hash() -> str:
     return _DUMMY_HASH[0]
 
 
+MEMORY_LASTS = True  # whether a process answers more than one request. Not in PHP: what it counted is gone with the answer
+
+
 class SharedThrottle:
     """A Throttle kept in memory and in web.db at once: blocked when either is. In memory, it costs nothing in a
     long-lived process (FastCGI, Passenger); in web.db, it holds across processes (CGI starts one per request, FastCGI
-    may run several) and restarts."""
+    may run several) and restarts. Without web.db the count in memory applies, or, where there is none, nobody passes:
+    signing in needs web.db anyway."""
 
     def __init__(self, memory: Throttle, data_dir: str) -> None:
         from .webdb import WebDB
@@ -144,8 +148,8 @@ class SharedThrottle:
             return True
         try:
             return self.web.throttle_blocked(client, self.max_failures, self.window)
-        except Exception:  # web.db unavailable: the in-memory count still applies
-            return False
+        except Exception:  # web.db unavailable
+            return not MEMORY_LASTS
 
     def failed(self, client: str) -> None:
         self.memory.failed(client)
@@ -160,8 +164,8 @@ class SharedThrottle:
         try:
             if self.web.throttle_reserve(client, self.max_failures, self.window):
                 return True
-        except Exception:  # web.db unavailable: the in-memory count still applies
-            return True
+        except Exception:  # web.db unavailable
+            return MEMORY_LASTS
         self.memory.forgive(client)
         return False
 

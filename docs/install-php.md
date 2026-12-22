@@ -14,14 +14,14 @@ It needs **PHP 7.4 or later** (64-bit) with SQLite and mbstring, as nearly every
    unzip -q tidesight-php.zip && rm tidesight-php.zip
    ```
    The folder then holds `index.php`, `.htaccess`, `.user.ini` and `tidesight/`. File managers and FTP programs may hide the two names that begin with a dot: make sure that they are there.
-3. **Open the address.** Tidesight writes `tidesight.toml` and `data/`, and asks for a setup code: it is in the file `data/setup-code.txt`. The code proves that the installation is yours; bots find new websites within minutes. Then choose a name and a password.
+3. **Open the address.** Tidesight makes its data folder there, `data-` and sixteen random digits, and asks for a setup code: it is in that folder, in the file `setup-code.txt`. The code proves that the installation is yours; bots find new websites within minutes. Then choose a name and a password.
 4. **Add your website:** Properties → Add property. It gives the line to paste in the `<head>` of its pages, and turns green when the first visit arrives.
 
 ## What happens by itself
 
 - **The jobs.** Reports are made once a minute at most, right after a request that was answered, so no visitor waits for them. A website without any visit has nothing to do. With a cron job they also run in quiet hours: open `https://stats.example.com/jobs` every few minutes (`curl -s https://stats.example.com/jobs`). Long work, such as computing all reports again after an update, is done in slices of a few seconds: the Status page shows how far it is.
-- **Privacy of the data.** `.htaccess` sends every request to Tidesight, so that no file of the folder is ever handed out. Tidesight checks it from the outside every ten minutes, and stops if the web server ignores it.
-- **New versions.** The dashboard says when there is one (bottom left). **Update** downloads it, checks it, puts it in the place of `tidesight/` and keeps the previous one beside it, in `tidesight.previous/`. By hand: unpack the new zip over the old one; `tidesight.toml` and `data/` are not in it. To go back to the version before: rename `tidesight/` to something else, and `tidesight.previous/` to `tidesight/`.
+- **Privacy of the data.** `.htaccess` sends every request to Tidesight, so that no file of the folder is ever handed out. Tidesight checks it from the outside every ten minutes, and stops if the web server ignores it. Even then nobody can ask for the databases: the name of their folder is random, and Tidesight tells it to nobody who has not signed in.
+- **New versions.** The dashboard says when there is one (bottom left). **Update** downloads it, checks it, puts it in the place of `tidesight/` and keeps the previous one beside it, in `tidesight.previous/`. By hand: unpack the new zip over the old one; the data folder is not in it. To go back to the version before: rename `tidesight/` to something else, and `tidesight.previous/` to `tidesight/`.
 
 ## nginx
 
@@ -44,26 +44,26 @@ server {
 
 ## Keep the data elsewhere
 
-To keep the databases out of the website's folder, move `data/` and say where it is in `tidesight.toml`:
+To keep the databases out of the website's folder:
+
+1. Move the folder `data-…` where you want it, `/home/USER/tidesight-data` for example.
+2. Move the file `tidesight.toml`, which is in it, to the website's folder, beside `index.php`, and say in it where the data are:
 
 ```toml
-[server]
 data_dir = "/home/USER/tidesight-data"
 log_file = "/home/USER/tidesight-data/tidesight.log"
-
-[enrich]
-geo_dir = "/home/USER/tidesight-data/geo"
 ```
 
-All settings: [`configuration.md`](configuration.md). A Python installation and a PHP one read the same files: `tidesight.toml` and `data/` can move from one to the other.
+All settings, for `tidesight.toml` wherever it is: [`configuration.md`](configuration.md). A Python installation and a PHP one read the same files: the data can move from one to the other.
 
 ## If something is wrong
 
 - **"Tidesight cannot run here yet":** the page says what this PHP lacks. The host's panel usually has the choice of the PHP version and its extensions.
 - **"Tidesight has stopped: its files could be downloaded":** the web server ignores `.htaccess`, or it is missing from the folder. Upload it again (it is in the zip), or see nginx above.
-- **A white page or an error 500:** the reason is in the PHP error log of the host's panel, and in `data/tidesight.log`.
+- **The browser's console shows a refused request, then the same one passing:** the host's firewall (ModSecurity) takes some requests for attacks. Tidesight sends those again in a form that passes, and keeps to it for a day. Nothing is needed; where the host's panel can turn the firewall off for this address, pages load a little faster.
+- **A white page or an error 500:** the reason is in the PHP error log of the host's panel, and in `tidesight.log`, in the data folder.
 - **Reports stay empty while visits arrive:** the website cannot open its own address, and its PHP cannot work after it answered. Add the cron job above.
-- **Countries are missing:** the location databases (about 100 MB) are downloaded in the first hour, a piece at a time. Property → Status shows them; a host that forbids outgoing connections cannot get them: upload the files to `data/geo/` then ([`configuration.md`](configuration.md)).
+- **Countries are missing:** the location databases (about 100 MB) are downloaded in the first hour, a piece at a time. Property → Status shows them; a host that forbids outgoing connections cannot get them: upload the files to the folder `geo` of the data folder then ([`configuration.md`](configuration.md)).
 
 ## How it is made
 

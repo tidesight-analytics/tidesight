@@ -33,6 +33,7 @@ log = logging.getLogger("tidesight.webcheck")
 ROOT_FILE = "web-root.json"     # the web server's folders, as the web app saw them (data_dir)
 STATE_FILE = "web-check.json"   # the last check (data_dir)
 CANARY = "tidesight-web-check-%s.txt"
+HELP = "docs/deploy-dreamhost.md"  # what says how to set the web server right
 MAX_ROOTS = 4
 DENY = """# Written by Tidesight: nothing in this folder is for the web.
 <IfModule mod_authz_core.c>

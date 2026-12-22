@@ -4,8 +4,11 @@
  *
  * The tracker's requests (/collect, /chunk, /p.gif, /config.js) go to the PHP connector (server/php), which is quick
  * and loads nothing else; the dashboard, share pages and API go to the web app translated from Python (Engine.php).
- * There is nothing to set up: the first request writes tidesight.toml and the data folder, and the jobs run by
+ * There is nothing to set up: the first request makes the data folder with tidesight.toml in it, and the jobs run by
  * themselves, right after a visitor's or the dashboard's request was answered. A cron job is optional.
+ *
+ * The data folder is data-<16 random digits>, in the website's folder: where the web server ignores .htaccess (nginx),
+ * nobody can ask for a file of a folder whose name they cannot know.
  */
 
 namespace Tidesight\App;
@@ -16,20 +19,15 @@ const CONFIG_TEMPLATE = <<<'TOML'
 # All the settings, with what they do: https://github.com/tidesight-analytics/tidesight/blob/main/docs/configuration.md
 
 [server]
-data_dir = "data"               # where the databases are: this folder must never be readable from the web
-static_dir = "tidesight/tracker/build"
-dashboard_dir = "tidesight/dashboard"
-log_file = "data/tidesight.log"
+data_dir = "."                  # where the databases are, from this file's folder: never readable from the web
+log_file = "tidesight.log"
 min_free_disk_mb = 100
-
-[enrich]
-geo_dir = "data/geo"
 
 TOML;
 
 final class Front
 {
-    /** @var string the folder of the website: index.php, tidesight.toml, data/ */
+    /** @var string the folder of the website: index.php, tidesight/, data-…/ */
     private $home;
     /** @var string */
     private $config;
@@ -41,11 +39,30 @@ final class Front
     public function __construct(string $home)
     {
         $this->home = rtrim(str_replace('\\', '/', $home), '/');
+        $this->find();
+    }
+
+    /**
+     * Where the configuration and the data are: the file TIDESIGHT_TOML names, else tidesight.toml beside index.php (data
+     * moved elsewhere, or another edition's), else the one of data-…/, whose name is made up until there is one.
+     */
+    private function find(): void
+    {
         $given = defined('TIDESIGHT_TOML') ? (string)constant('TIDESIGHT_TOML') : (string)($_SERVER['TIDESIGHT_TOML'] ?? '');
         $this->config = $given !== '' ? $given : $this->home . '/tidesight.toml';
+        if ($given === '' && !is_file($this->config)) {
+            $folders = array_values(preg_grep('/^data-[0-9a-f]{16}$/', @scandir($this->home) ?: []));
+            $ready = array_filter($folders, function (string $name): bool {
+                return is_file($this->home . '/' . $name . '/tidesight.toml');
+            });
+            $this->data = $this->home . '/' . (reset($ready) ?: $folders[0] ?? 'data-' . bin2hex(random_bytes(8)));
+            $this->config = $this->data . '/tidesight.toml';
+        }
         // Where the data are, without reading the whole configuration: this runs for every hit.
-        $dir = preg_match('/^\s*data_dir\s*=\s*"([^"]+)"/m', (string)@file_get_contents($this->config), $m) ? $m[1] : 'data';
-        $this->data = preg_match('#^(/|[A-Za-z]:|\\\\)#', $dir) ? $dir : dirname($this->config) . '/' . $dir;
+        $dir = preg_match('/^\s*data_dir\s*=\s*"([^"]+)"/m', (string)@file_get_contents($this->config), $m) ? $m[1]
+            : ($given !== '' || is_file($this->config) ? 'data' : '.');
+        $here = dirname($this->config);
+        $this->data = preg_match('#^(/|[A-Za-z]:|\\\\)#', $dir) ? $dir : ($dir === '.' ? $here : $here . '/' . $dir);
     }
 
     public function handle(): void
@@ -96,7 +113,7 @@ final class Front
         $path = rawurldecode((string)preg_replace('#^[a-z][a-z0-9+.-]*://[^/]*|\?.*$#is', '', $uri));
         $query = (string)($_SERVER['QUERY_STRING'] ?? '');
         $script = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? '/index.php'));
-        $base = rtrim(dirname($script), '/');
+        $base = rtrim(str_replace('\\', '/', dirname($script)), '/'); // Windows says \ for the top
         $before = $base;
         if (strncmp($path, $script, strlen($script)) === 0) {
             $path = (string)substr($path, strlen($script));
@@ -142,23 +159,43 @@ final class Front
     /** The first request makes the configuration and the data folder, which stays out of the web's reach. */
     private function prepare(): void
     {
-        $data = $this->data;
         if (!is_file($this->config)) {
-            if (!is_dir($data) && !@mkdir($data, 0700)) {
-                throw new SetupError('Tidesight cannot write in its folder (' . $this->home . '): give PHP the right to write there, then reload this page.');
+            $lock = @fopen(__FILE__, 'r'); // browsers ask for several things at once: one of the requests makes the folder
+            if ($lock) {
+                flock($lock, LOCK_EX);
             }
-            foreach (['.htaccess' => "Require all denied\n", 'index.php' => "<?php\n"] as $name => $text) {
-                if (!is_file($data . '/' . $name)) {
-                    file_put_contents($data . '/' . $name, $text);
-                }
+            $this->find();
+            if (!is_file($this->config)) {
+                $this->make();
             }
-            if (@file_put_contents($this->config, CONFIG_TEMPLATE) === false) {
-                throw new SetupError('Tidesight cannot write ' . $this->config . ': give PHP the right to write there, then reload this page.');
+            if ($lock) {
+                fclose($lock);
             }
-            chmod($this->config, 0600);
         }
         if ($this->resolved() === null && !$this->exposed()) {
             Engine::resolve($this->config, $this->json());
+        }
+    }
+
+    private function make(): void
+    {
+        $data = $this->data;
+        if (!is_dir($data) && !@mkdir($data, 0700)) {
+            throw new SetupError('Tidesight cannot write in its folder (' . $this->home . '): give PHP the right to write there, then reload this page.');
+        }
+        foreach (['.htaccess' => "Require all denied\n", 'index.php' => "<?php\n"] as $name => $text) {
+            if (!is_file($data . '/' . $name)) {
+                file_put_contents($data . '/' . $name, $text);
+            }
+        }
+        $text = dirname($this->config) === $data ? CONFIG_TEMPLATE
+            : str_replace(['"."  ', '"tidesight.log"'], ['"data"', '"data/tidesight.log"'], CONFIG_TEMPLATE); // TIDESIGHT_TOML
+        if (Engine::network($data)) {
+            $text .= "journal_mode = \"delete\"         # a disk shared over a network\n";
+        }
+        $new = $this->config . '.new'; // whole or not at all: what finds it takes it for the configuration
+        if (@file_put_contents($new, $text) !== strlen($text) || !chmod($new, 0600) || !@rename($new, $this->config)) {
+            throw new SetupError('Tidesight cannot write in ' . ($data === dirname($this->config) ? 'its folder (' . $this->home . ')' : dirname($this->config)) . ': give PHP the right to write there, then reload this page.');
         }
     }
 

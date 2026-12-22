@@ -46,7 +46,7 @@ PHP 7.4 or later with SQLite, as nearly every host has.
    ```sh
    cd ~/stats.example.com && curl -LO https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip && unzip -q tidesight-php.zip && rm tidesight-php.zip
    ```
-3. Open the address. It asks for a setup code, which is in the file `data/setup-code.txt`, then for a name and a password.
+3. Open the address. It asks for a setup code, which is in the file `setup-code.txt` of the folder `data-…` that has just appeared there, then for a name and a password.
 4. [Put the tag on the website](#put-the-tag-on-the-website).
 
 No database, no cron job. nginx, updates and details: [`docs/install-php.md`](docs/install-php.md).

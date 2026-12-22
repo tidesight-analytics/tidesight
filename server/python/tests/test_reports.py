@@ -393,6 +393,17 @@ def test_concurrent_guesses_stop_at_the_limit(world, monkeypatch):  # noqa: F811
     assert WebDB(world.data_dir).throttle_blocked("client-2", 1, 600) is False
 
 
+def test_sign_in_is_closed_where_nothing_can_count_the_guesses(tmp_path, monkeypatch):
+    """In PHP every request starts anew: when web.db cannot be written, a count in memory would let everyone guess for ever."""
+    from tidesight import auth
+    blocked = tmp_path / "blocked"
+    blocked.write_text("a file, where the data folder should be")
+    shared = auth.SharedThrottle(auth.Throttle(), str(blocked))
+    assert shared.reserve("client") and not shared.blocked("client")  # a process that lasts counts by itself
+    monkeypatch.setattr(auth, "MEMORY_LASTS", False)
+    assert not shared.reserve("client") and shared.blocked("client")
+
+
 def test_changes_need_the_header_and_this_origin(world):  # noqa: F811
     app = _app(world)
     cookie = _cookie(_login(app))

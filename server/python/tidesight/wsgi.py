@@ -26,6 +26,7 @@ import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import parse_qs, urlsplit
 
+from . import webcheck
 from .api import Api, ApiError
 from .auth import Authenticator, SharedThrottle, Throttle, password_tag
 from .collect import ERRORS, Collector, web_root_exposure
@@ -195,7 +196,7 @@ class App:
             if exposed:
                 ERRORS.error("refusing to run: %s (see the .htaccess in docs/deploy-dreamhost.md)", exposed)
                 message = ("Tidesight has stopped: its files could be downloaded from the web. Check the .htaccess of its "
-                           "folder (docs/deploy-dreamhost.md); the log says more.")
+                           "folder (%s); the log says more." % webcheck.HELP)
                 if path.startswith("/dashboard/api/"):
                     return _json(start_response, "503 Service Unavailable", {"error": message})
                 return _respond(start_response, "503 Service Unavailable", [("Content-Type", "text/plain; charset=utf-8")],
@@ -727,8 +728,9 @@ class App:
             if users.setup_code(cfg.data_dir) is None:
                 log.error("could not write the setup code in %s", cfg.data_dir)
             if endpoint == "me":  # where the code is, as its owner types it (~/…: the account's name stays private)
-                return _json(start_response, "200 OK", {"user": None, "setup": True,
-                                                        "code_file": _home_path(users.setup_path(cfg.data_dir))})
+                where = users.SETUP_WHERE
+                return _json(start_response, "200 OK", {"user": None, "setup": True, "code_where": where,
+                                                        "code_file": None if where else _home_path(users.setup_path(cfg.data_dir))})
             return _json(start_response, "403 Forbidden", {"error": "Tidesight has no user yet: create the first one "
                                                            "in the dashboard, with the setup code.", "setup": True})
         user, how, denied = self._authenticate(cfg, environ, start_response)

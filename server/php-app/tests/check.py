@@ -27,6 +27,7 @@ import traceback
 import urllib.error
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
@@ -71,7 +72,7 @@ class Check:
     def jobs(self, until, seconds: float = 60) -> None:
         end = time.time() + seconds
         while time.time() < end:
-            last = os.path.join(self.site, "data", ".jobs-last")  # as if the minute had passed
+            last = os.path.join(self.data, ".jobs-last")  # as if the minute had passed
             if os.path.exists(last):
                 os.utime(last, (1, 1))
             self.ask("/jobs")
@@ -83,7 +84,7 @@ class Check:
     def start(self) -> None:
         with open(os.path.join(self.top, "router.php"), "w", encoding="utf-8") as fh:
             fh.write(ROUTER)
-        self.log = open(os.path.join(self.top, "server.log"), "wb")
+        self.log = open(os.path.join(self.top, "server.log"), "ab")
         self.server = subprocess.Popen([*self.a.php.split(), "-S", self.url[7:], "-t", self.site, os.path.join(self.top, "router.php")],
                                        stdout=self.log, stderr=self.log)
         for _ in range(100):
@@ -93,6 +94,11 @@ class Check:
             except OSError:
                 time.sleep(0.1)
         raise SystemExit("php -S does not start: see " + self.log.name)
+
+    def stop(self) -> None:
+        self.server.terminate()
+        self.server.wait(20)
+        self.log.close()
 
     # -- checks ---------------------------------------------------------------------------------------------------
     def check_install(self) -> None:
@@ -109,24 +115,31 @@ class Check:
         self.start()
         status, headers, _ = self.ask("/")
         assert status == 302 and headers["Location"].endswith("dashboard/"), (status, dict(headers))
-        status, _, body = self.ask("/dashboard/")
-        assert status == 200 and b"Tidesight" in body, (status, body[:200])
+        with ThreadPoolExecutor(4) as pool:  # as a browser and a bot do
+            for status, _, body in pool.map(self.ask, ["/dashboard/", "/dashboard/js/main.js", "/dashboard/api/me", "/dashboard/"]):
+                assert status == 200 and body, (status, body[:200])
         me = self.api("me")
         assert me["setup"] and not me["user"], me
-        with open(os.path.join(self.site, "data", "setup-code.txt"), encoding="utf-8") as fh:
+        folders = [n for n in os.listdir(self.site) if n.startswith("data")]  # one, though several requests came at once
+        assert len(folders) == 1 and re.fullmatch(r"data-[0-9a-f]{16}", folders[0]), folders
+        self.data = os.path.join(self.site, folders[0])
+        assert folders[0] not in json.dumps(me) and not os.path.exists(os.path.join(self.site, "tidesight.toml")), me
+        with open(os.path.join(self.data, "setup-code.txt"), encoding="utf-8") as fh:
             code = re.search(r"\b\w{4}-\w{4}-\w{4}-\w{4}\b", fh.read()).group(0)
         assert self.ask("/dashboard/api/setup", {"code": "wrong", "user": "ann", "password": "a-long-password-1"})[0] == 401
         self.api("setup", {"code": code, "user": "ann", "password": "a-long-password-1"})
         assert self.api("me")["user"] == "ann"
 
-        at = os.path.join(self.site, "tidesight.toml")  # no 100 MB of location databases for a test
+        at = os.path.join(self.data, "tidesight.toml")  # no 100 MB of location databases for a test
         with open(at, encoding="utf-8") as fh:
             text = fh.read()
-        with open(at, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text.replace("[enrich]\n", "[enrich]\ngeo_refresh_days = 0\n"))
+        assert "public_url = \"%s/\"" % self.url in text, text
+        with open(at, "a", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n[enrich]\ngeo_refresh_days = 0\n")
 
     def check_private(self) -> None:
-        for path in ("/tidesight.toml", "/data/events.db", "/data/setup-code.txt", "/tidesight/Engine.php", "/.htaccess", "/data/", "/tidesight/engine/core/api.php"):
+        data = "/" + os.path.basename(self.data)
+        for path in (data + "/tidesight.toml", data + "/events.db", data + "/setup-code.txt", data + "/", "/tidesight/Engine.php", "/.htaccess", "/tidesight/engine/core/api.php"):
             status, _, body = self.ask(path)
             assert status in (403, 404), (path, status, body[:100])
 
@@ -160,10 +173,25 @@ class Check:
         assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
         assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
 
+    def check_moved(self) -> None:
+        """The data out of the website's folder, as docs/install-php.md says."""
+        away = os.path.join(self.top, "tidesight-data")
+        self.stop()  # Windows moves no folder with an open database in it
+        os.rename(self.data, away)
+        with open(os.path.join(away, "tidesight.toml"), encoding="utf-8") as fh:
+            text = fh.read()
+        os.remove(os.path.join(away, "tidesight.toml"))
+        with open(os.path.join(self.site, "tidesight.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace('data_dir = "."', 'data_dir = "%s"' % away.replace("\\", "/")).replace('"tidesight.log"', '"%s/tidesight.log"' % away.replace("\\", "/")))
+        self.start()
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
+        assert self.ask("/config.js?site=" + self.id)[0] == 200 and self.ask("/ts.js")[0] == 200
+        assert not [n for n in os.listdir(self.site) if n.startswith("data")]
+
     def run(self) -> int:
         failed = 0
         try:
-            for name in ("install", "private", "visit", "update"):
+            for name in ("install", "private", "visit", "update", "moved"):
                 t = time.time()
                 try:
                     getattr(self, "check_" + name)()
@@ -176,9 +204,7 @@ class Check:
             if hasattr(self, "github"):
                 self.github.close()
             if hasattr(self, "server"):
-                self.server.terminate()
-                self.server.wait(20)
-                self.log.close()
+                self.stop()
             if failed:
                 print("left as it is: " + self.top)
             else:

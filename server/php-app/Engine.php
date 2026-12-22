@@ -99,15 +99,25 @@ final class Engine
         if (isset(P\Loader::$done['tidesight.states'])) {
             \Tidesight\states\_G::$STARTED_BY = 'visits'; // nobody has to set up a scheduled task
         }
+        if (isset(P\Loader::$done['tidesight.auth'])) {
+            \Tidesight\auth\_G::$MEMORY_LASTS = false;
+        }
+        if (isset(P\Loader::$done['tidesight.users'])) {
+            \Tidesight\users\_G::$SETUP_WHERE = 'in the folder whose name starts with “data-”, which your host\'s file manager shows';
+        }
         if (isset(P\Loader::$done['tidesight.history'])) {
             \Tidesight\history\_G::$COMMAND_LINE = false;
-            \Tidesight\history\_G::$MAX_UPLOAD = min(\Tidesight\history\_G::$MAX_UPLOAD, self::bytes((string)ini_get('post_max_size')) ?: PHP_INT_MAX);
+            \Tidesight\history\_G::$MAX_UPLOAD = min(\Tidesight\history\_G::$MAX_UPLOAD, self::bytes((string)ini_get('post_max_size')) ?: PHP_INT_MAX,
+                ini_get('enable_post_data_reading') ? self::bytes((string)ini_get('upload_max_filesize')) ?: PHP_INT_MAX : PHP_INT_MAX);
         }
         foreach (['wsgi' => '_REPO_ROOT', 'collect' => '_REPO_ROOT', 'webcheck' => 'CODE_DIR'] as $module => $variable) {
             if (isset(P\Loader::$done['tidesight.' . $module])) {
                 $g = '\\Tidesight\\' . $module . '\\_G';
                 $g::$$variable = self::$root;
             }
+        }
+        if (isset(P\Loader::$done['tidesight.webcheck'])) {
+            \Tidesight\webcheck\_G::$HELP = 'docs/install-php.md';
         }
     }
 
@@ -140,8 +150,11 @@ final class Engine
             'wsgi.input' => is_string($body) ? new \TsPy\io\BytesIO(new P\PyBytes($body)) : \TsPy\io\open('php://input', 'rb'),
             'wsgi.errors' => \TsPy\sys\_G::$stderr, 'wsgi.multithread' => false, 'wsgi.multiprocess' => true, 'wsgi.run_once' => true,
         ]);
+        $file = $body === null ? reset($_FILES) : false;    // PHP took a wrapped file (wsgi.unwrap()) out of the body already
         if (is_string($body)) {
             $env['CONTENT_LENGTH'] = (string)strlen($body);
+        } elseif ($file && is_string($file['tmp_name']) && is_uploaded_file($file['tmp_name'])) {
+            $env = array_merge($env, ['wsgi.input' => \TsPy\io\open($file['tmp_name'], 'rb'), 'CONTENT_LENGTH' => (string)filesize($file['tmp_name']), 'CONTENT_TYPE' => 'application/zip']);
         }
         $answer = ['500 Internal Server Error', []];
         $chunks = $app(P\d($env), function ($status, $headers, $exc = null) use (&$answer) {
@@ -228,6 +241,9 @@ final class Engine
         P\std('json');
         $doc = \Tidesight\config\load($config)->resolved();
         $doc->d['server']->offsetSet('allow_data_in_web_root', true);
+        if ((string)$doc->d['server']->offsetGet('static_dir') === '') { // the connector serves /ts.js from nowhere unless told
+            $doc->d['server']->offsetSet('static_dir', self::$root . '/tracker/build');
+        }
         $text = \TsPy\json\dumps($doc, false, true, true, true, null, 2, null, null, true) . "\n";
         if (@file_get_contents($json) === $text) {
             @touch($json);
@@ -239,6 +255,25 @@ final class Engine
         }
         chmod($tmp, 0600);
         rename($tmp, $json);
+    }
+
+    /**
+     * Whether a folder is on a disk that computers share over a network, where SQLite's write-ahead log is not safe
+     * ([server] journal_mode). False when the system does not say.
+     */
+    public static function network(string $dir, string $mounts = '/proc/self/mounts'): bool
+    {
+        $dir = rtrim((string)realpath($dir), '/') . '/';
+        $kind = '';
+        $longest = -1;
+        foreach (explode("\n", (string)@file_get_contents($mounts)) as $line) { // device, where, kind, …
+            $m = explode(' ', $line);
+            $at = rtrim(strtr($m[1] ?? '-', ['\\040' => ' ']), '/') . '/';
+            if (isset($m[2]) && strlen($at) >= $longest && strncmp($dir, $at, strlen($at)) === 0) {
+                list($longest, $kind) = [strlen($at), $m[2]];
+            }
+        }
+        return (bool)preg_match('/^(nfs\d?|cifs|smb\w*|ceph|glusterfs|lustre|beegfs|gpfs|afs|9p|ocfs2|gfs2|fuse\.(glusterfs|ceph\S*|sshfs|s3fs|moosefs|mfs|juicefs))$/', $kind);
     }
 
     /** True once every $every seconds, for one process: whose turn it is to work. */

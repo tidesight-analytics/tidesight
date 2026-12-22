@@ -29,8 +29,8 @@ README = """Tidesight {version}, PHP edition
 
 1. Upload everything in this folder to a folder of your website (stats.example.com, or example.com/stats).
 2. Open that address in your browser.
-3. Type the setup code, which is in the file data/setup-code.txt (your host's file manager shows it), and choose a
-   name and a password.
+3. Type the setup code, which is in the file setup-code.txt of the folder data-… that has just appeared there (your host's
+   file manager shows it), and choose a name and a password.
 
 The dashboard then gives the tag to put on your pages. There is no database to create and no cron job to add.
 
