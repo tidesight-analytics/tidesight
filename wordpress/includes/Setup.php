@@ -87,6 +87,7 @@ final class Setup
         if (Stats::missing()) {
             return false;
         }
+        $name = Store::get('name');
         self::names();
         $problem = self::folder();
         if ($problem !== '') {
@@ -97,7 +98,7 @@ final class Setup
         if (!self::property()) {
             return false;
         }
-        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place()) { // not for a new address alone
+        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place() || $name !== Store::get('name')) { // not for a new address alone
             self::scripts();
             if (Store::get('version') === '' || Store::get('place') !== self::place()) { // activated again, or another host
                 Store::set(['refused' => false]);
@@ -121,6 +122,9 @@ final class Setup
             self::remove_door();
             Store::set(['dir' => '', 'name' => '', 'at' => '', 'site' => '']);
         }
+        if (Store::get('name') !== '' && is_file(self::door_file()) && !Store::own_door(self::door_file())) { // a copy, in the same network
+            Store::set(['name' => '']);
+        }
         if (Store::get('dir') === '') {
             $newest = 0;
             $set = ['dir' => '.ht.' . bin2hex(random_bytes(16))];
@@ -133,7 +137,7 @@ final class Setup
             }
             Store::set($set);
             foreach (glob(ABSPATH . 'site-data-*.php') ?: [] as $file) {
-                if (self::own_door($file)) {
+                if (Store::own_door($file)) {
                     Store::set(['name' => basename($file, '.php')]);
                 }
             }
@@ -301,12 +305,6 @@ final class Setup
         return Store::slashes(ABSPATH) . '/' . Store::get('name') . '.php';
     }
 
-    /** Whether that file is this site's, and not another's of the network: it names the private folder. */
-    private static function own_door(string $file): bool
-    {
-        return Store::get('dir') !== '' && strpos((string)@file_get_contents($file), (string)Store::get('dir')) !== false;
-    }
-
     /**
      * The file that receives the visits, in the website's folder. It loads neither WordPress nor its plugins: a visit costs
      * the server a few milliseconds. Where it cannot be written or run, WordPress itself answers, at the same speed as a page.
@@ -319,7 +317,7 @@ final class Setup
             return strncmp($path, $root, strlen($root)) === 0 ? '__DIR__ . ' . var_export('/' . substr($path, strlen($root)), true) : var_export($path, true);
         };
         $text = "<?php\n// Receives this website's statistics. Made by the plugin Tidesight Analytics, which deletes it when it is deactivated.\n"
-            . "// https://github.com/tidesight-analytics/tidesight\n"
+            . "// https://github.com/tidesight-analytics/tidesight\n" . Store::whose() . "\n"
             . '$tidesight = ' . $rel(dirname(TIDESIGHT_FILE) . '/hit.php') . ";\n"
             . "if (!is_file(\$tidesight)) {\n    http_response_code(404);\n    exit;\n}\nrequire \$tidesight;\n"
             . "\$r = explode('&', isset(\$_SERVER['QUERY_STRING']) ? \$_SERVER['QUERY_STRING'] : '', 2);\n"
@@ -330,7 +328,7 @@ final class Setup
             return;
         }
         $file = self::door_file();
-        $ours = !is_file($file) || self::own_door($file);
+        $ours = !is_file($file) || Store::own_door($file);
         $written = $ours && (@file_get_contents($file) === $text || @file_put_contents($file, $text, LOCK_EX) === strlen($text));
         Store::set(['door' => $written ? 'file' : 'route']);
         if ($written && self::answers() === false) {
@@ -356,7 +354,7 @@ final class Setup
     public static function remove_door(): void
     {
         $file = self::door_file();
-        if (Store::get('name') !== '' && is_file($file) && self::own_door($file)) {
+        if (Store::get('name') !== '' && is_file($file) && Store::own_door($file)) {
             @unlink($file);
         }
     }

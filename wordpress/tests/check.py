@@ -278,6 +278,19 @@ class Check:
         page = Browser(self.url).page("/")
         assert "wp_has_consent" in page and self.config(page)["cookieless"] == 1
 
+    def check_title(self) -> None:
+        named = lambda: self.php("return [get_option('blogname'), \\Tidesight\\WP\\Stats::ask('GET', 'property', ['site' => \\Tidesight\\WP\\Store::get('site')])['name']];")
+        before = named()
+        assert before[0] == before[1], before
+        try:
+            self.php("update_option('blogname', 'Fish &amp; Chips'); return 1;")
+            assert named()[1] == "Fish & Chips", named()
+            self.php("\\Tidesight\\WP\\Stats::ask('PUT', 'property', ['site' => \\Tidesight\\WP\\Store::get('site')], ['name' => 'Mine']); return 1;")
+            self.php("update_option('blogname', 'Something else'); return 1;")
+            assert named()[1] == "Mine", named()  # a name of its own stays
+        finally:
+            self.php(f"update_option('blogname', {json.dumps(before[0])}); \\Tidesight\\WP\\Stats::ask('PUT', 'property', ['site' => \\Tidesight\\WP\\Store::get('site')], ['name' => {json.dumps(before[0])}]); return 1;")
+
     def check_posts(self) -> None:
         self.php("delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); return 1;")
         page = self.admin.page("/wp-admin/edit.php?orderby=tidesight&order=desc")
@@ -316,7 +329,8 @@ class Check:
     def check_public_page(self) -> None:
         site = self.option()["site"]
         to = "/%s/share/%s/" % (self.option()["name"], site)
-        assert Browser(self.url).ask(to)[0] == 404
+        got = Browser(self.url).ask(to)
+        assert got[0] == 404, got
         status, d = self.api("property", {"site": site}, "PUT", {"public": True})
         assert status == 200, (status, d)
         status, _, page = Browser(self.url).ask(to)
@@ -380,19 +394,26 @@ class Check:
         for f in (os.path.join(original, "wp-load.php"), os.path.join(theirs, "properties.json"), os.path.join(theirs, "events.db")):
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write("theirs")
-        mark = "file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s')])); "
+        mark = ("file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s'), "
+                "'blog' => 1, 'home' => '%s'])); ")
+        here = re.sub(r"^https?://(www\.)?", "", self.url.rstrip("/").lower())
         path = theirs.replace("\\", "/")
         mine = os.path.join(up, o["dir"]).replace("\\", "/")
         fresh = ".ht." + "f" * 32
         try:
             # Its database came with it, so with the original's paths; its uploads did not.
-            self.php(mark % (path, original.replace("\\", "/"), path) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'version' => '']); return 1;" % (fresh, path))
+            self.php(mark % (path, original.replace("\\", "/"), path, "theirs.example") + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'version' => '']); return 1;" % (fresh, path))
             assert self.php(prepare) is True
             now = self.option()
             assert now["dir"] == fresh and now["at"].endswith(fresh) and now["site"], now
             assert sorted(os.listdir(theirs)) == ["events.db", "properties.json", "website.json"]
+            # The host puts each version of the website in a new folder, keeps the last ones, and the uploads stay where they are.
+            self.php(mark % (mine, original.replace("\\", "/"), mine, here) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
+            assert self.php(prepare) is True
+            now = self.option()
+            assert now["dir"] == o["dir"] and now["site"] == o["site"], now
             # Its uploads folder is the original's.
-            self.php(mark % (mine, original.replace("\\", "/"), mine) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
+            self.php(mark % (mine, original.replace("\\", "/"), mine, "theirs.example") + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
             before = {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in ("properties.json", "tidesight.toml", "website.json")}
             assert self.php(prepare) is True
             now = self.option()
@@ -400,7 +421,7 @@ class Check:
             assert before == {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in before}
         finally:
             self.php("\\Tidesight\\WP\\Setup::remove_door(); return 1;")
-            self.php(mark % (mine, "' . ABSPATH . '", mine) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
+            self.php(mark % (mine, "' . ABSPATH . '", mine, here) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
                      % ("['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']" % (o["dir"], mine, o["site"], o["name"])))
             for d in {fresh, now["dir"]} - {o["dir"]}:
                 shutil.rmtree(os.path.join(up, d), ignore_errors=True)

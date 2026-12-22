@@ -28,6 +28,7 @@ final class Store
         'report_to' => '',
         'forms' => true, 'shop' => true,
         'erase' => false,           // delete the statistics with the plugin
+        'trusted' => [],            // in a network: hosts its administrators imported from, on the server's own network perhaps
     ];
 
     /** @var array|null */
@@ -81,24 +82,47 @@ final class Store
 
     /**
      * Whose a private folder is, as it says itself: 'this' website's; 'other', a website on this server that is still there (a
-     * copy of a website, made to try things, starts with the paths of the original, and must keep its hands off it); 'nobody'
-     * whose website is gone, or whose folder this one is a copy of; '' when it does not say.
+     * copy of a website, made to try things or to start a second one, begins with the paths of the original, and must keep its
+     * hands off it); 'nobody' whose website is gone, or whose folder this one is a copy of; '' when it does not say.
+     * This website is the same number of the same WordPress; or of another at the same address, with the folder where it was:
+     * some hosts put every new version of a website in a new folder, and keep the last ones beside it.
      */
     public static function owner(string $dir): string
     {
         $m = json_decode((string)@file_get_contents($dir . '/' . self::MARK), true);
-        if (!is_array($m) || !isset($m['website'], $m['folder'])) {
+        if (!is_array($m) || !isset($m['website'], $m['folder'], $m['blog'], $m['home'])) {
             return '';
         }
-        if ($m['website'] === self::real(ABSPATH)) {
+        $there = $m['folder'] === self::real($dir);
+        if ($m['blog'] === get_current_blog_id() && ($m['website'] === self::real(ABSPATH) || $there && $m['home'] === self::home())) {
             return 'this';
         }
-        return $m['folder'] === self::real($dir) && is_file($m['website'] . '/wp-load.php') ? 'other' : 'nobody';
+        return $there && is_file($m['website'] . '/wp-load.php') ? 'other' : 'nobody';
     }
 
     public static function mark(string $dir): void
     {
-        file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+        file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'blog' => get_current_blog_id(), 'home' => self::home(),
+            'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    /** The website's address without what may change: http or https, www, capitals. */
+    private static function home(): string
+    {
+        return (string)preg_replace('#^https?://(www\.)?#', '', strtolower(self::slashes((string)get_option('home'))));
+    }
+
+    /** Whether the file that receives the visits is this site's, and not another's of the network: it says so (Setup::door()). */
+    public static function own_door(string $file, ?string $dir = null): bool
+    {
+        $text = (string)@file_get_contents($file);
+        $dir = (string)($dir ?? self::get('dir'));
+        return $dir !== '' && strpos($text, $dir) !== false && strpos($text, "\n" . self::whose() . "\n") !== false;
+    }
+
+    public static function whose(): string
+    {
+        return '// For site ' . get_current_blog_id() . ' of this WordPress.';
     }
 
     /** The same however it is written: on Windows, the command line and the web server differ in capitals. */

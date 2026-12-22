@@ -118,9 +118,12 @@ final class Page
             self::reply(404, ['error' => 'unknown endpoint']);
         }
         $body = $method === 'GET' ? '' : ($_FILES ? null : self::unpack((string)wp_unslash($_POST['b'] ?? ''))); // phpcs:ignore WordPress.Security
-        if ($r[0] === 'history' && $body && is_multisite() && !is_super_admin()) { // those who run one site of a network do not reach into the server's own
-            $url = (string)(((array)json_decode($body, true))['url'] ?? '');
-            if ($url !== '' && !wp_http_validate_url(strpos($url, '://') === false ? 'https://' . $url : $url)) {
+        if ($r[0] === 'history' && $body && is_multisite()) { // said now rather than when the import calls it (Stats::send())
+            $url = json_decode($body, true)['url'] ?? '';
+            $url = is_string($url) && $url !== '' && strpos($url, '://') === false ? 'https://' . $url : $url;
+            if ($url !== '' && is_super_admin()) {
+                Store::set(['trusted' => array_slice(array_unique(array_merge((array)Store::get('trusted'), [strtolower((string)wp_parse_url((string)$url, PHP_URL_HOST))])), -20)]);
+            } elseif ($url !== '' && !Stats::allowed((string)$url)) {
                 self::reply(400, ['error' => __('This address cannot be used here: only the network\'s administrators can import from the server\'s own network.', 'tidesight')]);
             }
         }

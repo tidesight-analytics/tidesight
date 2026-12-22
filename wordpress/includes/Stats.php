@@ -37,6 +37,10 @@ final class Stats
         self::engine();
         try {
             Engine::load(dirname(TIDESIGHT_FILE));
+            if (is_multisite()) {
+                \TsPy\std('urllib.request');
+                \TsPy\urllib\request\_G::$transport = [self::class, 'send'];
+            }
             return Engine::run($work);
         } catch (\Throwable $e) {
             $text = get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine();
@@ -44,6 +48,21 @@ final class Stats
             set_transient('tidesight_error', ['at' => time(), 'text' => $text], WEEK_IN_SECONDS);
             return null;
         }
+    }
+
+    /**
+     * Whether a site of a network may call this address. Those who run one site do not reach into the server's own network: what
+     * WordPress refuses is refused, unless an administrator of the network imported from there.
+     */
+    public static function allowed(string $url): bool
+    {
+        return in_array(strtolower((string)wp_parse_url($url, PHP_URL_HOST)), (array)Store::get('trusted'), true) || (bool)wp_http_validate_url($url);
+    }
+
+    /** In a network, every request Tidesight sends, to where it is redirected too. */
+    public static function send(string $method, string $url, array $headers, $body, $timeout, $sink)
+    {
+        return self::allowed($url) ? \TsPy\urllib\request\send($method, $url, $headers, $body, $timeout, $sink) : 'this address cannot be used here';
     }
 
     /**

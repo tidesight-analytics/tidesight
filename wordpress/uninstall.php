@@ -20,7 +20,7 @@ $tidesight_clean = function () {
         @rmdir($dir);
     };
     if ($name !== '' && $s['dir'] !== '') {
-        if (is_file(ABSPATH . $name . '.php') && strpos((string)file_get_contents(ABSPATH . $name . '.php'), $s['dir']) !== false) {
+        if (is_file(ABSPATH . $name . '.php') && TidesightStore::own_door(ABSPATH . $name . '.php')) {
             wp_delete_file(ABSPATH . $name . '.php');
         }
         if (is_dir($up . '/' . $name) && TidesightStore::owner($up . '/' . $s['dir']) !== 'other') {
@@ -28,10 +28,26 @@ $tidesight_clean = function () {
         }
     }
     if ($s['erase']) {
-        foreach ([$up . '/' . $s['dir'], (string)$s['at']] as $dir) { // never those of the website this one is a copy of
-            if (preg_match('/^\.ht\.[0-9a-f]{32}$/D', basename($dir)) && is_dir($dir) && in_array(TidesightStore::owner($dir), ['this', 'nobody'], true)) {
-                $remove($dir);
+        $dirs = array_filter([$up . '/' . $s['dir'], (string)$s['at']], function (string $dir): bool { // never those of the website this one is a copy of
+            return in_array(TidesightStore::owner($dir), ['this', 'nobody'], true);
+        });
+        foreach (scandir($up) ?: [] as $f) { // left by an earlier installation: this website's database was replaced since
+            if (TidesightStore::owner($up . '/' . $f) === 'this') {
+                $dirs[] = $up . '/' . $f;
             }
+        }
+        foreach (array_unique($dirs) as $dir) {
+            if (!preg_match('/^\.ht\.[0-9a-f]{32}$/D', basename($dir)) || !is_dir($dir)) {
+                continue;
+            }
+            foreach (glob(ABSPATH . 'site-data-*.php') ?: [] as $file) {
+                if (TidesightStore::own_door($file, basename($dir))) {
+                    wp_delete_file($file);
+                    $scripts = $up . '/' . basename($file, '.php');
+                    is_dir($scripts) && $remove($scripts);
+                }
+            }
+            $remove($dir);
         }
         delete_option('tidesight');
     }
