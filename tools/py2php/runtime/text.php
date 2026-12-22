@@ -686,6 +686,11 @@ function str_isalnum($s): bool
     return $s !== '' && (bool)@\preg_match('/^[\p{L}\p{N}]+\z/u', $s);
 }
 
+function str_isprintable($s): bool
+{
+    return !\preg_match(ascii($s) ? '/[\x00-\x1f\x7f]/' : '/[\p{C}\p{Zl}\p{Zp}]|(?! )\p{Zs}/u', $s);
+}
+
 function str_isspace($s): bool
 {
     return $s !== '' && plain(strip_side($s, null, 3)) === '';
@@ -767,14 +772,16 @@ function str_translate($s, $table)
     return $map ? \strtr($s, $map) : $s;
 }
 
-function str_format($s, ...$args)
+/** str.format(): {}, {0}, {name}, each with an optional format. */
+function str_format($s, $_kw = null, ...$args)
 {
     $i = 0;
-    return \preg_replace_callback('/\{\{|\}\}|\{(\d*)(?::([^{}]*))?\}/', function ($m) use ($args, &$i) {
+    return \preg_replace_callback('/\{\{|\}\}|\{(\w*)(?::([^{}]*))?\}/', function ($m) use ($args, $_kw, &$i) {
         if ($m[0] === '{{' || $m[0] === '}}') {
             return $m[0][0];
         }
-        return format_($args[($m[1] ?? '') === '' ? $i++ : (int)$m[1]], $m[2] ?? '');
+        $v = $m[1] === '' ? $args[$i++] : (\ctype_digit($m[1]) ? $args[(int)$m[1]] : idx($_kw, $m[1]));
+        return format_($v, $m[2] ?? '');
     }, $s);
 }
 

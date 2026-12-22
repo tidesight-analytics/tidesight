@@ -300,6 +300,9 @@ final class File extends Base
     public function close(): void
     {
         if (!$this->closed) {
+            if (isset(\TsPy\os\_G::$written[$this->name])) {
+                \TsPy\os\_G::$written[$this->name] = \microtime(true);
+            }
             parent::close();
             if (\is_resource($this->h)) {
                 @\fclose($this->h);
@@ -334,6 +337,9 @@ function open($file, $mode = 'r', $buffering = -1, $encoding = null, $errors = n
     if ($h === false) {
         throw $m[0] === 'r' || \is_dir(\dirname($path)) ? (\file_exists($path) || $m[0] === 'r' ? failure($path) : new P\PermissionError_(13, 'Permission denied', $path))
             : new P\FileNotFoundError_(2, 'No such file or directory', $path);
+    }
+    if ($m !== 'r') {
+        \TsPy\os\_G::$written[$path] = \microtime(true);
     }
     return new File($h, $path, $mode, $text, $encoding, $errors, $newline);
 }
@@ -477,6 +483,8 @@ final class _G
     public static $linesep = "\n";
     public static $pathsep = \PATH_SEPARATOR;
     public static $environ;
+    /** When this process last wrote each file: PHP tells a file's time to the second only. */
+    public static $written = [];
     public static $O_RDONLY = 0;
     public static $O_WRONLY = 1;
     public static $O_RDWR = 2;
@@ -597,6 +605,15 @@ function rmdir($path): void
     }
 }
 
+function utime($path, $times = null, $ns = null): void
+{
+    $t = $times !== null ? P\int_(P\idx($times, 1)) : ($ns !== null ? P\idx($ns, 1) / 1000000000 : \time());
+    if (!@\touch(P\str_($path), (int)$t)) {
+        throw \TsPy\io\failure(P\str_($path));
+    }
+    \clearstatcache();
+}
+
 function rename($src, $dst): void
 {
     replace($src, $dst);
@@ -610,6 +627,10 @@ function replace($src, $dst): void
             throw @\file_exists($src) ? new P\PermissionError_(13, 'Permission denied', $src) : new P\FileNotFoundError_(2, 'No such file or directory', $src);
         }
         \usleep(20000);        // Windows: someone has the file open for a moment
+    }
+    if (isset(_G::$written[$src])) {
+        _G::$written[$dst] = _G::$written[$src];
+        unset(_G::$written[$src]);
     }
     \clearstatcache();
 }
@@ -704,12 +725,19 @@ final class stat_result
 
 function stat($path)
 {
+    $path = P\str_($path);
     \clearstatcache(true, $path);
     $s = @\stat($path);
     if ($s === false) {
         throw \TsPy\io\failure($path, 'dir');
     }
-    return new stat_result($s);
+    $r = new stat_result($s);
+    $t = _G::$written[$path] ?? null;
+    if ($t !== null && (int)$t === $s['mtime']) {
+        $r->st_mtime = $t;
+        $r->st_mtime_ns = (int)($t * 1e9);
+    }
+    return $r;
 }
 
 function lstat($path)
@@ -779,6 +807,7 @@ function isabs($p): bool
 
 function exists($p): bool
 {
+    $p = P\str_($p);
     \clearstatcache(true, $p);
     return $p !== '' && \strpos($p, "\0") === false && @\file_exists($p);
 }

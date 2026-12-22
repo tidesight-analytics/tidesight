@@ -41,7 +41,7 @@ int float bool string true false null void iterable object mixed never enum reso
 # Methods only strings (and bytes) have: called through the runtime, since a PHP string has no methods.
 STR_METHODS = set("""strip lstrip rstrip split rsplit splitlines lower upper title capitalize startswith endswith join replace
 find rfind index rindex count encode decode format isdigit isalnum isascii isdecimal isalpha isspace islower isupper partition
-rpartition zfill ljust rjust center casefold hex translate removeprefix removesuffix expandtabs swapcase""".split())
+rpartition zfill ljust rjust center casefold hex translate removeprefix removesuffix expandtabs swapcase isprintable isidentifier isnumeric istitle""".split())
 
 BUILTIN_TYPES = {"int", "str", "float", "bool", "dict", "list", "tuple", "set", "frozenset", "bytes", "bytearray", "object", "type",
                  "memoryview", "range"}
@@ -210,7 +210,7 @@ class RuntimeIndex:
                     if not pm:
                         raise Unsupported("runtime signature not understood: %s(%s)" % (m.group("name"), m.group("params")))
                     name = pm.group(2)
-                    params.append(Param(name, (pm.group(3) or "").strip() or None, "star" if pm.group(1) else "pos"))
+                    params.append(Param(name, (pm.group(3) or "").strip() or None, "star" if pm.group(1) else "kw" if name == "_kw" else "pos"))
                 if params and params[-1].kind == "star":  # f($key = null, ...$items): Python's f(*items, key=None)
                     for q in params[:-1]:
                         q.kind = "kwonly" if q.default else "pos"
@@ -288,6 +288,8 @@ class Module:
 
     @property
     def ns(self) -> str:
+        if not self.name.startswith("tidesight"):  # a test
+            return "Tidesight\\tests\\" + self.name
         return "\\".join(["Tidesight"] + self.name.split(".")[1:]) if self.name != "tidesight" else "Tidesight\\init"
 
     def resolve_from(self, node: ast.ImportFrom) -> str:
@@ -377,6 +379,7 @@ class Scope:
         self.defs: Dict[str, ast.FunctionDef] = {}  # nested functions, for their signatures
         self.tmp = 0
         self.generator = False
+        self.node: Any = None                       # the function's own syntax tree
 
     def function(self) -> "Scope":
         s = self
@@ -432,6 +435,7 @@ NATIVE_CMP = {ast.Lt: "<", ast.LtE: "<=", ast.Gt: ">", ast.GtE: ">="}
 NUMERIC = {"int", "float", "num"}
 STR_RESULT = {"strip", "lstrip", "rstrip", "lower", "upper", "title", "capitalize", "join", "replace", "zfill", "casefold", "ljust", "rjust",
               "hexdigest", "isoformat", "strftime"}
+INT_METHODS = {"bit_length", "to_bytes", "is_integer"}
 BOOL_RESULT = {"startswith", "endswith", "isdigit", "isalnum", "isascii", "isdecimal", "isalpha", "isspace"}
 
 
@@ -442,6 +446,7 @@ class Translator:
         self.native = native or set()
         self.methods: Dict[str, List[Tuple[ClassInfo, ast.FunctionDef]]] = {}
         self.attr_names: Set[str] = set()
+        self.class_attrs: Set[str] = {a for m in modules.values() for c in m.classes.values() for a in c.attrs if a not in c.instance}
         for m in modules.values():
             for c in m.classes.values():
                 for name, fn in c.methods.items():
@@ -500,6 +505,8 @@ class Translator:
     def module_name(self, module: Module, name: str) -> Tuple[str, Any]:
         if name in module.imports:
             what = module.imports[name]
+            if module.name + "." + name in self.patchable and self.symbol(what)[0] == "function":
+                return "patched", (module.name + "." + name, self.symbol(what)[1])
             return ("global", (module, name)) if what[0] == "var" else self.symbol(what)
         if name in module.functions and name not in module.vars:
             return "function", (module, name)
@@ -690,6 +697,8 @@ class Translator:
                 self.emit("P\\setslice(%s, %s, %s);" % (self.ex(target.value), self.slice_args(target.slice), code))
             else:
                 self.emit("P\\setidx(%s, %s, %s);" % (self.ex(target.value), self.ex(target.slice), code))
+        elif isinstance(target, ast.Attribute) and target.attr in self.class_attrs and self.dotted(target.value)[0] in ("expr", "local", "global"):
+            self.emit("P\\setattr_(%s, %s, %s);" % (self.ex(target.value), php_str(target.attr), code))
         else:
             self.emit("%s = %s;" % (self.target(target), code))
 
@@ -976,13 +985,21 @@ class Translator:
                 out.append("$_kw = null")  # the name callkw() looks for
                 prologue.append("%s = $_kw ?? new P\\PyDict();" % name)
                 optional = True
+            elif p.kind == "kwonly" and sig.has("star"):  # f(*args, key=None): $_k_ keeps values without a name out of it
+                const = self.const_default(p.default) if p.default is not None else None
+                out.append("$_k_%s = %s" % (p.name, const or "P\\DEF"))
+                prologue.append("%s = $_k_%s;" % (name, p.name) if const or p.default is None else
+                                "%s = $_k_%s === P\\DEF ? %s : $_k_%s;" % (name, p.name, self.outer(p.default), p.name))
+                optional = True
             elif p.default is None and p.kind == "pos" and not optional:
                 out.append(name)
             elif p.default is None:
                 out.append("%s = P\\DEF" % name)  # keyword-only and required: given at every call
             else:
                 const = self.const_default(p.default)
-                if const is None:
+                if const is None and isinstance(p.default, ast.Name) and self.resolve(p.default.id)[0] == "local":
+                    out.append("%s = P\\DEF" % name)  # see frozen_defaults()
+                elif const is None:
                     out.append("%s = P\\DEF" % name)
                     prologue.append("if (%s === P\\DEF) {" % name)
                     prologue.append("    %s = %s;" % (name, self.outer(p.default)))
@@ -1029,6 +1046,7 @@ class Translator:
         scope = Scope(kind, parent, self.module, cls)
         for a in list(fn.args.posonlyargs) + list(fn.args.args) + list(fn.args.kwonlyargs) + [x for x in (fn.args.vararg, fn.args.kwarg) if x]:
             scope.locals.add(a.arg)
+        scope.node = fn
         collect_locals(fn.body, scope, self.module)
         return scope
 
@@ -1065,6 +1083,15 @@ class Translator:
                       patch: Optional[str] = None) -> None:
         kinds = dict(decorators)
         inner = name
+        if patch and head.startswith("function"):  # a test replaces it: the real one gets a name of its own
+            self.emit("%s(%s)" % (head, params))
+            self.emit("{")
+            self.patch_lines(patch)
+            self.emit("    return _real_%s(...\\func_get_args());" % patch.split(".")[-1])
+            self.emit("}")
+            self.emit("")
+            name = inner = "_real_" + patch.split(".")[-1]
+            head, patch = "function " + name, None
         if "contextmanager" in kinds or "lru_cache" in kinds:
             inner = "_raw_" + name
             forward = "...\\func_get_args()"
@@ -1085,14 +1112,14 @@ class Translator:
         self.emit("%s(%s)" % (head, params))
         self.emit("{")
         if patch:
-            self.patch_lines(patch)
+            self.patch_lines(patch, "$this, ")
         self.out += body
         self.emit("}")
         self.emit("")
 
-    def patch_lines(self, full: str) -> None:
+    def patch_lines(self, full: str, first: str = "") -> None:
         self.emit("    if (isset(P\\Patch::$fn[%s])) {" % php_str(full))
-        self.emit("        return (P\\Patch::$fn[%s])(...\\func_get_args());" % php_str(full))
+        self.emit("        return (P\\Patch::$fn[%s])(%s...\\func_get_args());" % (php_str(full), first))
         self.emit("    }")
 
     def nested_function(self, fn: ast.FunctionDef) -> None:
@@ -1101,6 +1128,7 @@ class Translator:
         scope = self.new_scope(fn, "nested", self.scope)
         prologue: List[str] = []
         params = self.params_nested(fn, prologue)
+        prologue += self.frozen_defaults(fn.args, scope)
         body = self.body_of(fn, scope, prologue)
         captured = sorted(scope.captures)
         use = " use (%s)" % ", ".join("&" + var(c) for c in captured) if captured else ""
@@ -1112,11 +1140,20 @@ class Translator:
         for d in fn.args.defaults + [x for x in fn.args.kw_defaults if x]:
             if self.const_default(d) is None and not isinstance(d, (ast.Tuple, ast.Name)):
                 raise self.fail(fn, "a nested function's default value")
-        # Defaults such as `x=x` freeze a value when the function is made: kept in a variable of their own.
-        for a, d in zip(fn.args.args[len(fn.args.args) - len(fn.args.defaults):], fn.args.defaults):
-            if isinstance(d, ast.Name) and self.resolve(d.id)[0] == "local":
-                raise self.fail(fn, "a nested function's default taken from a local variable")
         return self.params(fn, False, prologue)
+
+    def frozen_defaults(self, args: ast.arguments, scope: Scope) -> List[str]:
+        """Defaults such as `x=x` freeze a value when the function is made: kept in a variable of their own.
+        Returns the lines that put it in the parameter; the variable counts as captured by `scope`."""
+        lines = []
+        pairs = list(zip(args.args[len(args.args) - len(args.defaults):], args.defaults)) + list(zip(args.kwonlyargs, args.kw_defaults))
+        for a, d in pairs:
+            if isinstance(d, ast.Name) and self.resolve(d.id)[0] == "local":
+                kept = self.temp()
+                self.emit("%s = %s;" % (kept, var(d.id)))
+                scope.captures.add(kept[1:])
+                lines.append("if (%s === P\\DEF) { %s = %s; }" % (var(a.arg), var(a.arg), kept))
+        return lines
 
     def s_ClassDef(self, node: ast.ClassDef) -> None:
         if self.scope.kind != "module":
@@ -1155,8 +1192,21 @@ class Translator:
                 self.emit("    if (isset($props[$name])) {")
                 self.emit("        return $this->{'_get_' . $name}();")
                 self.emit("    }")
-            self.emit("    return %s;" % ("parent::__get($name)" if self.has_get(info) else "P\\missing_attr($this, $name)"))
-            self.emit("}")
+            if declared:  # a class attribute read through an instance
+                self.emit("    static $shared = [%s];" % ", ".join("%s => true" % php_str(n) for n in sorted(declared)))
+                self.emit("    if (isset($shared[$name])) {")
+                self.emit("        return static::$$name;")
+                self.emit("    }")
+            if "__getattr__" in info.methods:
+                self.emit("    return $this->__getattr__($name);")
+                self.emit("}")
+                self.emit("public function __call($name, $args)")
+                self.emit("{")
+                self.emit("    return ($this->__getattr__($name))(...$args);")
+                self.emit("}")
+            else:
+                self.emit("    return %s;" % ("parent::__get($name)" if self.has_get(info) else "P\\missing_attr($this, $name)"))
+                self.emit("}")
         self.ind -= 1
         self.emit("}")
         for name in sorted(declared):
@@ -1253,7 +1303,8 @@ class Translator:
         if any(k == "lru_cache" for k, _ in rest):
             raise self.fail(fn, "a cached method")
         prefix = "static::" if static or "classmethod" in kinds else "$this->"
-        self.wrap_function(head, php, params, body, rest, prefix)
+        full = "%s.%s.%s" % (self.module.name, info.name, name)
+        self.wrap_function(head, php, params, body, rest, prefix, full if full in self.patchable else None)
 
     # -- expressions ------------------------------------------------------------------------------------------------
 
@@ -1319,7 +1370,11 @@ class Translator:
             return Ex(self.g(*detail), None, True)
         if kind == "function":
             m, name = detail
+            if m.name + "." + name in self.patchable:  # what it is now, not what it will be replaced with
+                return Ex("P\\Patch::now(%s, %s)" % (php_str(m.name + "." + name), php_str("\\" + m.ns + "\\_real_" + name)), "callable", True)
             return Ex(php_str("\\" + m.ns + "\\" + fn_name(name)), "callable", True)
+        if kind == "patched":
+            return Ex("P\\Patch::now(%s, %s)" % (php_str(detail[0]), php_str("\\" + detail[1][0].ns + "\\" + fn_name(detail[1][1]))), "callable", True)
         if kind == "class":
             return Ex("P\\cls(%s)" % php_str("\\" + detail.module.ns + "\\" + detail.name), None, True)
         if kind == "builtin":
@@ -1345,7 +1400,8 @@ class Translator:
         if kind == "module":
             return Ex("P\\module(%s)" % php_str(detail), None, True)
         if kind == "typing":
-            return Ex("null", "none", True)
+            real = {"Mapping": "dict", "Dict": "dict", "MutableMapping": "dict", "List": "list", "Tuple": "tuple", "Set": "set"}.get(detail)
+            return Ex("P\\typ(%s)" % php_str(real), None, True) if real else Ex("null", "none", True)
         raise self.fail(node, "value of %s %s" % (kind, detail))
 
     def std_value(self, module: str, name: str, node: ast.AST) -> Ex:
@@ -1446,7 +1502,8 @@ class Translator:
     def e_Subscript(self, node: ast.Subscript) -> Ex:
         kind, detail = self.dotted(node.value)
         if kind == "typing":
-            return Ex("null", "none", True)
+            real = {"Mapping": "dict", "Dict": "dict", "MutableMapping": "dict", "List": "list", "Tuple": "tuple", "Set": "set"}.get(detail)
+            return Ex("P\\typ(%s)" % php_str(real), None, True) if real else Ex("null", "none", True)
         obj = self.ex(node.value)
         if isinstance(node.slice, ast.Slice):
             return Ex("P\\slice(%s, %s)" % (obj, self.slice_args(node.slice)), "str" if obj.typ == "str" else None, True)
@@ -1541,7 +1598,7 @@ class Translator:
             return Ex("!" + self.cond(node.operand), "bool", True)
         e = self.ex(node.operand)
         if isinstance(node.op, ast.USub):
-            return Ex("-%s" % e if e.typ in NUMERIC and e.atom else "(-P\\n(%s))" % e, e.typ if e.typ in NUMERIC else None, True)
+            return Ex("-%s" % e if e.typ in NUMERIC and e.atom else "P\\neg(%s)" % e, e.typ if e.typ in NUMERIC else None, True)
         if isinstance(node.op, ast.UAdd):
             return e
         return Ex("(~%s)" % e, "int", True)
@@ -1634,22 +1691,35 @@ class Translator:
 
     def e_Lambda(self, node: ast.Lambda) -> Ex:
         scope = Scope("lambda", self.scope, self.module)
-        for a in node.args.args + ([node.args.vararg] if node.args.vararg else []):
+        for a in node.args.args + node.args.kwonlyargs + [a for a in (node.args.vararg, node.args.kwarg) if a]:
             scope.locals.add(a.arg)
         prologue: List[str] = []
         fake = ast.FunctionDef(name="", args=node.args, body=[], decorator_list=[])
         params = self.params(fake, False, prologue)
+        prologue += self.frozen_defaults(node.args, scope)
         prev, self.scope = self.scope, scope
         try:
             body = self.ex(node.body)
         finally:
             self.scope = prev
-        if prologue:
-            if len(prologue) == 1 and prologue[0].startswith("$") and node.args.vararg:
-                pass  # *args as they come: only passed on or ignored
-            else:
-                raise self.fail(node, "a lambda with such parameters")
-        return Ex("fn(%s) => %s" % (params, body), "callable")
+        if len(prologue) == 1 and node.args.vararg and not node.args.kwarg:
+            prologue = []  # *args as they come: only passed on or ignored
+        # PHP's fn takes the values its variables have now, Python's lambda those they have when it runs.
+        late = {c for c in scope.captures if self.assigned_later(c, node)}
+        if not prologue and not late:
+            return Ex("fn(%s) => %s" % (params, body), "callable")
+        use = " use (%s)" % ", ".join(("&" if c in late else "") + var(c) for c in sorted(scope.captures)) if scope.captures else ""
+        return Ex("function (%s)%s { %s }" % (params, use, " ".join(prologue + ["return %s;" % body])), "callable")
+
+    def assigned_later(self, name: str, node: ast.Lambda) -> bool:
+        """Whether the function around may give `name` another value once this lambda is made."""
+        fn = self.scope.function().node
+        if fn is None:
+            return False
+        after = [n for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del))
+                 and (n.lineno, n.col_offset) > (node.lineno, node.col_offset)]
+        loops = [n for n in ast.walk(fn) if isinstance(n, (ast.For, ast.While)) and any(x is node for x in ast.walk(n))]
+        return bool(after) or any(isinstance(x, ast.Name) and x.id == name and isinstance(x.ctx, ast.Store) for n in loops for x in ast.walk(n))
 
     def comprehension(self, node: Any, kind: str) -> Ex:
         # The first iterable belongs to the scope around; the rest to the comprehension.
@@ -1780,6 +1850,10 @@ class Translator:
                 typ = fn.returns.id
             prefix = "" if m is self.module else "\\" + m.ns + "\\"
             return Ex("%s%s(%s)" % (prefix, fn_name(name), self.args(node, sig_of(fn, m))), typ, True)
+        if kind == "patched":
+            full, (m, name) = detail
+            return Ex("(P\\Patch::$fn[%s] ?? %s)(%s)" % (php_str(full), php_str("\\" + m.ns + "\\" + fn_name(name)),
+                                                       self.args(node, sig_of(m.functions[name], m))), None, True)
         if kind == "class":
             return Ex("new %s(%s)" % (self.class_ref(detail), self.args(node, self.init_sig(detail))))
         if kind == "self" or kind == "global":
@@ -1827,6 +1901,8 @@ class Translator:
     def method_call(self, node: ast.Call, f: ast.Attribute) -> Ex:
         name = f.attr
         owner, info = self.dotted(f.value)
+        if owner == "function" and name in ("cache_clear", "cache_info"):
+            return Ex("P\\lru_of(%s)->%s()" % (php_str("\\%s\\_raw_%s" % (info[0].ns, fn_name(info[1]))), name), None, True)
         if owner in ("class", "cls", "self"):
             cls = info if owner == "class" else self.scope.cls
             for c in self.hierarchy(cls):
@@ -1836,6 +1912,8 @@ class Translator:
                     if owner == "self":
                         return Ex("$this->%s(%s)" % (name, self.args(node, sig)), None, True)
                     return Ex("%s::%s(%s)" % ("static" if owner == "cls" else self.class_ref(cls), name, self.args(node, sig)), None, True)
+            if name == "__new__":
+                return Ex("P\\bare(%s::class)" % ("static" if owner == "cls" else self.class_ref(cls)), None, True)
             if owner in ("class", "cls") and cls and self.base_of(cls, "NamedTuple") and name == "_make":
                 return Ex("new %s(...P\\arr(%s))" % (self.class_ref(cls), self.ex(node.args[0])))
         if owner == "std" and self.std_ns(info[0]) + "\\" + info[1] not in self.rt.statics:
@@ -1853,6 +1931,8 @@ class Translator:
             return Ex("P\\set_attrs(%s, %s)" % (self.ex(f.value.value), self.ex(node.args[0])), None, True)
         if name in ("_replace", "set_defaults") and node.keywords and not node.args:  # any name at all
             return Ex("%s->%s(%s)" % (self.obj(f.value), {"_replace": "_with", "set_defaults": "_defaults"}[name], self.kwdict(node.keywords)), None, True)
+        if name in INT_METHODS and name not in self.methods:
+            return Ex("P\\int_%s(%s)" % (name, self.with_first(node, f.value, self.rt.functions["TsPy\\int_" + name])), None, True)
         typ = "str" if name in STR_RESULT else "bool" if name in BOOL_RESULT else None
         defined = name in self.methods or name in self.rt_methods
         if name in STR_METHODS:
@@ -1881,7 +1961,7 @@ class Translator:
         if node.keywords:
             sigs = [sig_of(fn, c.module, name not in c.static) for c, fn in self.methods.get(name, [])] + self.rt_methods.get(name, [])
             wanted = {k.arg for k in node.keywords if k.arg}
-            fitting = [s for s in sigs if wanted <= s.names()]
+            fitting = [s for s in sigs if wanted <= s.names() or s.has("kw")]
             if len(fitting) == 1 and not any(k.arg is None for k in node.keywords):
                 return Ex("%s->%s(%s)" % (obj, name, self.args(node, fitting[0])), typ, True)
             return Ex("P\\mcallkw(%s, %s, [%s], %s)" % (self.ex(f.value), php_str(name), self.items(node.args), self.kwdict(node.keywords)), None, True)
@@ -1919,10 +1999,10 @@ class Translator:
             if named or kwonly or kwparam:
                 if given and isinstance(given[-1], ast.Starred) and len(given) - 1 >= len(positional) and star and not any(isinstance(a, ast.Starred) for a in given[:-1]):
                     pass  # f(a, b, *rest) with a and b filling the named parameters
-                elif named and not kwonly and not kwparam:  # f(*args, a, b, limit=n): resolved at run time
+                elif not named and not merged and not star:  # f(*args): the keyword-only ones keep their defaults
+                    return self.items(given)
+                else:  # f(*args, a, b, limit=n): resolved at run time
                     raise _Dynamic()
-                else:
-                    raise self.fail(node, "*arguments with keyword parameters")
             else:
                 return self.items(given)
         slots: List[Optional[str]] = [None] * len(positional)
@@ -2046,6 +2126,15 @@ class Translator:
     def b_print(self, node: ast.Call, a: List[ast.expr], kw: Dict[str, Any]) -> Optional[Ex]:
         return Ex("P\\print_([%s], %s)" % (self.items(a), self.kwdict(node.keywords)), "none", True)
 
+    def b_next(self, node: ast.Call, a: List[ast.expr], kw: Dict[str, Any]) -> Optional[Ex]:
+        it = a[0]
+        if isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "iter" and len(it.args) == 1:
+            of, what = it.args[0], ""
+            if isinstance(of, ast.Call) and isinstance(of.func, ast.Attribute) and of.func.attr in ("values", "items") and not of.args:
+                of, what = of.func.value, of.func.attr
+            return Ex("P\\first(%s, %s%s)" % (self.ex(of), php_str(what), ", %s" % self.ex(a[1]) if len(a) > 1 else ""), None, True)
+        return None
+
     def b_zip(self, node: ast.Call, a: List[ast.expr], kw: Dict[str, Any]) -> Optional[Ex]:
         return Ex("P\\zip_(%s)" % ", ".join("P\\iter(%s)" % self.ex(x) for x in a), None, True)
 
@@ -2099,15 +2188,16 @@ def load_modules(package: str = PACKAGE, extra: Sequence[Tuple[str, str]] = ()) 
 
 
 def php_path(module: str) -> str:
-    parts = module.split(".")[1:] or ["init"]
+    parts = module.split(".")[1:] or ["init"] if module.startswith("tidesight") else ["tests", module]
     return "/".join(parts) + ".php"
 
 
-def build(out: str, patchable: Set[str] = frozenset(), extra: Sequence[Tuple[str, str]] = ()) -> List[str]:
+def build(out: str, patchable: Set[str] = frozenset(), extra: Sequence[Tuple[str, str]] = (), translator: Any = None,
+          runtimes: Sequence[str] = ()) -> List[str]:
     """Write the PHP core into `out`: core/ (translated modules), runtime/, native modules. Returns the files."""
     modules = load_modules(extra=extra)
-    runtime = RuntimeIndex([RUNTIME, os.path.join(HERE, "native")])
-    tr = Translator(modules, runtime, patchable, set(NATIVE))
+    runtime = RuntimeIndex([RUNTIME, os.path.join(HERE, "native")] + list(runtimes))
+    tr = (translator or Translator)(modules, runtime, patchable, set(NATIVE))
     written = []
     for name, module in sorted(modules.items()):
         text = tr.translate(module)

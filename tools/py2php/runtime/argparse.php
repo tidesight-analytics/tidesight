@@ -5,7 +5,15 @@ namespace TsPy\argparse;
 use TsPy as P;
 
 #[\AllowDynamicProperties]
-final class Namespace_ {}
+final class Namespace_
+{
+    public function __construct($_kw = null)
+    {
+        foreach ($_kw === null ? [] : P\kv($_kw) as $k => $v) {
+            $this->$k = $v;
+        }
+    }
+}
 
 final class ArgumentParser
 {

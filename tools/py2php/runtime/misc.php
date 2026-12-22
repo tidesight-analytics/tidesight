@@ -310,6 +310,12 @@ function log10($x): float
     return \log10($x);
 }
 
+function copysign($x, $y): float
+{
+    $neg = $y < 0 || ($y == 0 && \substr((string)(float)$y, 0, 1) === '-');
+    return $neg ? -\abs((float)$x) : \abs((float)$x);
+}
+
 function exp($x): float
 {
     return \exp($x);
@@ -468,6 +474,31 @@ class Lock
 }
 
 final class RLock extends Lock {}
+
+/** Runs its work at once, when started. */
+final class Thread
+{
+    private $f;
+
+    public function __construct($target = null, $args = null, $kwargs = null, $daemon = null, $name = null)
+    {
+        $this->f = [$target, $args === null ? [] : \TsPy\arr($args), $kwargs === null ? [] : \TsPy\kv_array($kwargs)];
+    }
+
+    public function start(): void
+    {
+        \TsPy\callkw(...$this->f);
+    }
+
+    public function join($timeout = null): void
+    {
+    }
+
+    public function is_alive(): bool
+    {
+        return false;
+    }
+}
 
 #[\AllowDynamicProperties]
 final class local {}

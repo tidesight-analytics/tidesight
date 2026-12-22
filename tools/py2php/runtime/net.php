@@ -2,6 +2,8 @@
 /** urllib, http.client, ssl and socket. Requests go through a replaceable function: WordPress has its own way out. */
 namespace TsPy\urllib;
 
+\TsPy\std('io');
+
 namespace TsPy\urllib\error;
 
 use TsPy as P;

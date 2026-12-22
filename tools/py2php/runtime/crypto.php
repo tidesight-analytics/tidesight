@@ -187,3 +187,42 @@ function choice($seq)
 {
     return \TsPy\secrets\choice($seq);
 }
+
+/** Repeatable, not Python's own sequence. */
+final class Random
+{
+    public function __construct($seed = null)
+    {
+        \mt_srand($seed ?? \random_int(0, \PHP_INT_MAX >> 1));
+    }
+
+    public function random(): float
+    {
+        return \mt_rand() / (\mt_getrandmax() + 1);
+    }
+
+    public function randint($a, $b): int
+    {
+        return \mt_rand($a, $b);
+    }
+
+    public function randrange($a, $b = null): int
+    {
+        return $b === null ? \mt_rand(0, $a - 1) : \mt_rand($a, $b - 1);
+    }
+
+    public function choice($seq)
+    {
+        return P\idx($seq, \mt_rand(0, P\len_($seq) - 1));
+    }
+
+    public function getrandbits($k)
+    {
+        $b = '';
+        for ($i = 0; $i < 16; $i++) {
+            $b .= \chr(\mt_rand(0, 255));
+        }
+        P\std('ipaddress');
+        return P\shr(new \TsPy\ipaddress\BigBits($b), 128 - $k);
+    }
+}

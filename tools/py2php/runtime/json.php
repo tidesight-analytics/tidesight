@@ -163,6 +163,10 @@ function loads($s, $cls = null, $object_hook = null, $parse_float = null, $parse
     } elseif (!\is_string($s)) {
         throw new P\TypeError_('the JSON object must be str, bytes or bytearray, not ' . P\type_($s)->__name__);
     }
+    // A number too large for a float: the caller may want to refuse it (parse_float).
+    if ($parse_float !== null && \preg_match('/\d[eE]\+?\d\d|\d{300}/', $s)) {
+        return (new Reader($s, $parse_float, $parse_constant))->read();
+    }
     $v = \json_decode($s, false, 990);
     $e = \json_last_error();
     if ($e === \JSON_ERROR_NONE) {
@@ -174,7 +178,7 @@ function loads($s, $cls = null, $object_hook = null, $parse_float = null, $parse
     // What json_decode() refuses and Python reads: NaN and Infinity, lone surrogates, names that start with \0.
     if ($e === \JSON_ERROR_UTF16 || $e === \JSON_ERROR_INVALID_PROPERTY_NAME || \strpos($s, 'NaN') !== false || \strpos($s, 'Infinity') !== false
         || $e === \JSON_ERROR_UTF8) {
-        return (new Reader($s))->read();
+        return (new Reader($s, $parse_float, $parse_constant))->read();
     }
     $at = 0;
     throw new JSONDecodeError(\trim($s) === '' ? 'Expecting value: line 1 column 1 (char 0)' : 'Expecting value: invalid JSON (' . \json_last_error_msg() . ')');
@@ -213,9 +217,14 @@ final class Reader
     private $s;
     private $i = 0;
 
-    public function __construct(string $s)
+    private $float;
+    private $constant;
+
+    public function __construct(string $s, $float = null, $constant = null)
     {
         $this->s = $s;
+        $this->float = $float;
+        $this->constant = $constant;
     }
 
     public function read()
@@ -290,12 +299,15 @@ final class Reader
         }
         if (\preg_match('/\G(?:true|false|null|NaN|-?Infinity)/', $this->s, $m, 0, $this->i)) {
             $this->i += \strlen($m[0]);
+            if ($this->constant !== null && !\in_array($m[0], ['true', 'false', 'null'], true)) {
+                return ($this->constant)($m[0]);
+            }
             $words = ['true' => true, 'false' => false, 'null' => null, 'NaN' => \NAN, 'Infinity' => \INF, '-Infinity' => -\INF];
             return $words[$m[0]];
         }
         if (\preg_match('/\G-?(?:0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/', $this->s, $m, 0, $this->i)) {
             $this->i += \strlen($m[0]);
-            return isset($m[1]) ? (float)$m[0] : P\int_($m[0]);
+            return !isset($m[1]) ? P\int_($m[0]) : ($this->float === null ? (float)$m[0] : ($this->float)($m[0]));
         }
         $this->fail('Expecting value');
     }

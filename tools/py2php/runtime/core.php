@@ -40,10 +40,12 @@ function need(string $module): void
     Loader::$done[$module] = true;
     $parts = \explode('.', $module);
     $package = 'tidesight';
-    if (\count($parts) > 1 && $module !== $package) {
+    if (\count($parts) > 1) {
         need(\implode('.', \array_slice($parts, 0, -1)));
     }
-    \array_shift($parts);
+    if (\array_shift($parts) !== $package) {
+        $parts = ['tests', $module];              // a test
+    }
     $file = Loader::$core . '/' . (\implode('/', $parts) ?: 'init') . '.php';
     if (\is_file($file)) {
         require_once $file;
@@ -129,6 +131,18 @@ final class PyModule
 final class Patch
 {
     public static $fn = [];
+
+    /** A function as a value: the one in its place now, or itself. */
+    public static function now(string $full, string $real)
+    {
+        return self::$fn[$full] ?? $real;
+    }
+
+    /** "\Tidesight\collect\Collector" as "tidesight.collect.Collector". */
+    public static function key(string $class): string
+    {
+        return 't' . \substr(\str_replace('\\', '.', \ltrim($class, '\\')), 1);
+    }
 }
 
 // ---- exceptions ---------------------------------------------------------------------------------------------
@@ -240,6 +254,7 @@ class TimeoutError_ extends OSError_ {}
 final class Exc
 {
     public static $cur = null;     // the exception being handled, for logger.exception()
+    public static $watch = null;   // tests: called with what a broad `except` takes
 }
 
 function raising($e)
@@ -252,6 +267,9 @@ function not_exit($e): void
 {
     if ($e instanceof SystemExit_ || $e instanceof KeyboardInterrupt_ || $e instanceof GeneratorExit_) {
         throw $e;
+    }
+    if (Exc::$watch !== null) {
+        (Exc::$watch)($e);
     }
 }
 
@@ -520,6 +538,15 @@ function getattr_($o, $name, $default = DEF)
         if (\method_exists($o, '_get_' . $name)) {
             return $o->{'_get_' . $name}();
         }
+        if (\method_exists($o, '__get')) {
+            try {
+                return $o->$name;
+            } catch (AttributeError_ $e) {
+                if ($default === DEF) {
+                    throw $e;
+                }
+            }
+        }
     } elseif (\is_string($o) && \function_exists('\\TsPy\\str_' . $name)) {
         return function (...$a) use ($o, $name) {
             return ('\\TsPy\\str_' . $name)($o, ...$a);
@@ -541,8 +568,21 @@ function hasattr_($o, $name): bool
     }
 }
 
+/** Cls.__new__(Cls): an instance whose __init__ did not run. */
+function bare(string $class)
+{
+    return (new \ReflectionClass($class))->newInstanceWithoutConstructor();
+}
+
 function setattr_($o, $name, $value): void
 {
+    if (\property_exists($o, $name) && !($o instanceof \stdClass)) {
+        $p = new \ReflectionProperty($o, $name);
+        if ($p->isStatic()) {              // a class attribute given another value through an instance
+            $p->setValue(null, $value);
+            return;
+        }
+    }
     $o->$name = $value;
 }
 
@@ -573,6 +613,12 @@ function set_attrs($o, $values): void
     }
 }
 
+/** object(): a thing equal to itself only. */
+function object_()
+{
+    return new \stdClass();
+}
+
 function callable_($x): bool
 {
     return $x instanceof PyClass || $x instanceof PyType || \is_callable($x);
@@ -588,6 +634,9 @@ function id_($x): int
 function mcall($o, $name, ...$args)
 {
     if (\is_string($o) || $o instanceof PyBytes) {
+        if ($name === 'format') {
+            return str_format($o, null, ...$args);
+        }
         return ('\\TsPy\\str_' . $name)($o, ...$args);
     }
     if ($o instanceof PyClass) {
@@ -644,39 +693,51 @@ function callkw($fn, array $args, array $kw)
     return $fn(...place($r, $args, $kw));
 }
 
+/** The arguments in the order of the parameters: $_kw takes the names no parameter has, a last ...$rest the values left. */
 function place(\ReflectionFunctionAbstract $r, array $args, array $kw): array
 {
-    if (!$kw) {
-        return $args;
-    }
+    $params = $r->getParameters();
     $out = [];
-    $n = \count($args);
-    foreach ($r->getParameters() as $i => $p) {
+    $all = null;
+    $last = $params ? \end($params) : null;
+    $native = $last !== null && $last->isVariadic() && \strncmp((string)$r->getNamespaceName(), 'TsPy', 4) === 0;
+    foreach ($params as $i => $p) {
         $name = $p->getName();
+        if (\strncmp($name, '_k_', 3) === 0 || ($native && $p->isOptional() && $name !== '_kw' && !$p->isVariadic())) {     // keyword-only
+            $name = $name[0] === '_' ? \substr($name, 3) : $name;
+            if (\array_key_exists($name, $kw)) {
+                $out[$i] = $kw[$name];
+                unset($kw[$name]);
+            } else {
+                $out[$i] = $p->getDefaultValue();
+            }
+            continue;
+        }
         if ($p->isVariadic()) {
             break;
         }
-        if ($name === '_kw') {                 // this one takes every other name (**kwargs)
-            $out[$i] = kwpack($kw);
-            $kw = [];
-        } elseif ($i < $n) {
-            $out[$i] = $args[$i];
+        if ($name === '_kw') {
+            $all = $i;
+            $out[$i] = null;
+        } elseif ($args) {
+            $out[$i] = \array_shift($args);
         } elseif (\array_key_exists($name, $kw)) {
             $out[$i] = $kw[$name];
             unset($kw[$name]);
         } elseif ($p->isDefaultValueAvailable()) {
             $out[$i] = $p->getDefaultValue();
+        } elseif ($p->isOptional()) {
+            break;                                  // PHP's own function: its defaults are not known
         } else {
             throw new TypeError_($r->getName() . "() missing argument '" . $name . "'");
         }
     }
-    if ($kw) {
+    if ($all !== null) {
+        $out[$all] = $kw ? kwpack($kw) : null;
+    } elseif ($kw) {
         throw new TypeError_($r->getName() . "() got an unexpected keyword argument '" . \key($kw) . "'");
     }
-    while (\count($out) < $n) {
-        $out[] = $args[\count($out)];
-    }
-    return $out;
+    return \array_merge($out, $args);
 }
 
 function kwpack(array $kw)
@@ -737,7 +798,7 @@ function eq($a, $b): bool
     }
     if (\is_object($a)) {
         if (!\is_object($b)) {
-            return false;
+            return \method_exists($a, '_eq') && $a->_eq($b);
         }
         if ($a instanceof PyTuple) {
             return $b instanceof PyTuple && eq_arrays($a->a, $b->a);
@@ -766,6 +827,9 @@ function eq($a, $b): bool
             return $a->_eq($b);
         }
         return false;
+    }
+    if (\is_object($b) && \method_exists($b, '_eq')) {
+        return $b->_eq($a);
     }
     if (\is_string($a) || \is_string($b) || $a === null || $b === null || \is_object($b) || \is_array($a) || \is_array($b)) {
         return \is_array($a) && \is_array($b) && \count($a) === 2 && \count($b) === 2 && $a[0] === $b[0] && $a[1] === $b[1];
@@ -1273,14 +1337,26 @@ function int_($x = 0, $base = 10)
             $p = \strtolower($s);
             $neg = $p !== '' && $p[0] === '-';
             $p = \ltrim($p, '+-');
-            if (($base === 16 || $base === 0) && \strpos($p, '0x') === 0) {
-                $p = \substr($p, 2);
-                $base = 16;
+            foreach (['0x' => 16, '0o' => 8, '0b' => 2] as $mark => $b) {
+                if (($base === $b || $base === 0) && \strncmp($p, $mark, 2) === 0) {
+                    $p = \ltrim(\substr($p, 2), '_');
+                    $base = $b;
+                    break;
+                }
             }
-            $digits = \substr('0123456789abcdefghijklmnopqrstuvwxyz', 0, $base);
-            if ($p !== '' && \strspn($p, $digits) === \strlen($p)) {
-                $v = \intval($p, $base);
-                return $neg ? -$v : $v;
+            if ($base === 0) {
+                if (\preg_match('/^(?:[1-9](?:_?\d)*|0(?:_?0)*)\z/', $p)) {
+                    return int_($s, 10);
+                }
+            } elseif ($p !== '' && \preg_match('/^[0-9a-z]+(?:_[0-9a-z]+)*\z/', $p)) {
+                $p = \str_replace('_', '', $p);
+                if (\strspn($p, \substr('0123456789abcdefghijklmnopqrstuvwxyz', 0, $base)) === \strlen($p)) {
+                    $v = 0;
+                    foreach (\str_split($p) as $c) {
+                        $v = $v * $base + \intval($c, 36);     // past 64 bits: a float
+                    }
+                    return $neg ? -$v : $v;
+                }
             }
         }
         throw new ValueError_('invalid literal for int() with base ' . $base . ': ' . repr_($x));
@@ -1327,6 +1403,42 @@ function float_($x = 0.0): float
 }
 
 /** int.from_bytes(). More than 8 bytes: a float when it does not fit. */
+function neg($x)
+{
+    if (\is_object($x)) {
+        if (\method_exists($x, '_mul')) {
+            return $x->_mul(-1);
+        }
+        throw new TypeError_("bad operand type for unary -: '" . type_($x)->__name__ . "'");
+    }
+    return -n($x);
+}
+
+function int_bit_length($x): int
+{
+    if ($x instanceof ipaddress\BigBits) {
+        return \strlen(\ltrim(\implode('', \array_map(function ($c) {
+            return \str_pad(\decbin(\ord($c)), 8, '0', \STR_PAD_LEFT);
+        }, \str_split($x->b))), '0'));
+    }
+    return $x === 0 ? 0 : \strlen(\decbin(\abs($x)));
+}
+
+function int_to_bytes($x, $length = 1, $byteorder = 'big')
+{
+    if ($x < 0 || int_bit_length($x) > 8 * $length) {
+        throw new OverflowError_($x < 0 ? "can't convert negative int to unsigned" : 'int too big to convert');
+    }
+    $b = $x instanceof ipaddress\BigBits ? $x->b : \pack('J', $x);
+    $b = \substr(\str_pad($b, $length, "\0", \STR_PAD_LEFT), -$length);
+    return new PyBytes($length === 0 ? '' : ($byteorder === 'big' ? $b : \strrev($b)));
+}
+
+function int_is_integer($x): bool
+{
+    return \is_int($x) || \floor($x) === (float)$x;
+}
+
 function int_from_bytes($b, $byteorder = 'big', $signed = false)
 {
     $raw = $byteorder === 'big' ? $b->b : \strrev($b->b);
@@ -1482,6 +1594,11 @@ function slice($o, $a, $b, $step = null)
 
 function setslice($o, $a, $b, $step, $v): void
 {
+    if ($o instanceof PyBytearray) {
+        list($at, $count) = bounds(\strlen($o->b), $a, $b);
+        $o->b = \substr_replace($o->b, $v->b, $at, $count);
+        return;
+    }
     list($at, $count) = bounds(\count($o->a), $a, $b);
     \array_splice($o->a, $at, $count, arr($v));
 }
@@ -1609,6 +1726,11 @@ final class PyIter implements \IteratorAggregate
         }
     }
 
+    public function throw($e)
+    {
+        throw $e;
+    }
+
     public function next_($default)
     {
         if ($this->held) {
@@ -1643,6 +1765,39 @@ function iter_($x)
 }
 
 /** next(it, default) on a generator made for this call: it is looked at once and dropped, so it never moves on. */
+/**
+ * The first key of an array that loses its first items one by one: array_key_first() walks over the holes they leave,
+ * the array's own pointer moves on when its item goes (nothing else here moves it).
+ */
+function first_key(array &$a)
+{
+    $k = \key($a);
+    if ($k === null) {
+        \reset($a);
+        $k = \key($a);
+    }
+    return $k;
+}
+
+/** next(iter(x)), next(iter(d.values())) or next(iter(d.items())), without copying a large dict. */
+function first($x, string $what = '', $default = DEF)
+{
+    if ($x instanceof PyDict && \get_parent_class($x) !== PyIter::class) {
+        $k = first_key($x->d);
+        if ($k !== null) {
+            return $what === 'values' ? $x->d[$k] : ($what === 'items' ? new PyTuple([$x->k[$k] ?? $k, $x->d[$k]]) : $x->k[$k] ?? $k);
+        }
+    } else {
+        foreach (iter($what === '' ? $x : $x->$what()) as $v) {
+            return $v;
+        }
+    }
+    if ($default === DEF) {
+        throw new StopIteration_();
+    }
+    return $default;
+}
+
 function next_($it, $default = DEF)
 {
     if ($it instanceof PyIter) {
@@ -1921,11 +2076,8 @@ function print_(array $args, array $kw = []): void
         }
         return;
     }
-    if (\defined('STDOUT')) {
-        \fwrite(\STDOUT, $text);
-    } else {
-        echo $text;
-    }
+    std('sys');
+    sys\_G::$stdout->write($text);
 }
 
 // ---- containers -----------------------------------------------------------------------------------------------------------------------
@@ -2084,7 +2236,7 @@ class PyDict implements \ArrayAccess, \Countable, \IteratorAggregate
         if (!$this->d) {
             throw new KeyError_('popitem(): dictionary is empty');
         }
-        $e = $last ? \array_key_last($this->d) : \array_key_first($this->d);
+        $e = $last ? \array_key_last($this->d) : first_key($this->d);
         $out = new PyTuple([$this->k[$e] ?? $e, $this->d[$e]]);
         unset($this->d[$e], $this->k[$e]);
         return $out;
@@ -2628,12 +2780,13 @@ final class LruCache
     private $fn;
     private $max;
     private $c = [];
+    private $misses = 0;
 
     public function __construct($fn, $max)
     {
         $this->fn = $fn;
         $this->max = $max;
-        self::$all[] = $this;
+        self::$all[$fn] = $this;
     }
 
     public static $all = [];
@@ -2650,16 +2803,34 @@ final class LruCache
             return $v;
         }
         $v = ($this->fn)(...$args);
+        $this->misses++;
         if ($this->max !== null && \count($this->c) >= $this->max) {
-            unset($this->c[\array_key_first($this->c)]);
+            unset($this->c[first_key($this->c)]);
         }
         return $this->c[$k] = $v;
     }
 
-    public function clear(): void
+    public function cache_clear(): void
     {
         $this->c = [];
+        $this->misses = 0;
     }
+
+    public function cache_info()
+    {
+        return object_of(['maxsize' => $this->max, 'currsize' => \count($this->c), 'misses' => $this->misses]);
+    }
+}
+
+/** The cache of a function that has one, by the function's name (an empty one before its first call). */
+function lru_of(string $fn)
+{
+    return LruCache::$all[$fn] ?? new LruCache($fn, 0);
+}
+
+function object_of(array $values)
+{
+    return (object)$values;
 }
 
 function lru($fn, $max)
