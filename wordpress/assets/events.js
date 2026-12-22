@@ -19,7 +19,7 @@
   // WooCommerce: its scripts say that something was added, in jQuery's way, in the browser's, or in both at once. The blocks do
   // not say what: the button just clicked knows. Items are named as at the checkout (includes/Shop.php), by their SKU if they
   // have one.
-  let button = null, sent = false, heard = 0;
+  let buttons = [], sent = false, heard = [];
   const text = (e) => (e ? e.textContent.trim() : '');
   const add = (id, name, quantity) => track('add_to_cart', id ? { items: [{ item_id: String(id), item_name: name, quantity: +quantity || 1 }] } : {});
   const listed = (b) => { // a button in a list of products
@@ -33,13 +33,15 @@
   };
   d.addEventListener('click', (e) => {
     const b = e.target && e.target.closest && e.target.closest('a, button, input, [role=button]');
-    if (b) button = b.matches('.add_to_cart_button[data-product_id]') ? b : null; // not a cart's "remove", which has a product too
+    if (b) buttons = b.matches('.add_to_cart_button[data-product_id]') ? buttons.concat(b).slice(-9) : []; // not a cart's "remove", which has a product too
   }, true);
-  d.addEventListener('wc-blocks_added_to_cart', () => setTimeout(() => {
-    if (Date.now() - heard < 100) { heard = 0; return; } // jQuery's way told it
-    listed(button);
-    button = null;
-  }));
+  d.addEventListener('wc-blocks_added_to_cart', () => {
+    const at = Date.now();
+    setTimeout(() => { // each of jQuery's, before this one or just after it, makes one of these: told already
+      heard = heard.filter((t) => t > at - 3000);
+      if (heard.length) heard.shift(); else listed(buttons.shift());
+    });
+  });
   const jq = () => {
     const $ = w.jQuery;
     if (!$) return;
@@ -50,7 +52,7 @@
     $(d).on('frmFormComplete', (e, form) => lead('formidable', form && $(form).find('[name=form_id]').val()));
     $(d).on('nfFormSubmitResponse', (e, x) => lead('ninja-forms', x && x.id));
     $(d).on('forminator:form:submit:success', (e) => lead('forminator', $(e.target).attr('data-form-id')));
-    $(d.body).on('added_to_cart', (e, fragments, hash, b) => { if (b && b[0]) { heard = Date.now(); listed(b[0]); } });
+    $(d.body).on('added_to_cart', (e, fragments, hash, b) => { if (!b || !b[0]) return; heard.push(Date.now()); buttons = buttons.filter((x) => x !== b[0]); listed(b[0]); });
   };
   d.addEventListener('submit', (e) => { // a product's own page: the form leaves for the cart
     const f = e.target;

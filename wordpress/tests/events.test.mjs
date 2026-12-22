@@ -32,9 +32,9 @@ function shop({ nativeFirst = false, product } = {}) {
     other: (id) => button('remove_from_cart_button', id),
     click: (b) => fire(native, 'click', { target: b }),
     wait: (ms) => { now += ms; },
-    answer(b) { // both ways, in one go
+    answer(b, busy = 0) { // both ways, in one go; busy: how long the page's other scripts take in between
       const ways = [() => fire(jquery, 'added_to_cart', {}, {}, 'hash', b && [b]), () => fire(native, 'wc-blocks_added_to_cart', {})];
-      (nativeFirst ? ways.reverse() : ways).forEach((f) => f());
+      (nativeFirst ? ways.reverse() : ways).forEach((f, i) => { if (i) now += busy; f(); });
       settle();
     },
     block() { fire(native, 'wc-blocks_added_to_cart', {}); settle(); },
@@ -51,6 +51,11 @@ for (const nativeFirst of [false, true]) {
     const s = shop({ nativeFirst }), a = s.add('11', 'A'), b = s.add('22', '');
     s.click(a); s.wait(300); s.click(b); s.wait(400); s.answer(a); s.wait(300); s.answer(b);
     assert.deepEqual(s.told, ['A Product 11', '22 Product 22']);
+  });
+  test('a slow phone does not tell it twice' + order, () => {
+    const s = shop({ nativeFirst }), a = s.add('11', 'A'), b = s.add('22', 'B');
+    s.click(a); s.answer(a, 900); s.wait(200); s.click(b); s.answer(b, 900);
+    assert.deepEqual(s.told, ['A Product 11', 'B Product 22']);
   });
   test('the same product twice is two' + order, () => {
     const s = shop({ nativeFirst }), a = s.add('11', 'A');
@@ -70,6 +75,12 @@ test('a block says nothing of the product: the button clicked knows it', () => {
   const s = shop();
   s.click(s.add('11', 'A')); s.wait(6000); s.block();
   assert.deepEqual(s.told, ['A Product 11']);
+});
+
+test('two blocks clicked before the first answer', () => {
+  const s = shop();
+  s.click(s.add('11', 'A')); s.wait(200); s.click(s.add('22', 'B')); s.wait(300); s.block(); s.wait(200); s.block();
+  assert.deepEqual(s.told, ['A Product 11', 'B Product 22']);
 });
 
 test('never the product that was just removed from the cart', () => {
