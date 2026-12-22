@@ -19,7 +19,7 @@
   // WooCommerce: its scripts say that something was added, in jQuery's way, in the browser's, or in both at once. The blocks do
   // not say what: the button just clicked knows. Items are named as at the checkout (includes/Shop.php), by their SKU if they
   // have one.
-  let buttons = [], sent = false, heard = [];
+  let buttons = [], sent = false, heard = [], ahead = 0;
   const text = (e) => (e ? e.textContent.trim() : '');
   const add = (id, name, quantity) => track('add_to_cart', id ? { items: [{ item_id: String(id), item_name: name, quantity: +quantity || 1 }] } : {});
   const listed = (b) => { // a button in a list of products
@@ -33,13 +33,21 @@
   };
   d.addEventListener('click', (e) => {
     const b = e.target && e.target.closest && e.target.closest('a, button, input, [role=button]');
-    if (b) buttons = b.matches('.add_to_cart_button[data-product_id]') ? buttons.concat(b).slice(-9) : []; // not a cart's "remove", which has a product too
+    if (!b) return;
+    ahead = 0;
+    if (!b.matches('.add_to_cart_button[data-product_id]')) { buttons = []; return; } // a cart's "remove" has a product too
+    b.at = Date.now();
+    buttons.push(b);
   }, true);
   d.addEventListener('wc-blocks_added_to_cart', () => {
     const at = Date.now();
     setTimeout(() => { // each of jQuery's, before this one or just after it, makes one of these: told already
       heard = heard.filter((t) => t > at - 3000);
-      if (heard.length) heard.shift(); else listed(buttons.shift());
+      if (heard.length) { heard.shift(); return; }
+      // The blocks tell once for all that was clicked while the shop was answering; older ones, once for each.
+      const all = buttons.filter((b) => b.at > at - 10000);
+      buttons = [];
+      if (all.length) { all.forEach(listed); ahead = all.length - 1; } else if (ahead) ahead--; else listed();
     });
   });
   const jq = () => {

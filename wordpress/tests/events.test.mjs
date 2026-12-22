@@ -83,6 +83,15 @@ test('two blocks clicked before the first answer', () => {
   assert.deepEqual(s.told, ['A Product 11', 'B Product 22']);
 });
 
+test('blocks that tell once for several clicks, and never for a product refused', () => {
+  const s = shop();
+  s.click(s.add('11', 'A')); s.wait(100); s.click(s.add('22', 'B')); s.wait(900); s.block();
+  s.wait(5000); s.click(s.add('33', 'C')); s.wait(400); s.block();
+  s.wait(5000); s.click(s.add('44', 'D')); // out of stock: nothing is told
+  s.wait(20000); s.click(s.add('55', 'E')); s.wait(400); s.block();
+  assert.deepEqual(s.told, ['A Product 11', 'B Product 22', 'C Product 33', 'E Product 55']);
+});
+
 test('never the product that was just removed from the cart', () => {
   const s = shop();
   s.click(s.add('11', 'A')); s.click(s.other('77')); s.block();
