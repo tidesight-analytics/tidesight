@@ -13,12 +13,12 @@ function commands(ctx) {
   const out = [];
   const views = (main && main.views) || [];
   for (const v of views) {
-    if (v.group || v.hidden) continue;
+    if (v.group || v.hidden || (v.id === 'property' && !ctx.site)) continue;
     out.push({ group: 'Go to', label: v.title, hint: v.sub || '', run: () => go(v.id) });
   }
   for (const site of state.sites) {
     out.push({ group: 'Properties', label: site.label, hint: (site.domains || []).join(', ') || site.id,
-      run: () => go(['properties', 'property', 'session', 'visitor', 'status'].includes(ctx.view) ? 'overview' : ctx.view, { site: site.id, filters: null, goal: null }) });
+      run: () => go(main.viewForSite(ctx.view), { site: site.id, filters: null, goal: null }) });
   }
   for (const p of PRESETS) {
     out.push({ group: 'Period', label: p.label, kbd: p.key ? p.key.toUpperCase() : null, run: () => go(ctx.view, { period: p.id, from: null, to: null }) });
@@ -39,7 +39,6 @@ function commands(ctx) {
   out.push({ group: 'Actions', label: 'Traffic: humans and bots', run: () => go(ctx.view, { bots: 'include' }) });
   out.push({ group: 'Actions', label: 'Traffic: bots only', run: () => go(ctx.view, { bots: 'only' }) });
   if (state.me && state.me.admin) out.push({ group: 'Actions', label: 'Add a property', run: () => go('properties', { add: '1' }) });
-  if (ctx.site) out.push({ group: 'Actions', label: 'Property settings', hint: ctx.siteInfo ? ctx.siteInfo.label : '', run: () => go('property', { site: ctx.site }) });
   out.push({ group: 'Actions', label: 'Switch theme', run: () => main && main.toggleTheme() });
   out.push({ group: 'Actions', label: 'Keyboard shortcuts', kbd: '?', run: openShortcuts });
   return out;

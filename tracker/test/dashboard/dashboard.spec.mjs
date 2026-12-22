@@ -387,6 +387,21 @@ test('properties: add one, change its settings and goals, delete it', async ({ p
   await expect(page.locator('.notice.warn', { hasText: id })).toBeVisible();
 });
 
+test('the sidebar opens the chosen property’s settings', async ({ page }) => {
+  await open(page, '#/geo');
+  const settings = page.locator('#nav a', { hasText: 'Settings' });
+  await expect(settings).toBeInViewport(); // on a laptop's screen too, without scrolling the sidebar
+  await settings.click();
+  await expect(page.locator('.prop-title h2')).toBeVisible();
+  await expect(settings).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#nav a[aria-current="page"]')).toHaveCount(1);
+  await page.locator('.tabs.big a', { hasText: 'Privacy' }).click();
+  await expect.poll(() => hashParams(page).get('tab')).toBe('privacy');
+  // The report opened next keeps the property, not the settings' tab.
+  await page.locator('#nav a', { hasText: 'Locations' }).click();
+  await expect.poll(() => hashParams(page).get('tab')).toBe(null);
+});
+
 test('no country is drawn across the whole map', async ({ page }) => {
   await open(page, '#/geo');
   await expect(page.locator('.map svg path').first()).toBeAttached();

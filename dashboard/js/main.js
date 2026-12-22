@@ -11,6 +11,8 @@ import { context, go, hrefFor, onReplace, shiftRange, state, storage } from './s
 import { closeDialogs, closePopover, dialog, menu, popover, toast } from './ui.js';
 
 export const VIEWS = [
+  { id: 'property', title: 'Property settings', nav: 'Settings', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z', bar: 'none',
+    sub: 'Tracking code, goals, search engines, data collection, privacy, sharing' },
   { group: 'Reports' },
   { id: 'overview', title: 'Overview', icon: 'M4 13h4v7H4zM10 8h4v12h-4zM16 4h4v16h-4z' },
   { id: 'realtime', title: 'Realtime', icon: 'M3 12h4l3-7 4 14 3-7h4', bar: 'live' },
@@ -39,10 +41,10 @@ export const VIEWS = [
   { id: 'session', title: 'Visit', hidden: true, bar: 'none' },
   { group: 'Admin' },
   { id: 'properties', title: 'Properties', icon: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', bar: 'none', admin: true },
-  { id: 'property', title: 'Property settings', hidden: true, bar: 'none' },
   { id: 'users', title: 'Users', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a7 7 0 0114 0v1M16 3.5a4 4 0 010 7.5M22 21v-1a7 7 0 00-4.5-6.5', bar: 'none', admin: true },
   { id: 'status', title: 'Status', icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 15a3 3 0 100-6 3 3 0 000 6z', bar: 'none' },
 ];
+const metaOf = (view) => VIEWS.find((v) => v.id === view) || VIEWS.find((v) => v.id === 'overview');
 const PUBLIC_VIEWS = new Set(['overview', 'realtime']);
 // The GitHub mark (Octicons' mark-github, MIT licence), drawn inline: nothing is loaded from another host.
 function githubMark() {
@@ -51,6 +53,9 @@ function githubMark() {
   return svg;
 }
 const NO_SITE_VIEWS = new Set(['properties', 'users', 'status']);
+// The view that stays open when another property is chosen: the same one, unless it shows one visit or visitor of the
+// property being left, or no property at all.
+export const viewForSite = (view) => (NO_SITE_VIEWS.has(view) || view === 'session' || view === 'visitor' ? 'overview' : view);
 
 // ---- rail ------------------------------------------------------------------------------------------
 function renderNav(ctx) {
@@ -61,11 +66,12 @@ function renderNav(ctx) {
     if (v.hidden || (PUBLIC && !PUBLIC_VIEWS.has(v.id))) continue;
     if (PUBLIC && v.id === 'realtime' && !(ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime'))) continue;
     if (v.id === 'goals' && !ctx.goals.length && !(state.me && state.me.admin)) continue;
+    if (v.id === 'property' && !ctx.site) continue;
     if (v.id === 'users' && !(state.me && state.me.admin && state.me.auth !== 'none')) continue;
-    const a = el('a', { href: hrefFor(v.id), 'aria-current': ctx.view === v.id || (v.id === 'properties' && ctx.view === 'property') ? 'page' : null });
+    const a = el('a', { href: hrefFor(v.id), 'aria-current': ctx.view === v.id ? 'page' : null });
     const ic = s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
     ic.appendChild(s('path', { d: v.icon, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-    a.append(ic, el('span', { text: v.title }));
+    a.append(ic, el('span', { text: v.nav || v.title }));
     if (v.id === 'goals' && ctx.goals.length) a.appendChild(el('span', { class: 'nav-count', text: String(ctx.goals.length) }));
     nav.appendChild(a);
   }
@@ -102,8 +108,7 @@ function openSiteMenu(anchor, ctx) {
       b.addEventListener('click', () => {
         closePopover();
         storage.set('ts_dash_site', x.id);
-        const keep = NO_SITE_VIEWS.has(ctx.view) || ['session', 'visitor', 'property'].includes(ctx.view) ? 'overview' : ctx.view;
-        go(keep, { site: x.id, filters: null, goal: null });
+        go(viewForSite(ctx.view), { site: x.id, filters: null, goal: null });
       });
       list.appendChild(b);
     }
@@ -312,7 +317,7 @@ export async function render() {
   const ctx = context();
   clearReports();
   if (PUBLIC && !PUBLIC_VIEWS.has(ctx.view)) { go('overview', {}, true); return; }
-  const meta = VIEWS.find((v) => v.id === ctx.view) || VIEWS[1];
+  const meta = metaOf(ctx.view);
   if (ctx.site && !PUBLIC) storage.set('ts_dash_site', ctx.site);
   renderNav(ctx);
   renderSitePicker(ctx);
@@ -604,10 +609,10 @@ async function boot() {
   onReplace(render);
   window.addEventListener('hashchange', render);
   if (!PUBLIC) {
-    registerShortcuts({ render, views: VIEWS, toggleTheme,
+    registerShortcuts({ render, views: VIEWS, viewForSite, toggleTheme,
       shift: (dir) => { const ctx = context(); const meta = VIEWS.find((v) => v.id === ctx.view) || {}; if (!meta.bar) shift(ctx, dir); } });
     // Keep "Updated … ago" honest on a long-open page.
-    setInterval(() => { if (document.visibilityState === 'visible') refreshSites().then(() => { const c = context(); renderHead(c, VIEWS.find((v) => v.id === c.view) || VIEWS[1]); }).catch(() => {}); }, 5 * 60000);
+    setInterval(() => { if (document.visibilityState === 'visible') refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 5 * 60000);
   }
   render();
 }
