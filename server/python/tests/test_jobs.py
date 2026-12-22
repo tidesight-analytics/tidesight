@@ -25,6 +25,23 @@ from conftest import call
 ARGS = argparse.Namespace(max_seconds=5.0)
 
 
+def test_a_property_is_added_once(tmp_path):
+    path = tmp_path / "tidesight.toml"
+    path.write_text('[server]\ndata_dir = "%s"\n' % str(tmp_path).replace("\\", "/"), encoding="utf-8")
+
+    def add(*addresses, id=None):
+        return jobs.cmd_property(load(str(path)), argparse.Namespace(action="add", addresses=list(addresses), name=None, timezone=None, id=id, preset=None))
+
+    first = add("example.com", "www.example.com")
+    again = add("https://EXAMPLE.com/shop")
+    assert first["id"] == again["id"] == "example-com" and "note" in again and "note" not in first
+    with pytest.raises(SystemExit) as said:
+        add("example.com", "new.example")
+    assert "example-com" in str(said.value)
+    assert add("example.com", id="second")["id"] == "second" and add("localhost:3000")["id"] != add("localhost:4000")["id"]
+    assert len(jobs.cmd_property(load(str(path)), argparse.Namespace(action="list"))["properties"]) == 4
+
+
 @pytest.fixture
 def made(tmp_path, monkeypatch):
     """A configuration, with every job of the run that would use the network or take time replaced by a note."""

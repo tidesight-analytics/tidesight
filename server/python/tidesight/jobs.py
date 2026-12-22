@@ -711,6 +711,7 @@ def cmd_property(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """The websites Tidesight counts: added, or listed with what arrives, as in the dashboard."""
     from .admin import Admin
     from .config import ConfigHolder
+    from .properties import origin_from_domain
     from .query import ApiError
     admin = Admin(ConfigHolder(config=cfg), "jobs.py", True, signed_in=False)
     base = (cfg.server.get("public_url") or "").rstrip("/") or "https://<Tidesight's address>"
@@ -726,6 +727,15 @@ def cmd_property(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
             return {"properties": [told(i) for i in sorted(cfg.sites)]}
         if not args.addresses:
             raise SystemExit("Give the website's address: property add example.com www.example.com")
+        if not args.id:  # the same command again: not a second property
+            wanted = {origin_from_domain(a).split("://", 1)[1] for a in args.addresses if a.strip()}
+            for site in cfg.sites.values():
+                have = {o.split("://", 1)[1] for o in site.origins if "://" in o}
+                if wanted and wanted <= have:
+                    return dict(told(site.id), note="this property was there already: nothing was added")
+                if wanted & have:
+                    raise SystemExit("%s: the property %s has it already. Add the other addresses in its settings, or give the new property a name of its own "
+                                     "with --id." % (", ".join(sorted(wanted & have)), site.id))
         body = {"domains": args.addresses, "name": args.name, "timezone": args.timezone, "id": args.id, "preset": args.preset}
         return told(admin.call("POST", "properties", {}, {k: v for k, v in body.items() if v is not None})["id"])
     except ApiError as exc:
