@@ -35,6 +35,8 @@ final class Front
     private $config;
     /** @var string */
     private $data;
+    /** @var string what comes before the path in this site's addresses: /stats, /index.php */
+    private $before = '';
 
     public function __construct(string $home)
     {
@@ -49,7 +51,7 @@ final class Front
     public function handle(): void
     {
         require_once __DIR__ . '/Engine.php';
-        list($path, $query, $before) = $this->route();
+        list($path, $query, $this->before) = $this->route();
         if (in_array($path, ['/collect', '/chunk', '/p.gif', '/config.js', '/config.json'], true) || strncmp($path, '/ts', 3) === 0) {
             $json = $this->resolved();
             if ($json !== null) {
@@ -63,15 +65,19 @@ final class Front
                 . '. Hosts let you choose the PHP version and its extensions in their control panel.');
             return;
         }
+        if ($path === '/jobs') {
+            Engine::worker($this->data, 'jobs', JOBS_EVERY, [$this, 'work']);
+            return;
+        }
         if ($path === '/' && in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD'], true)) {
             header('Location: dashboard/', true, 302);
             return;
         }
         try {
             Engine::load(__DIR__);
-            Engine::run(function () use ($path, $query, $before) {
+            Engine::run(function () use ($path, $query) {
                 $this->prepare();
-                $this->app($path, $query, ['SCRIPT_NAME' => $before] + $_SERVER);
+                $this->app($path, $query, ['SCRIPT_NAME' => $this->before] + $_SERVER);
             });
         } catch (\Throwable $e) {
             error_log('Tidesight: ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine());
@@ -80,7 +86,7 @@ final class Front
             }
             return;
         }
-        $this->jobs();
+        $this->jobs(false);
     }
 
     /** The path inside this folder, the query, and what comes before the path: from a rewritten address, index.php/path, or index.php?r=path. */
@@ -133,7 +139,7 @@ final class Front
         require_once __DIR__ . '/collector/tidesight.php';
         \Tidesight\run(__DIR__);
         if ($path === '/collect') {
-            $this->jobs();
+            $this->jobs(true);
         }
     }
 
@@ -186,17 +192,20 @@ final class Front
         file_put_contents($this->config, preg_replace('/^\[server\]\n/m', "[server]\npublic_url = \"" . $url . "\"\n", $toml, 1));
     }
 
-    /** What a cron job would do, once a minute, after the answer has gone. */
-    private function jobs(): void
+    /** What a cron job would do, once a minute, while nobody waits. */
+    private function jobs(bool $patient): void
     {
-        if (!is_file($this->config) || !Engine::turn($this->data, 'jobs', JOBS_EVERY)) {
-            return;
+        if (is_file($this->config)) {
+            Engine::later($this->data, 'jobs', JOBS_EVERY, $this->before . '/jobs', $patient, [$this, 'work']);
         }
-        $free = Engine::release();
+    }
+
+    public function work(float $seconds): void
+    {
         try {
             Engine::load(__DIR__);
-            Engine::run(function () use ($free) {
-                Engine::work($this->config, $free ? 15 : 3, $this->json());
+            Engine::run(function () use ($seconds) {
+                Engine::work($this->config, $seconds, $this->json());
             });
         } catch (\Throwable $e) {
             error_log('Tidesight jobs: ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine());

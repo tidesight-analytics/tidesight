@@ -226,6 +226,93 @@ final class Engine
         return $mine;
     }
 
+    /**
+     * Calls $work(seconds it may take) when $every seconds have passed since it last ran, and keeps nobody waiting: once the
+     * answer has gone where PHP can do that (PHP-FPM, LiteSpeed), otherwise in a request the site makes to itself, to $path,
+     * whose handler calls worker(). Where the site cannot reach itself either, $patient requests (a visitor's beacon,
+     * which nobody watches) do a little of it themselves.
+     */
+    public static function later(string $folder, string $name, int $every, string $path, bool $patient, callable $work): void
+    {
+        $last = self::changed($folder . '/.' . $name . '-last');
+        if (time() - $last < $every) {
+            return;
+        }
+        if (self::release()) {
+            if (self::turn($folder, $name, $every)) {
+                $work(self::seconds());
+            }
+            return;
+        }
+        $asked = self::changed($folder . '/.' . $name . '-asked');
+        if ($last >= $asked || time() - $asked > 3600) {
+            @touch($folder . '/.' . $name . '-asked');
+            if (self::knock($path)) {
+                return;
+            }
+        } elseif (time() - $asked < 30) {
+            return;                 // on its way
+        }
+        if ($patient && self::turn($folder, $name, $every)) {
+            $work(4.0);
+        }
+    }
+
+    /** The other end of later(): what $path answers. It stops nobody: whoever calls it only makes the work happen on time. */
+    public static function worker(string $folder, string $name, int $every, callable $work): void
+    {
+        @ignore_user_abort(true);
+        header('Cache-Control: no-store');
+        http_response_code(204);
+        self::release();
+        if (self::turn($folder, $name, $every)) {
+            $work(self::seconds());
+        }
+    }
+
+    /** How long a slice of work may take: hosts stop scripts after 30 seconds or more, and some count waiting too. */
+    private static function seconds(): float
+    {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(300);
+        }
+        $limit = (int)ini_get('max_execution_time');
+        return $limit === 0 || $limit >= 60 ? 20.0 : max(4.0, $limit / 2);
+    }
+
+    /** Starts a request to this site without waiting for its answer. It goes to the address this one came in by. */
+    private static function knock(string $path): bool
+    {
+        $s = $_SERVER;
+        $host = (string)($s['HTTP_HOST'] ?? '');
+        if (!preg_match('/^[a-z0-9.:_\[\]-]+$/i', $host) || !function_exists('stream_socket_client')) {
+            return false;
+        }
+        $addr = (string)($s['SERVER_ADDR'] ?? $s['LOCAL_ADDR'] ?? '127.0.0.1');
+        $tls = self::https($s);
+        $name = preg_replace('/:\d+$/', '', $host);
+        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'peer_name' => $name, 'SNI_enabled' => true]]);
+        $h = @stream_socket_client(($tls ? 'ssl://' : 'tcp://') . (strpos($addr, ':') !== false ? '[' . $addr . ']' : $addr)
+            . ':' . (int)($s['SERVER_PORT'] ?? ($tls ? 443 : 80)), $errno, $error, 1.0, STREAM_CLIENT_CONNECT, $context);
+        if ($h === false) {
+            return false;
+        }
+        $line = 'POST ' . $path . " HTTP/1.1\r\nHost: " . $host . "\r\nUser-Agent: Tidesight\r\nContent-Length: 0\r\n"
+            . ($tls ? "X-Forwarded-Proto: https\r\n" : '') . "Connection: close\r\n\r\n";
+        $sent = @fwrite($h, $line) === strlen($line);
+        // A web server in front may drop a request whose sender is gone before passing it on: stay a moment.
+        stream_set_timeout($h, 0, 300000);
+        $first = (string)@fgets($h, 64);
+        fclose($h);
+        return $sent && ($first === '' || strpos($first, ' 204') !== false);
+    }
+
+    private static function changed(string $file): int
+    {
+        clearstatcache(true, $file);
+        return (int)@filemtime($file);
+    }
+
     /** Lets the visitor go, so that what follows costs them nothing. False: this server cannot (they wait). */
     public static function release(): bool
     {
