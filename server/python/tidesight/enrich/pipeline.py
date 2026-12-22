@@ -97,6 +97,9 @@ class Enricher:
         conn = open_derived(target)
         state = get_state(conn, "enrich")
         rebuilding = rebuild or (state["version"] is not None and state["version"] != version)
+        if not rebuilding and state["last_id"] and self._numbers_given_again(state["last_id"]):
+            log.warning("hits were numbered from the start again after a deletion: computing the reports again from all of them")
+            rebuild = rebuilding = True
         if rebuilding:
             conn.close()
             target = self.derived_file + NEXT_SUFFIX
@@ -129,6 +132,15 @@ class Enricher:
             stats["rebuilt"] = True
         stats["version"] = version
         return stats
+
+    def _numbers_given_again(self, last_id: int) -> bool:
+        """Whether the last hit's number is below what was processed: before maintenance._hold_numbers(), deleting the last
+        rows of events.db let SQLite give their numbers to new hits, which looked processed."""
+        reader = RawReader(self.data_dir)
+        try:
+            return reader.last() < last_id
+        finally:
+            reader.close()
 
     def _open_next(self, path: str, version: str, from_zero: bool) -> sqlite3.Connection:
         """The database a rebuild fills. One that was stopped (a host that limits how long a program runs, a reboot)

@@ -109,12 +109,12 @@ def test_a_rebuild_in_slices(old, monkeypatch):
     """What PHP does: one slice of time after another, and the end in a slice of its own."""
     monkeypatch.setattr(pipeline, "REBUILDS_IN_SLICES", True)
     for n in range(10):
-        done = pipeline.run(old, max_seconds=0)
+        done = pipeline.run(old, max_seconds=-1)
         assert done["goes_on"] and done["hits"] == 3 and "identity" not in done
         now = states.derived(old)
         assert (now["state"], now["total"]) == ("rebuilding", 30)
         assert query_db(derived_path(old.data_dir), "SELECT COUNT(*) AS n FROM sessions")[0]["n"] > 0  # still the old one
-    done = pipeline.run(old, max_seconds=0)
+    done = pipeline.run(old, max_seconds=-1)
     assert done["rebuilt"] and done["hits"] == 0 and "goes_on" not in done
     assert tables(old) == old.expected
     assert states.derived(old) == {"state": "current"} and leftovers(old) == []

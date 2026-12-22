@@ -56,6 +56,10 @@ class RawReader:
         return sum(conn.execute("SELECT COUNT(*) FROM raw_hits WHERE id > ?", (last_id,)).fetchone()[0]
                    for conn in self.conns)
 
+    def last(self) -> int:
+        """The number of the last hit, across all files."""
+        return max([conn.execute("SELECT MAX(id) FROM raw_hits").fetchone()[0] or 0 for conn in self.conns] or [0])
+
     def request(self, request_id: int) -> Optional[sqlite3.Row]:
         for conn in reversed(self.conns):
             row = conn.execute("SELECT * FROM raw_requests WHERE id = ?", (request_id,)).fetchone()

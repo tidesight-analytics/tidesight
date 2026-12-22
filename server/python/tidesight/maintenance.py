@@ -176,6 +176,26 @@ def _delete_in_batches(conn: sqlite3.Connection, table: str, where: str, args: T
             return total
 
 
+def _hold_numbers(econn: sqlite3.Connection) -> None:
+    """Before raw visits are deleted from events.db. SQLite gives the number of its last row again once that row is gone,
+    but enrichment goes on after the last number it has seen, and archives keep their rows under their numbers: a number
+    given twice is a visit nobody counts. An empty hit and an empty request take the next ones; no reader sees them, as
+    the hit has no request and the request no site, and the ones of last time go."""
+    if os.path.basename(econn.execute("PRAGMA database_list").fetchone()[2]) != "events.db":
+        return  # an archive: its rows come from events.db with their numbers
+    now = int(time.time() * 1000)
+    econn.execute("BEGIN IMMEDIATE")
+    try:
+        econn.execute("INSERT INTO raw_requests(received_at, site_status, endpoint, method, headers) VALUES (?, 'ok', '', '', '{}')", (now,))
+        econn.execute("INSERT INTO raw_hits(request_id, seq, received_at, site_ok, data) VALUES (0, 0, ?, 0, '{}')", (now,))
+        econn.execute("DELETE FROM raw_hits WHERE request_id = 0 AND id < last_insert_rowid()")
+        econn.execute("COMMIT")
+    except BaseException:
+        if econn.in_transaction:
+            econn.execute("ROLLBACK")
+        raise
+
+
 def _annotate_geo(cfg: Config, econn: sqlite3.Connection) -> int:
     """Before anonymising IPs, keep each request's derived geolocation in raw_requests.geo."""
     dconn = _db(cfg, "derived.db", readonly=True)
@@ -230,6 +250,7 @@ def privacy_clean(cfg: Config, hash_ip: bool = False, truncate_ip: bool = False,
             for econn in econns:
                 found = econn.execute("SELECT COUNT(*) FROM raw_hits WHERE type = 'fp'").fetchone()[0]
                 if apply and found:
+                    _hold_numbers(econn)
                     _delete_in_batches(econn, "raw_hits", "type = 'fp'")
                 n += found
             report["steps"]["fingerprint"] = {"fp_hits": n}
@@ -306,8 +327,9 @@ def _retention(cfg: Config, econn: Optional[sqlite3.Connection], rconn: Optional
     out: Dict[str, Any] = {}
     if r["raw_days"] and econn is not None:
         cutoff = now_ms - r["raw_days"] * DAY_MS
-        n = econn.execute("SELECT COUNT(*) FROM raw_requests WHERE received_at < ?", (cutoff,)).fetchone()[0]
+        n = econn.execute("SELECT COUNT(*) FROM raw_requests WHERE received_at < ? AND endpoint != ''", (cutoff,)).fetchone()[0]
         if apply and n:
+            _hold_numbers(econn)
             while True:  # a few requests (and their hits) at a time: short write transactions
                 ids = [r[0] for r in econn.execute("SELECT id FROM raw_requests WHERE received_at < ? LIMIT ?",
                                                    (cutoff, BATCH // 4))]
@@ -360,8 +382,12 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
         conn = _raw_db(cfg, path)
         try:
             name = os.path.relpath(path, cfg.data_dir)
+            held = name != "events.db"
             for table in ("raw_hits", "raw_requests", "counters"):
                 n = count(conn, table)
+                if apply and n and not held:
+                    _hold_numbers(conn)
+                    held = True
                 if apply and n:
                     _delete_in_batches(conn, table, "site_id = ?", (site_id,))
                 rows["%s:%s" % (name, table)] = n
@@ -459,7 +485,8 @@ def purge_queued(cfg: Config) -> Dict[str, Any]:
 def archive(cfg: Config, before: str, apply: bool = False, batch: int = 5000) -> Dict[str, Any]:
     """Move raw requests (and their hits) received before `before` (UTC date) to archive/events-YYYY.db.
 
-    Enrichment reads the archives too, so derived data and rebuilds are unaffected.
+    Enrichment reads the archives too, so derived data and rebuilds are unaffected. The last request and the request of
+    the last hit stay: SQLite would give their numbers again (_hold_numbers()).
     """
     cutoff = _utc_day_start(before)
     econn = _db(cfg, "events.db")
@@ -486,10 +513,12 @@ def archive(cfg: Config, before: str, apply: bool = False, batch: int = 5000) ->
         try:
             cols_r = [c[1] for c in econn.execute("PRAGMA main.table_info(raw_requests)")]
             cols_h = [c[1] for c in econn.execute("PRAGMA main.table_info(raw_hits)")]
+            last = econn.execute("SELECT (SELECT MAX(id) FROM main.raw_requests), "
+                                 "(SELECT request_id FROM main.raw_hits ORDER BY id DESC LIMIT 1)").fetchone()
             while True:
                 ids = [x[0] for x in econn.execute(
-                    "SELECT id FROM raw_requests WHERE received_at >= ? AND received_at < ? ORDER BY id LIMIT ?",
-                    (start, end, batch))]
+                    "SELECT id FROM main.raw_requests WHERE received_at >= ? AND received_at < ? AND id NOT IN (?, ?) ORDER BY id LIMIT ?",
+                    (start, end, last[0] or 0, last[1] or 0, batch))]
                 if not ids:
                     break
                 marks = ",".join("?" * len(ids))
