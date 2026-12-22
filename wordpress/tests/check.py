@@ -193,6 +193,8 @@ class Check:
         assert status == 404 and 'name="ts:status" content="404"' in page
 
     def check_visits(self) -> None:
+        self.php("if (!get_page_by_path('hello-world', OBJECT, 'post')) { wp_insert_post(['post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hello-world', "
+                 "'post_title' => 'Hello world!', 'post_content' => 'Welcome.']); } return 1;")
         before = self.views()
         for path in ("/", "/hello-world/", "/hello-world/"):
             status, _, text = self.beacon(path)
@@ -296,6 +298,13 @@ class Check:
         page = self.admin.page("/wp-admin/edit.php?orderby=tidesight&order=desc")
         cell = re.search(r'''class=["']tidesight column-tidesight["'][^>]*>(.*?)</td>''', page)
         assert cell and re.search(r">[2-9]\d*</a>", cell.group(1)), cell and cell.group(1)
+        # Visited before it was there, then published at its time.
+        assert self.beacon("/later/")[0] in (200, 204)
+        self.work()
+        seen = self.php("$id = wp_insert_post(['post_type' => 'post', 'post_status' => 'future', 'post_name' => 'later', 'post_title' => 'Later', 'post_date' => '2099-01-01 00:00:00']); "
+                        "$views = function () use ($id) { delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); return get_post_meta($id, '_tidesight_views', true); }; "
+                        "$before = $views(); wp_publish_post($id); $after = $views(); wp_delete_post($id, true); return [$before, $after];")
+        assert seen == ["", "1"], seen
         out = self.php("return [do_shortcode('[tidesight_popular views=yes]'), do_blocks('<!-- wp:tidesight/popular {\"count\":3} /-->')];")
         assert isinstance(out, list) and all("hello-world" in x for x in out), out
 

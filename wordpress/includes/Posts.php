@@ -135,16 +135,18 @@ final class Posts
     /** A post has a new address (0: they all do): what was learnt about its paths is out of date. */
     public static function moved(int $id = 0): void
     {
-        delete_transient('tidesight_synced');
         $known = get_option('tidesight_paths');
-        if ($id === 0 || !is_array($known)) {
-            delete_option('tidesight_paths');
+        if (!is_array($known)) {
             return;
         }
-        unset($known[rawurldecode(self::path(get_post($id)))]);
-        update_option('tidesight_paths', array_filter($known, function ($to) use ($id) {
-            return $to !== $id;
-        }), false);
+        $path = $id ? rawurldecode(self::path(get_post($id))) : '';
+        $kept = $id ? array_filter($known, function ($to, $from) use ($id, $path) {
+            return $to !== $id && $from !== $path;
+        }, ARRAY_FILTER_USE_BOTH) : [];
+        if (count($kept) !== count($known)) { // an import of thousands of posts writes nothing
+            update_option('tidesight_paths', $kept, false);
+            delete_transient('tidesight_synced');
+        }
     }
 
     // -- on the website ----------------------------------------------------------------------------------------------
@@ -157,8 +159,13 @@ final class Posts
             self::moved();
         });
         add_action('post_updated', function (int $id, \WP_Post $after, \WP_Post $before) {
-            if ($after->post_name !== $before->post_name || $after->post_status !== $before->post_status) {
+            if ($after->post_name !== $before->post_name) {
                 self::moved($id);
+            }
+        }, 10, 3);
+        add_action('transition_post_status', function (string $new, string $old, \WP_Post $post) { // a scheduled post comes this way only
+            if ($new !== $old && ($new === 'publish' || $old === 'publish')) {
+                self::moved($post->ID);
             }
         }, 10, 3);
         register_block_type('tidesight/popular', [
