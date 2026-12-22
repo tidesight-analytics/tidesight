@@ -224,14 +224,14 @@ final class Import
         $sql = "SELECT {$v['day']} AS date$select, COUNT(DISTINCT {$v['who']}) AS visitors, COUNT(*) AS visits, SUM({$v['views']}) AS pageviews, "
             . "SUM({$v['bounce']}) AS bounces, SUM({$v['seconds']}) AS visit_duration FROM {$v['from']} $joins WHERE {$v['where']} GROUP BY " . implode(', ', range(1, count($columns) + 1));
         if ($table === 'imported_visitors' && $this->tool === 'wp-statistics' && self::has('statistics_summary_totals', 'views')) { // days whose visits were deleted
-            $sql .= ' UNION ALL SELECT t.date, t.visitors, t.visitors, t.views, 0, 0 FROM ' . self::t('statistics_summary_totals') . " t WHERE t.date BETWEEN '$from' AND '$to' "
+            $sql .= ' UNION ALL SELECT t.date, t.visitors, t.visitors, t.views, NULL, NULL FROM ' . self::t('statistics_summary_totals') . " t WHERE t.date BETWEEN '$from' AND '$to' "
                 . "AND t.date NOT IN (SELECT v.last_counter FROM {$v['from']} WHERE {$v['where']})";
         }
         return $sql;
     }
 
     /**
-     * One row per visit: from, where, and the expressions day, who, views, bounce, seconds. by: [table => [[column => expression],
+     * One row per visit: from, where, and the expressions day, who, views, bounce, seconds (NULL: not known). by: [table => [[column => expression],
      * the joins it needs]].
      */
     private function visits(string $from, string $to): array
@@ -307,7 +307,7 @@ final class Import
             }
             return ['from' => self::t($i . 'sessions') . ' s', 'where' => "s.created_at >= $a AND s.created_at < $b", 'day' => self::day('s.created_at', 'utc', $from, $to), 'who' => 's.visitor_id',
                 'views' => 'GREATEST(COALESCE(s.total_views, 1), 1)', 'bounce' => '(COALESCE(s.total_views, 1) <= 1)',
-                'seconds' => self::has($i . 'sessions', 'ended_at') ? 'GREATEST(COALESCE(TIMESTAMPDIFF(SECOND, s.created_at, s.ended_at), 0), 0)' : '0', 'by' => $by];
+                'seconds' => self::has($i . 'sessions', 'ended_at') ? 'GREATEST(COALESCE(TIMESTAMPDIFF(SECOND, s.created_at, s.ended_at), 0), 0)' : 'NULL', 'by' => $by];
         }
         foreach (['imported_devices' => ['device' => 'device'], 'imported_browsers' => ['browser' => 'agent'], 'imported_operating_systems' => ['operating_system' => 'platform'],
             'imported_sources' => ['referrer' => 'referred'], 'imported_locations' => ['country' => 'location'], 'imported_cities' => ['city' => 'city', 'region' => 'region']] as $table => $columns) {
@@ -327,7 +327,7 @@ final class Import
             }
         }
         return ['from' => self::t('statistics_visitor') . ' v', 'where' => "v.last_counter BETWEEN '$from' AND '$to'", 'day' => 'v.last_counter', 'who' => 'v.ID', 'views' => 'GREATEST(v.hits, 1)',
-            'bounce' => '(v.hits <= 1)', 'seconds' => self::has('statistics_visitor', 'last_view') ? 'GREATEST(COALESCE(TIMESTAMPDIFF(SECOND, v.first_view, v.last_view), 0), 0)' : '0', 'by' => $by];
+            'bounce' => '(v.hits <= 1)', 'seconds' => self::has('statistics_visitor', 'last_view') ? 'GREATEST(TIMESTAMPDIFF(SECOND, v.first_view, v.last_view), 0)' : 'NULL', 'by' => $by]; // empty: a visit from before that column
     }
 
     /** Views and visitors a day of each page. Empty: the plugin's tables do not tell. */

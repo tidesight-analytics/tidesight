@@ -24,8 +24,8 @@ Tidesight's browser and system names.
   counts unique visitors per day in its export).
 - Funnels, paths, retention, replays, heatmaps and visit timelines need visits: they start with Tidesight's data.
 - Importing days that an earlier import covered **replaces** them, all at once, when the new import is complete: until
-  then, or if it fails, the reports keep the earlier figures. Of two imports of the same days, the one asked for last
-  counts. Deleting an import removes its figures (and the reports go back to what they were); one that is being carried
+  then, or if it fails, the reports keep the earlier figures. Days the new import has nothing for keep the earlier
+  import's. Of two imports of the same days, the one asked for last counts. Deleting an import removes its figures (and the reports go back to what they were); one that is being carried
   out stops there and writes nothing more.
 
 ## Plausible
@@ -69,8 +69,8 @@ Universal Analytics (the version before GA4) cannot be imported: Google deleted 
 In the WordPress plugin, the page starts with what it found in the website's own database: **Koko Analytics, Burst
 Statistics, Independent Analytics, WP Statistics**, with the days each has. One click on **Import** brings them in, also
 from a plugin that is no longer active, as long as its tables are there. Nothing of theirs changes. What a tool never
-recorded stays unknown: Koko Analytics keeps no bounces or visit times, so those days leave the bounce rate and the average
-visit time as they are.
+recorded stays unknown, not zero: Koko Analytics keeps no bounces or visit times, so the bounce rate and the average visit
+time of a period are about its other days.
 
 ## Which days
 

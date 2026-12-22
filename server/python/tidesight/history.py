@@ -39,7 +39,7 @@ from .storage import connect, migrate
 log = logging.getLogger("tidesight.history")
 
 DB = "history.db"
-_DAY = re.compile(r"\d{4}-(?:0[1-9]|1[0-2])-\d{2}")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 SOURCES = {"ga4": "Google Analytics 4", "plausible": "Plausible", "matomo": "Matomo"}
 # {source: feed}: other tools whose figures are within reach of the program that Tidesight runs in (in WordPress, those that
 # other plugins keep in its database: wordpress/includes/Import.php). A feed has what _Export has, and a `label`.
@@ -48,10 +48,11 @@ FEEDS: Dict[str, Any] = {}
 DIMS = ("page", "entry", "exit", "source", "medium", "campaign", "channel", "referrer", "country", "region", "city",
         "device", "browser", "os")
 METRICS = ("visitors", "visits", "pageviews", "bounces", "duration_s")
-# Visits of which bounces and time are known. A tool that keeps neither gives 0 for both, which no day of visits has: a visit
-# of one page is a bounce, one of several lasts.
-MEASURED = "SUM(CASE WHEN bounces = 0 AND duration_s = 0 THEN 0 ELSE visits END)"
-FIGURES = METRICS + ("measured",)
+# How many of a row's visits are known to be a bounce or not (judged), and have a known time (timed): not every tool keeps
+# both. Rows from before these were counted (NULL) have both, or neither where both are 0: a visit of one page is a bounce,
+# others last.
+KNOWN = "COALESCE(%s, CASE WHEN bounces = 0 AND duration_s = 0 THEN 0 ELSE visits END)"
+FIGURES = METRICS + ("judged", "timed")
 GA4_API = "https://analyticsdata.googleapis.com/v1beta/"
 GA4_SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
 GA4_FIRST_DAY = "2015-08-14"     # the Data API's earliest date
@@ -98,6 +99,7 @@ HISTORY_MIGRATIONS: List[Tuple[int, List[str]]] = [
         )""",
         "CREATE INDEX IF NOT EXISTS history_jobs_site ON history_jobs(site_id, id)",
     ]),
+    (2, ["ALTER TABLE imported ADD COLUMN judged INTEGER", "ALTER TABLE imported ADD COLUMN timed INTEGER"]),
 ]
 
 
@@ -154,6 +156,17 @@ def open_readonly(data_dir: str) -> Optional[sqlite3.Connection]:
         conn.close()
         return None
     return conn
+
+
+def is_day(text: str) -> bool:
+    """Whether this is a day of the calendar, as YYYY-MM-DD: what a tool exports may hold a 30th of February."""
+    if not _DAY.fullmatch(text or ""):
+        return False
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _days(start: str, end: str) -> Iterator[str]:
@@ -297,13 +310,15 @@ class Writer:
         self.rows = 0
 
     def add(self, day: str, dim: str, value: str, visitors: Any = 0, visits: Any = 0, pageviews: Any = 0,
-            bounces: Any = 0, duration_s: Any = 0) -> None:
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day or ""):
+            bounces: Any = None, duration_s: Any = None) -> None:
+        """bounces, duration_s: None or '' when the tool does not know."""
+        if not is_day(day):
             return
         if dim and not value:
             value = "(none)"
-        acc = self.acc.setdefault((day, dim, value), [0, 0, 0, 0, 0.0])
-        for i, v in enumerate((visitors, visits, pageviews, bounces, duration_s)):
+        acc = self.acc.setdefault((day, dim, value), [0, 0, 0, 0, 0.0, 0, 0])
+        judged, timed = (0 if v is None or v == "" else visits for v in (bounces, duration_s))
+        for i, v in enumerate((visitors, visits, pageviews, bounces, duration_s, judged, timed)):
             acc[i] += _num(v)
 
     def write(self, dims: Sequence[str], start: str, end: str, progress: Dict[str, Any]) -> None:
@@ -319,10 +334,10 @@ class Writer:
             self.conn.execute("DELETE FROM imported WHERE site_id = ? AND dim IN (%s) AND day BETWEEN ? AND ? AND job_id <= ?"
                               % ",".join("?" * len(dims)), args)
             later = _later_days(self.conn, self.site_id, self.job_id, start, end)
-            rows = [(self.site_id, d, prefix + dim, v, self.job_id, int(a[0]), int(a[1]), int(a[2]), int(a[3]), a[4])
+            rows = [(self.site_id, d, prefix + dim, v, self.job_id, int(a[0]), int(a[1]), int(a[2]), int(a[3]), a[4], int(a[5]), int(a[6]))
                     for (d, dim, v), a in acc.items() if start <= d <= end and d not in later]
             self.conn.executemany("INSERT INTO imported(site_id, day, dim, value, job_id, visitors, visits, pageviews, bounces, "
-                                  "duration_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+                                  "duration_s, judged, timed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
             before = "0" if "" in dims and start == progress.get("first") else "rows"  # the count starts with the first day totals
             self.conn.execute("UPDATE history_jobs SET progress = ?, rows = " + before + " + ?, first_day = ?, last_day = ? "
                               "WHERE id = ?", (json.dumps(progress), len(rows), progress.get("first"), progress.get("last"),
@@ -569,12 +584,13 @@ def _run_job(cfg: Config, conn: sqlite3.Connection, jid: int, deadline: float) -
 
 
 def _replace_earlier(conn: sqlite3.Connection, site_id: str, job_id: int, first: str, last: str) -> None:
-    """A complete import: earlier ones leave its days, and the rows that waited get their names, but for the days a later
-    import has."""
-    conn.execute("DELETE FROM imported WHERE site_id = ? AND job_id < ? AND day BETWEEN ? AND ?", (site_id, job_id, first, last))
+    """A complete import: earlier ones leave the days it has, and the rows that waited get their names, but for the days
+    that stay another import's: one asked for later, or an earlier one where this one has nothing."""
     prefix = staged(job_id)
-    later = _later_days(conn, site_id, job_id, first, last)
-    conn.executemany("DELETE FROM imported WHERE job_id = ? AND dim LIKE ? AND day = ?", [(job_id, prefix + "%", d) for d in sorted(later)])
+    conn.execute("DELETE FROM imported WHERE site_id = ? AND job_id < ? AND day IN (SELECT day FROM imported WHERE site_id = ? "
+                 "AND job_id = ? AND dim IN ('', ?) AND day BETWEEN ? AND ?)", (site_id, job_id, site_id, job_id, prefix, first, last))
+    conn.execute("DELETE FROM imported WHERE job_id = ? AND dim LIKE ? AND day IN (SELECT day FROM imported WHERE site_id = ? "
+                 "AND dim = '' AND day BETWEEN ? AND ? AND job_id <> ?)", (job_id, prefix + "%", site_id, first, last, job_id))
     conn.execute("UPDATE imported SET dim = SUBSTR(dim, ?) WHERE job_id = ? AND dim LIKE ?", (len(prefix) + 1, job_id, prefix + "%"))
 
 
@@ -912,13 +928,13 @@ class _Export:
 
     def rows(self, table: str, start: str, end: str) -> Iterator[Dict[str, str]]:
         for row in _csv_rows(self.z, self.files[table], [MAX_UNZIPPED]):
-            if start <= row.get("date", "") <= end and _DAY.fullmatch(row["date"]):
+            if start <= row.get("date", "") <= end and is_day(row["date"]):
                 yield row
 
 
 def _metrics(row: Dict[str, str], visits_keys: Sequence[str] = ("visits",)) -> Tuple[Any, ...]:
     visits = next((row[k] for k in visits_keys if row.get(k) not in (None, "")), 0)
-    return row.get("visitors", 0), visits, row.get("pageviews", 0), row.get("bounces", 0), row.get("visit_duration", 0)
+    return row.get("visitors", 0), visits, row.get("pageviews", 0), row.get("bounces"), row.get("visit_duration")
 
 
 def _p_visitors(w: Writer, d: str, row: Dict[str, str]) -> None:
@@ -1110,6 +1126,8 @@ class Imported:
             return
         self.conn = conn
         self.first, self.last = found[0], found[1]
+        columns = [r[1] for r in conn.execute("PRAGMA table_info(imported)")]  # before an update's first job: not there yet
+        self.judged, self.timed = (KNOWN % (k if k in columns else "NULL") for k in ("judged", "timed"))
 
     @property
     def active(self) -> bool:
@@ -1135,7 +1153,7 @@ class Imported:
         """{(day, value): figures}."""
         assert self.conn is not None
         sql = ("SELECT day, value, visitors, visits, pageviews, bounces, duration_s, "
-               "CASE WHEN bounces = 0 AND duration_s = 0 THEN 0 ELSE visits END AS measured FROM imported WHERE site_id = ? "
+               + self.judged + " AS judged, " + self.timed + " AS timed FROM imported WHERE site_id = ? "
                "AND dim = ? AND day BETWEEN ? AND ?")
         args: List[Any] = [self.site_id, dim, self.start, self.end]
         out: Dict[Tuple[str, str], Dict[str, float]] = {}
@@ -1152,8 +1170,9 @@ class Imported:
 
     def totals(self) -> Dict[str, float]:
         assert self.conn is not None
-        r = self.conn.execute("SELECT SUM(visitors), SUM(visits), SUM(pageviews), SUM(bounces), SUM(duration_s), " + MEASURED +
-                              " FROM imported WHERE site_id = ? AND dim = '' AND day BETWEEN ? AND ?",
+        r = self.conn.execute("SELECT SUM(visitors), SUM(visits), SUM(pageviews), SUM(bounces), SUM(duration_s), SUM("
+                              + self.judged + "), SUM(" + self.timed + ") FROM imported WHERE site_id = ? AND dim = '' "
+                              "AND day BETWEEN ? AND ?",
                               (self.site_id, self.start, self.end)).fetchone()
         return dict(zip(FIGURES, (x or 0 for x in r)))
 
@@ -1161,7 +1180,8 @@ class Imported:
         """{value: figures summed over the days}."""
         assert self.conn is not None
         sql = ("SELECT value, SUM(visitors) AS visitors, SUM(visits) AS visits, SUM(pageviews) AS pageviews, "
-               "SUM(bounces) AS bounces, SUM(duration_s) AS duration_s, " + MEASURED + " AS measured "
+               "SUM(bounces) AS bounces, SUM(duration_s) AS duration_s, SUM(" + self.judged + ") AS judged, SUM("
+               + self.timed + ") AS timed "
                "FROM imported WHERE site_id = ? AND dim = ? "
                "AND day BETWEEN ? AND ?")
         args: List[Any] = [self.site_id, dim, self.start, self.end]
@@ -1188,10 +1208,10 @@ def add_totals(t: Dict[str, Any], imp: Dict[str, float]) -> Dict[str, Any]:
     bounces = (t.get("bounces") or 0) + int(imp["bounces"])
     out = dict(t, visitors=(t.get("visitors") or 0) + int(imp["visitors"]), sessions=sessions,
                pageviews=(t.get("pageviews") or 0) + int(imp["pageviews"]), bounces=bounces)
-    measured = (t.get("sessions") or 0) + int(imp["measured"])
-    out["bounce_rate"] = round(bounces / measured, 4) if measured else None
+    judged, timed = ((t.get("sessions") or 0) + int(imp[k]) for k in ("judged", "timed"))
+    out["bounce_rate"] = round(bounces / judged, 4) if judged else None
     out["views_per_session"] = round(out["pageviews"] / sessions, 2) if sessions else None
-    out["avg_duration"] = int(dur / measured) if measured else None
+    out["avg_duration"] = int(dur / timed) if timed else None
     return out
 
 
@@ -1220,7 +1240,8 @@ def add_series(points: List[Dict[str, Any]], interval: str, daily: Dict[Tuple[st
 
 
 def add_rows(rows: List[Dict[str, Any]], scope: str, imported: Dict[str, Dict[str, float]]) -> List[Dict[str, Any]]:
-    """A breakdown's rows (every one of them) with the imported rows added, by value."""
+    """A breakdown's rows (every one of them) with the imported rows added, by value. Those of visits hold how many of them
+    each rate is about (judged, timed) for sum_rows, which takes it out again."""
     by_value = {r["value"]: r for r in rows}
     out = list(rows)
     for value, m in imported.items():
@@ -1238,9 +1259,9 @@ def add_rows(rows: List[Dict[str, Any]], scope: str, imported: Dict[str, Dict[st
             sessions = sessions0 + int(m["visits"])
             r.update(visitors=(r.get("visitors") or 0) + int(m["visitors"]), sessions=sessions,
                      pageviews=(r.get("pageviews") or 0) + int(m["pageviews"]))
-            measured = sessions0 + int(m["measured"])
-            r["bounce_rate"] = round(bounces / measured, 4) if measured else None
-            r["avg_duration"] = int(dur / measured) if measured else None
+            r["judged"], r["timed"] = sessions0 + int(m["judged"]), sessions0 + int(m["timed"])
+            r["bounce_rate"] = round(bounces / r["judged"], 4) if r["judged"] else None
+            r["avg_duration"] = int(dur / r["timed"]) if r["timed"] else None
             r["views_per_session"] = round(r["pageviews"] / sessions, 2) if sessions else None
         else:
             r.update(visitors=(r.get("visitors") or 0) + int(m["visitors"]),
@@ -1250,16 +1271,22 @@ def add_rows(rows: List[Dict[str, Any]], scope: str, imported: Dict[str, Dict[st
 
 
 def sum_rows(rows: Iterable[Dict[str, Any]], scope: str, base: Dict[str, Any]) -> Dict[str, Any]:
-    """Totals of merged rows (the counts summed, the rates weighted by visits)."""
+    """Totals of merged rows: the counts summed, the rates weighted by the visits that they are about."""
     out = dict(base)
     rows = list(rows)
     for k in ("visitors", "sessions", "pageviews"):
         out[k] = sum(r.get(k) or 0 for r in rows)
     if scope == "session":
         s = out["sessions"]
-        known = [r for r in rows if r.get("bounce_rate") is not None]  # not those of a tool that keeps neither (MEASURED)
-        n = sum(r.get("sessions") or 0 for r in known)
-        out["bounce_rate"] = round(sum(r["bounce_rate"] * (r.get("sessions") or 0) for r in known) / n, 4) if n else None
-        out["avg_duration"] = int(sum((r.get("avg_duration") or 0) * (r.get("sessions") or 0) for r in known) / n) if n else None
+        bounced = lasted = 0.0
+        judged = timed = 0
+        for r in rows:
+            of, over = (r.pop(k, r.get("sessions") or 0) for k in ("judged", "timed"))
+            if r.get("bounce_rate") is not None:
+                bounced, judged = bounced + r["bounce_rate"] * of, judged + of
+            if r.get("avg_duration") is not None:
+                lasted, timed = lasted + r["avg_duration"] * over, timed + over
+        out["bounce_rate"] = round(bounced / judged, 4) if judged else None
+        out["avg_duration"] = int(lasted / timed) if timed else None
         out["views_per_session"] = round(out["pageviews"] / s, 2) if s else None
     return out

@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import os
+import sqlite3
 import zipfile
 from urllib.parse import parse_qs
 
@@ -198,6 +199,93 @@ def test_figures_of_another_plugin(ready, monkeypatch):
     assert (day["sessions"], day["bounce_rate"], day["avg_duration"]) == (10, None, None)
     assert next(r for r in api.call("breakdown", {"site": "example", "from": "2026-04-01", "to": "2026-06-02", "dim": "page"})["rows"]
                 if r["value"] == "/koko/")["pageviews"] == 50
+
+
+def small_zip(*days: str) -> bytes:
+    """Plausible's export with ten visits on each of these days."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("imported_visitors_20260501_20260530.csv", "date,visitors,pageviews,bounces,visits,visit_duration\n"
+                   + "".join("%s,8,30,4,10,600\n" % d for d in days))
+        z.writestr("imported_devices_20260501_20260530.csv", "date,device,visitors,visits,visit_duration,bounces,pageviews\n"
+                   + "".join("%s,Desktop,8,10,600,4,30\n" % d for d in days))
+    return buf.getvalue()
+
+
+class Partial(Feed):
+    """A tool that knows who left at once but not for how long the others stayed, but for some of its visits' devices."""
+
+    label = "Counter"
+
+    def parts(self, table, first, last):
+        return [(first, last)] if table in ("imported_visitors", "imported_devices") else []
+
+    def rows(self, table, start, end):
+        row = {"date": D1, "visitors": "10", "visits": "10", "pageviews": "30", "bounces": "4", "visit_duration": ""}
+        if table == "imported_visitors":
+            yield row
+        else:
+            yield dict(row, device="desktop", visits="6", bounces="3")
+            yield dict(row, device="desktop", visits="4", bounces="", visit_duration="200")
+
+
+def test_a_rate_is_about_the_visits_it_is_known_of(ready, monkeypatch):
+    cfg = ready
+    api = Api(cfg)
+    rng = {"site": "example", "from": D1, "to": "2026-06-02"}
+    before = api.call("overview", rng)["totals"]
+    monkeypatch.setitem(history.FEEDS, "counter", Partial())
+    job = history.create_job(cfg, "example", "counter", {"tool": "Counter"}, "admin")
+    assert history.run(cfg)[str(job)]["done"] is True
+    now = api.call("overview", rng)["totals"]
+    n = before["sessions"]
+    assert now["sessions"] == n + 10 and now["avg_duration"] == before["avg_duration"]
+    assert now["bounce_rate"] == pytest.approx((before["bounce_rate"] * n + 4) / (n + 10), abs=2e-4)
+    day = api.call("overview", dict(rng, to=D1))["totals"]
+    assert (day["bounce_rate"], day["avg_duration"]) == (0.4, None)
+    devices = api.call("breakdown", dict(rng, to=D1, dim="device"))
+    assert (devices["rows"][0]["bounce_rate"], devices["rows"][0]["avg_duration"]) == (0.5, 50000)  # of 6 visits, of 4
+    assert (devices["totals"]["bounce_rate"], devices["totals"]["avg_duration"]) == (0.5, 50000)
+    assert not {"judged", "timed"} & set(devices["rows"][0])
+    # A breakdown's totals agree with the period's, imported visits without a rate included.
+    all_devices = api.call("breakdown", dict(rng, dim="device"))["totals"]
+    assert all_devices["avg_duration"] == pytest.approx((before["avg_duration"] * n + 200000) / (n + 4), abs=2)
+
+
+def test_imports_from_before_the_update_are_read_as_they_were(ready):
+    cfg = ready
+    import_plausible(cfg)
+    api = Api(cfg)
+    rng = {"site": "example", "from": D1, "to": "2026-06-02"}
+    now = [api.call("overview", rng), api.call("breakdown", dict(rng, dim="source"))]
+    conn = history.open_db(cfg)
+    conn.execute("ALTER TABLE imported DROP COLUMN judged") if sqlite3.sqlite_version_info >= (3, 35) else pytest.skip("no DROP COLUMN")
+    conn.execute("ALTER TABLE imported DROP COLUMN timed")
+    conn.execute("PRAGMA user_version = 1")
+    conn.close()
+    assert [api.call("overview", rng), api.call("breakdown", dict(rng, dim="source"))] == now  # and nothing was written
+    history.open_db(cfg).close()  # the next job brings the columns
+    assert [api.call("overview", rng), api.call("breakdown", dict(rng, dim="source"))] == now
+
+
+def test_an_earlier_import_keeps_the_days_the_new_one_lacks(ready):
+    cfg = ready
+    first, _ = import_plausible(cfg, small_zip("2026-05-10", "2026-05-11", "2026-05-12"))
+    second, out = import_plausible(cfg, small_zip("2026-05-10", "2026-05-12", "2026-05-13"))
+    assert out[str(second)]["done"] is True
+    rows = query_db(history.db_path(cfg.data_dir), "SELECT day, dim, job_id FROM imported ORDER BY day, dim")
+    assert [(r["day"][-2:], r["dim"], r["job_id"]) for r in rows] == [
+        (day, dim, job) for day, job in (("10", second), ("11", first), ("12", second), ("13", second)) for dim in ("", "device")]
+
+
+def test_a_day_that_does_not_exist_is_left_out(ready):
+    cfg = ready
+    job, out = import_plausible(cfg, small_zip("2026-02-30", "2026-05-10", "2026-13-01", "20260511"))
+    assert out[str(job)]["done"] is True
+    assert {r["day"] for r in query_db(history.db_path(cfg.data_dir), "SELECT day FROM imported")} == {"2026-05-10"}
+    for interval in ("day", "week", "month"):
+        got = Api(cfg).call("overview", {"site": "example", "from": "2026-01-01", "to": D2, "interval": interval})
+        assert got["totals"]["sessions"] == 10
 
 
 def plain_sessions(api, rng):
