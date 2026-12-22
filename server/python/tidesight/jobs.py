@@ -77,6 +77,17 @@ def cmd_load_spool(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     return load_spool(cfg.data_dir, s["journal_mode"], s["synchronous"], s["busy_timeout_ms"])
 
 
+def _current(cfg: Config) -> Config:
+    """The configuration as its files hold it now: a step of cron may have taken minutes, and a property may have been
+    added or deleted since. The one read before while they cannot be read."""
+    try:
+        fresh = cfg.reread()
+    except (OSError, ValueError) as exc:
+        log.warning("the configuration cannot be read again: %s", exc)
+        return cfg
+    return cfg if fresh.properties_error or fresh.users_error else fresh
+
+
 def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """Load the spool (if any), enrich within a time budget, roll up; delete the data of properties deleted in the
     dashboard; import what search engines have new; refresh [server] resolved_config_file. Safe to run every
@@ -93,6 +104,7 @@ def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     purged = purge_queued(cfg)
     if purged:
         out["purged"] = purged
+    cfg = _current(cfg)  # nothing below brings back rows of a property deleted since cron started
     if cfg.server["resolved_config_file"]:
         out["resolved_config"] = write_resolved(cfg, cfg.server["resolved_config_file"], only_if_changed=True)
     if cfg.dashboard["users"]:  # a setup code made by a process that had not seen the first user yet

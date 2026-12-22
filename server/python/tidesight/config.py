@@ -462,6 +462,14 @@ class Config:
         self._default_site = self._build_site("", {})
         self._secret: Optional[str] = None
 
+    def reread(self) -> "Config":
+        """The configuration as its files hold it now. A job that has been running for a while asks for it before it
+        acts on a property the dashboard may have added or deleted since. Raises what load() raises."""
+        if not self.path or not os.path.isfile(self.path):  # given as text: its tables, with the stored files
+            return Config(self.raw, self.path)
+        with open(self.path, "rb") as fh:
+            return loads(fh.read().decode("utf-8"), self.path)
+
     # -- site resolution -------------------------------------------------
 
     def _split_site_table(self, table: Dict[str, Any], where: str) -> Tuple[Dict, Dict, Dict, Dict]:

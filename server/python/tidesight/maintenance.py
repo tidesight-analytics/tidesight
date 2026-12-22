@@ -16,6 +16,7 @@ import sys
 import time
 from typing import Any, Dict, IO, Iterable, List, Optional, Tuple
 
+from . import properties
 from .anonymize import anonymize_headers, anonymize_ip
 from .config import Config
 from .enrich.raw import raw_paths
@@ -407,6 +408,23 @@ def purge_site(cfg: Config, site_id: str, apply: bool = False) -> Dict[str, Any]
     return out
 
 
+def _still_configured(cfg: Config, web: Any, site_id: str) -> bool:
+    """Whether a site whose deletion is queued is configured now, by the files as they are: `cfg` may be older than the
+    request. If it is, the request is dropped, under the lock the dashboard holds while it queues a deletion and removes
+    the property. Raises RuntimeError when the files cannot tell: a site is never deleted on a doubt."""
+    try:
+        with properties.locked(cfg.data_dir):
+            fresh = cfg.reread()
+            if fresh.properties_error:
+                raise RuntimeError(fresh.properties_error)
+            if fresh.site(site_id) is None and site_id not in fresh.managed_tables:
+                return False
+            web.purge_done(site_id)
+            return True
+    except (OSError, ValueError) as exc:  # locked, unreadable, or a configuration being edited
+        raise RuntimeError("the configuration cannot be read now: %s" % exc)
+
+
 def purge_queued(cfg: Config) -> Dict[str, Any]:
     """Carry out the deletions the dashboard asked for (sites no longer configured only)."""
     from .webdb import WebDB
@@ -414,11 +432,10 @@ def purge_queued(cfg: Config) -> Dict[str, Any]:
     done: Dict[str, Any] = {}
     for item in web.purges():
         sid = item["site_id"]
-        if cfg.site(sid) is not None:  # configured again since: keep its data
-            web.purge_done(sid)
-            done[sid] = "skipped: the site is configured"
-            continue
         try:
+            if _still_configured(cfg, web, sid):  # configured again since, or the deletion was cut short: keep its data
+                done[sid] = "skipped: the site is configured"
+                continue
             done[sid] = purge_site(cfg, sid, apply=True)
             web.purge_done(sid)
         except (RuntimeError, sqlite3.Error) as exc:

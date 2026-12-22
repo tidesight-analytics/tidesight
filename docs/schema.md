@@ -144,7 +144,7 @@ The dashboard's own state, apart from the analytics data (only the Python app re
 | `throttle(client, failures, since)` | Sign-in attempts (counted before the password check, given back when it was right) and share-token guesses per client key (the same keyed hash as the collector's allowances), within the 10-minute window; bounded to 20,000 rows. |
 | `segments(id, site_id, name, filters, created_by, created_at)` | Saved filter sets; `site_id` NULL for every property. `filters` is the API's JSON list. |
 | `annotations(id, site_id, day, text, created_by, created_at)` | Notes shown on a property's charts. |
-| `purges(site_id, requested_by, requested_at)` | *(migration 2)* Properties deleted with their data: `jobs.py cron` deletes everything stored under the id (raw and archived hits, recordings, derived rows, segments, notes), then the row. |
+| `purges(site_id, requested_by, requested_at)` | *(migration 2)* Properties deleted with their data, noted before the property itself goes: `jobs.py cron` reads the properties again, then deletes everything stored under the id (raw and archived hits, recordings, derived rows, segments, notes), then the row. |
 | `calls(client, minute, n)` | *(migration 3)* Public share-page API calls per client (keyed hash) in the current minute, when each request is its own process (CGI); older minutes are deleted as they pass. |
 | `password_links(token_hash, user, kind, created_by, created_at, expires)` | *(migration 4)* One-time links to choose a password: `invite` or `reset`. Only the SHA-256 of the token; one link per user (a new one replaces it); deleted when used. |
 | `sign_ins(user, at)` | *(migration 4)* Each user's last sign-in, shown on the Users page. |
