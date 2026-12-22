@@ -255,9 +255,18 @@ export function toggle(checked, onChange, { label, id, disabled } = {}) {
   return el('label', { class: 'switch-row' }, input, el('span', { text: label }));
 }
 
+// A control with its label and help. Only a plain input, list or text area goes inside a <label>: a click anywhere in a
+// <label> presses the first control it holds, so a click on the text around a row of buttons would press the first one.
 export function field(label, control, help, { wide = false } = {}) {
-  return el('label', { class: 'field' + (wide ? ' wide' : '') }, el('span', { class: 'field-label', text: label }), control,
-    help ? el('span', { class: 'field-help', text: help }) : null);
+  const plain = /^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName);
+  const name = el('span', { class: 'field-label', text: label });
+  if (!plain) {
+    const entry = control.querySelector('input:not([type=checkbox]):not([type=radio]), select, textarea');
+    if (entry && !entry.getAttribute('aria-label')) entry.setAttribute('aria-label', label);
+    name.addEventListener('click', () => entry && entry.focus());
+  }
+  return el(plain ? 'label' : 'div', { class: 'field' + (wide ? ' wide' : ''), role: plain ? null : 'group', 'aria-label': plain ? null : label },
+    name, control, help ? el('span', { class: 'field-help', text: help }) : null);
 }
 
 export function spinner() { return el('span', { class: 'spinner', 'aria-hidden': 'true' }); }
