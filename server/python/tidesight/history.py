@@ -739,25 +739,28 @@ def _plausible_tables(z: zipfile.ZipFile) -> Dict[str, zipfile.ZipInfo]:
     return out
 
 
+class _Bounded(io.RawIOBase):
+    """A file of the export, read within `budget` (bytes left for all the files together)."""
+
+    def __init__(self, raw: Any, budget: List[int]) -> None:
+        self.raw, self.budget = raw, budget
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, b: Any) -> int:
+        data = self.raw.read(min(len(b), 1 << 20))
+        self.budget[0] -= len(data)
+        if self.budget[0] < 0:
+            raise HistoryError("the export is larger than %d GB once unpacked" % (MAX_UNZIPPED // 1024 ** 3))
+        b[:len(data)] = data
+        return len(data)
+
+
 def _csv_rows(z: zipfile.ZipFile, info: zipfile.ZipInfo, budget: List[int]) -> Iterator[Dict[str, str]]:
     """The rows of a CSV of the export, read as a stream (a bounded number of bytes in all: no ZIP bomb)."""
-    class Bounded(io.RawIOBase):
-        def __init__(self, raw: Any) -> None:
-            self.raw = raw
-
-        def readable(self) -> bool:
-            return True
-
-        def readinto(self, b: Any) -> int:
-            data = self.raw.read(min(len(b), 1 << 20))
-            budget[0] -= len(data)
-            if budget[0] < 0:
-                raise HistoryError("the export is larger than %d GB once unpacked" % (MAX_UNZIPPED // 1024 ** 3))
-            b[:len(data)] = data
-            return len(data)
-
     with z.open(info) as raw:
-        text = io.TextIOWrapper(io.BufferedReader(Bounded(raw)), encoding="utf-8-sig", errors="replace", newline="")
+        text = io.TextIOWrapper(io.BufferedReader(_Bounded(raw, budget)), encoding="utf-8-sig", errors="replace", newline="")
         csv.field_size_limit(1 << 20)
         for row in csv.DictReader(text):
             yield {str(k).strip().lower(): (v or "") for k, v in row.items() if k is not None}

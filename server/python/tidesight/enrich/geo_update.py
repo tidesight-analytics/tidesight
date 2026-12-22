@@ -193,17 +193,23 @@ def download_mirror(
     return updated
 
 
+class _Hashing:
+    """A file being written, with the SHA-256 of what went into it."""
+
+    def __init__(self, out: IO[bytes]) -> None:
+        self.out = out
+        self.digest = hashlib.sha256()
+
+    def write(self, chunk: bytes) -> None:
+        self.digest.update(chunk)
+        self.out.write(chunk)
+
+
 def _copy_checked(source: IO[bytes], sha256: str, out: IO[bytes]) -> None:
     """Copy *source* to *out*; raise unless its SHA-256 is *sha256*."""
-    digest = hashlib.sha256()
-
-    class _Hashing:
-        def write(self, chunk: bytes) -> None:
-            digest.update(chunk)
-            out.write(chunk)
-
-    _copy_stream(source, _Hashing())  # type: ignore[arg-type]
-    if digest.hexdigest() != sha256:
+    hashing = _Hashing(out)
+    _copy_stream(source, hashing)  # type: ignore[arg-type]
+    if hashing.digest.hexdigest() != sha256:
         raise GeoUpdateError("the download does not match its published SHA-256 (try again later)")
 
 
