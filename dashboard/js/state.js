@@ -93,9 +93,11 @@ export function go(view, changes = {}, replace = false) {
   const hash = '#/' + view + (params.toString() ? '?' + params.toString() : '');
   if (replace) { history.replaceState(null, '', hash); renderHook(); } else if (location.hash !== hash) location.hash = hash; else renderHook();
 }
-// Change parameters of the current view in the URL without rendering it again (a table that already shows them).
-export function patchParams(changes) {
+// Change parameters of a view in the URL without rendering it again (a table that already shows them). `of`: the view
+// and property the change was made in; one that comes late (typed just before leaving) touches no other.
+export function patchParams(changes, of = null) {
   const { view, params } = route();
+  if (of && (of.view !== view || of.params.get('site') !== params.get('site'))) return;
   for (const [k, v] of Object.entries(changes)) {
     if (v === null || v === undefined || v === '') params.delete(k); else params.set(k, v);
   }
@@ -164,7 +166,7 @@ export function context() {
     api: (endpoint, extra = {}, opts = {}) => api(endpoint, ctx.query(extra, opts)),
     rawApi: api,
     go,
-    patch: patchParams,
+    patch: (changes) => patchParams(changes, ctx),
     setFilters: (list, extra = {}) => go(view, { filters: encodeFilters(list), offset: null, ...extra }),
     // A filter on a dimension already filtered the same way replaces it; exclusions add up. `extra`: other
     // parameters of the view to change at the same time (a drill-down's next dimension).
