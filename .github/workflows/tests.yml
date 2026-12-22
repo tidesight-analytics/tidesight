@@ -90,6 +90,7 @@ jobs:
           PHP_CLI_SERVER_WORKERS=6 nohup wp server --path="$SITE" --host=127.0.0.1 --port=8080 > server.log 2>&1 &
       - name: The plugin
         run: |
+          node --test wordpress/tests/events.test.mjs
           python tools/build_wordpress.py
           python wordpress/tests/check.py --url "$URL" --path "$SITE" --wp wp
       - name: Imports from other statistics plugins

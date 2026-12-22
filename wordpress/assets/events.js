@@ -16,22 +16,30 @@
   d.addEventListener('nfFormSubmitResponse', (e) => lead('ninja-forms', e.detail && e.detail.response && e.detail.response.data && e.detail.response.data.form_id));
   d.addEventListener('forminator:form:submit:success', (e) => lead('forminator', e.detail && e.detail.form_id));
 
-  // WooCommerce: its scripts say that something was added, in one way or two at once, the blocks without saying what: the
-  // button just clicked knows. Items are named as at the checkout (includes/Shop.php), by their SKU if they have one.
-  let button = null, item = '', added = 0;
+  // WooCommerce: its scripts say that something was added, in jQuery's way, in the browser's, or in both at once. The blocks do
+  // not say what: the button just clicked knows. Items are named as at the checkout (includes/Shop.php), by their SKU if they
+  // have one.
+  let button = null, sent = false, heard = 0;
   const text = (e) => (e ? e.textContent.trim() : '');
-  const add = (id, name, quantity) => {
-    if (Date.now() - added < 3000 && (id === item || !id)) return;
-    item = id; added = Date.now();
-    track('add_to_cart', id ? { items: [{ item_id: String(id), item_name: name, quantity: +quantity || 1 }] } : {});
-  };
+  const add = (id, name, quantity) => track('add_to_cart', id ? { items: [{ item_id: String(id), item_name: name, quantity: +quantity || 1 }] } : {});
   const listed = (b) => { // a button in a list of products
-    if (!b || !b.dataset.product_id) return add('', '', 1);
+    if (!b || !b.dataset.product_id) {
+      if (!sent) add('', '', 1);
+      sent = false; // a product's form, which the theme sent without leaving the page: told when it was sent
+      return;
+    }
     const card = b.closest('li, .product, .wc-block-grid__product');
     add(b.dataset.product_sku || b.dataset.product_id, text(card && card.querySelector('.woocommerce-loop-product__title, .wp-block-post-title, .wc-block-grid__product-title, h2, h3')), b.dataset.quantity);
   };
-  d.addEventListener('click', (e) => { const b = e.target && e.target.closest && e.target.closest('[data-product_id]'); if (b) button = b; }, true);
-  d.addEventListener('wc-blocks_added_to_cart', () => { listed(button); button = null; });
+  d.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest && e.target.closest('a, button, input, [role=button]');
+    if (b) button = b.matches('.add_to_cart_button[data-product_id]') ? b : null; // not a cart's "remove", which has a product too
+  }, true);
+  d.addEventListener('wc-blocks_added_to_cart', () => setTimeout(() => {
+    if (Date.now() - heard < 100) { heard = 0; return; } // jQuery's way told it
+    listed(button);
+    button = null;
+  }));
   const jq = () => {
     const $ = w.jQuery;
     if (!$) return;
@@ -42,18 +50,20 @@
     $(d).on('frmFormComplete', (e, form) => lead('formidable', form && $(form).find('[name=form_id]').val()));
     $(d).on('nfFormSubmitResponse', (e, x) => lead('ninja-forms', x && x.id));
     $(d).on('forminator:form:submit:success', (e) => lead('forminator', $(e.target).attr('data-form-id')));
-    $(d.body).on('added_to_cart', (e, fragments, hash, b) => { if (b && b[0]) listed(b[0]); });
+    $(d.body).on('added_to_cart', (e, fragments, hash, b) => { if (b && b[0]) { heard = Date.now(); listed(b[0]); } });
   };
   d.addEventListener('submit', (e) => { // a product's own page: the form leaves for the cart
     const f = e.target;
     if (!f || !f.matches || !f.matches('form.cart')) return;
     const b = f.querySelector('[name=add-to-cart]'), q = f.querySelector('[name=quantity]'), v = f.querySelector('[name=variation_id]');
-    let id = w.tidesightProduct || (b && b.value) || '';
+    const page = w.tidesightProduct || [], own = !b || !b.value || b.value === page[0], box = own ? null : f.closest('.product'); // else another's, seen in a window
+    let id = (own && page[1]) || (b && b.value) || '';
     if (v && +v.value) {
       id = v.value;
       try { id = JSON.parse(f.dataset.product_variations).find((x) => x.variation_id === +v.value).sku || id; } catch (x) { /* many of them: not in the page */ }
     }
-    add(id, text(d.querySelector('.product_title, h1')), q && q.value);
+    add(id, text((box || d).querySelector('.product_title, h1')), q && q.value);
+    sent = true;
     try { w.tidesight('flush'); } catch (x) { /* never in the way */ }
   }, true);
   if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', jq); else jq();

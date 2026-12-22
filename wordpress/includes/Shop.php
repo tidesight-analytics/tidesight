@@ -21,7 +21,7 @@ final class Shop
         }
         if (is_product()) { // for assets/events.js: the page itself shows it only in some themes
             $product = wc_get_product(get_queried_object_id());
-            echo $product && $product->get_sku() ? wp_get_inline_script_tag('window.tidesightProduct=' . wp_json_encode((string)$product->get_sku(), JSON_HEX_TAG | JSON_HEX_AMP) . ';', Tag::LEAVE) : ''; // phpcs:ignore WordPress.Security.EscapeOutput
+            echo $product && $product->get_sku() ? wp_get_inline_script_tag('window.tidesightProduct=' . wp_json_encode([(string)$product->get_id(), (string)$product->get_sku()], JSON_HEX_TAG | JSON_HEX_AMP) . ';', Tag::LEAVE) : ''; // phpcs:ignore WordPress.Security.EscapeOutput
         } elseif (is_order_received_page()) {
             self::purchase();
         } elseif (is_checkout() && !is_checkout_pay_page() && WC()->cart && !WC()->cart->is_empty()) {
