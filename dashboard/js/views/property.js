@@ -1,6 +1,6 @@
 // A property's settings: general, tracking code (with what arrives and what is refused), goals, search engines, data collection,
 // privacy, public sharing, and deletion. Properties defined in the configuration file are shown read-only.
-import { collectorBase, send } from '../api.js';
+import { collectorBase, HOST, send } from '../api.js';
 import { card, columnChart, el, icon } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
@@ -178,7 +178,9 @@ const FLAG_TEXT = {
 
 async function tracking(root, ctx, p, { disabled, save }) {
   const code = card({ title: 'Install', span: 7 });
-  code.body.append(el('p', {}, 'Add this tag to the ', el('code', { text: '<head>' }), ' of every page:'), snippetBlock(p, ctx.me && ctx.me.public_url));
+  if (HOST && HOST.tracking && p.id === HOST.site) code.body.append(el('div', { class: 'wait-box ok' }, icon('check'), el('div', {}, el('b', { text: HOST.name + ' does it' }),
+    el('div', { class: 'note', text: 'Every page of this site carries the tag already. There is nothing to add.' }))));
+  else code.body.append(el('p', {}, 'Add this tag to the ', el('code', { text: '<head>' }), ' of every page:'), snippetBlock(p, ctx.me && ctx.me.public_url));
   root.appendChild(code.root);
   const live = card({ title: 'What arrives', span: 5 });
   const st = statusOf(p);

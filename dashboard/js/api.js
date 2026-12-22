@@ -5,15 +5,20 @@ export const PUBLIC_SITE = share ? decodeURIComponent(share[2]) : null;
 const base = share ? share[1] + '/api/' : new URL('api/', location.href.split('#')[0].replace(/[^/]*$/, '')).pathname;
 const shareToken = new URLSearchParams(location.search).get('t');
 
-// The in-browser live demo (site/demo) answers the API itself, from a worker: it defines tidesightDemo before the
-// dashboard loads. Read once, at load, and only as a plain object with a fetch function (never an element that
-// page content might name so).
-const demo = (() => {
-  const d = globalThis.tidesightDemo;
+// Something else may stand between the dashboard and its API; it says so before the dashboard loads:
+// - tidesightDemo {fetch}: the in-browser live demo (site/demo), which answers from a worker;
+// - tidesightHost {name, url(endpoint, query), fetch, tracking}: a program that shows the dashboard in a page of its own,
+//   where people are already signed in (the WordPress plugin). `tracking`, true: it puts the tag on the pages itself.
+// Read once, at load, and only as plain objects with a fetch function (never an element that page content might name so).
+const given = (name) => {
+  const d = globalThis[name];
   return d && Object.getPrototypeOf(d) === Object.prototype && typeof d.fetch === 'function' ? d : null;
-})();
+};
+const demo = given('tidesightDemo');
+export const HOST = given('tidesightHost');
 export const IN_BROWSER = !!demo;
-export const transport = (url, init) => (demo ? demo.fetch(url, init) : fetch(url, init));
+export const transport = (url, init) => (demo || HOST ? (demo || HOST).fetch(url, init) : fetch(url, init));
+const address = (endpoint, qs) => (HOST ? HOST.url(endpoint, qs) : base + endpoint + (qs ? '?' + qs : ''));
 
 export class ApiError extends Error {
   constructor(status, message, body) { super(message); this.status = status; this.body = body || null; }
@@ -34,7 +39,7 @@ async function request(method, endpoint, params, body) {
   const init = { method, credentials: 'same-origin', headers };
   if (body !== undefined) { headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
   const qs = query(params);
-  const res = await transport(base + endpoint + (qs ? '?' + qs : ''), init);
+  const res = await transport(address(endpoint, qs), init);
   let data = null;
   try { data = await res.json(); } catch (e) { /* not JSON */ }
   if (!res.ok) {
@@ -49,7 +54,7 @@ export const api = (endpoint, params = {}) => request('GET', endpoint, params);
 // A file as the request's body (Plausible's export): the server keeps it and answers JSON.
 export async function upload(endpoint, file, params = {}) {
   const qs = query(params);
-  const res = await transport(base + endpoint + (qs ? '?' + qs : ''), { method: 'POST', credentials: 'same-origin',
+  const res = await transport(address(endpoint, qs), { method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'X-Tidesight': '1', 'Content-Type': file.type || 'application/zip' }, body: file });
   let data = null;
   try { data = await res.json(); } catch (e) { /* not JSON */ }
@@ -60,7 +65,7 @@ export const send = (method, endpoint, body = {}, params = {}) => request(method
 
 // A URL to download (report files, raw exports): plain navigation carries the session cookie.
 export function fileUrl(endpoint, params) {
-  return base + endpoint + '?' + query(params);
+  return address(endpoint, query(params));
 }
 export function exportUrl(params) { return fileUrl('export', params); }
 
