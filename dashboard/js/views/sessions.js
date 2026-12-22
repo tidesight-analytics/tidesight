@@ -27,4 +27,5 @@ export async function render(root, ctx) {
   if (offset > 0) { const p = el('button', { class: 'btn', type: 'button', text: 'Newer' }); p.addEventListener('click', () => ctx.go('sessions', { offset: Math.max(0, offset - 100) })); nav.appendChild(p); }
   if (res.rows.length === 100) { const n = el('button', { class: 'btn', type: 'button', text: 'Older' }); n.addEventListener('click', () => ctx.go('sessions', { offset: offset + 100 })); nav.appendChild(n); }
   c.body.appendChild(nav);
+  if (!fmt.sameClock(ctx.siteInfo && ctx.siteInfo.timezone)) c.body.appendChild(el('p', { class: 'note', text: 'Hours are those of your clock. Days and charts follow the property’s: ' + ctx.siteInfo.timezone + '.' }));
 }

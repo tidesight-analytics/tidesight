@@ -28,10 +28,12 @@ function firstVisit(ctx) {
       else say('', 'No visit yet', 'They show here once the tag is on the site’s pages. ', 'Tracking code');
       return true;
     }
-    const first = (await ctx.rawApi('sites', {})).sites.find((s) => s.id === ctx.site).first_day;
+    const { sites, freshness } = await ctx.rawApi('sites', {});
+    const first = sites.find((s) => s.id === ctx.site).first_day;
     if (first) { ctx.siteInfo.first_day = first; ctx.go('overview', {}, true); return false; }
-    const bots = (await ctx.rawApi('overview', { site: ctx.site, from: ctx.from, to: ctx.to, bots: 'only' })).totals.sessions;
+    const { sessions: bots } = (await ctx.rawApi('overview', { site: ctx.site, from: ctx.from, to: ctx.to, bots: 'only' })).totals;
     if (bots) say('', 'Only bots so far', 'Programs, such as search engines, have opened the site, and nobody else yet. Traffic, above, can show them.');
+    else if (freshness && freshness.enriched_at > p.last_hit + 600000) say('', 'No visit to show yet', 'Those that came are left out of the reports, such as those from this property’s internal addresses.');
     else say('ok', 'The first visit has arrived', 'It shows here within a few minutes.');
     return true;
   };
@@ -51,8 +53,8 @@ export async function render(root, ctx) {
   const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) + (data.compare.until ? upTo : '')
     : data.until ? 'vs yesterday' + upTo : days === 1 ? 'vs the day before' : 'vs the previous ' + fmt.plural(days, 'day');
 
-  if (ctx.siteInfo && !ctx.siteInfo.first_day && !ctx.public && !(HOST && HOST.tracking)) {
-    if (totals.sessions) ctx.siteInfo.first_day = ctx.from; // the list of properties was read before
+  if (ctx.siteInfo && !ctx.siteInfo.first_day && !ctx.public && !(HOST && HOST.tracking && HOST.site === ctx.site)) {
+    if (totals.sessions && ctx.bots === 'exclude') ctx.siteInfo.first_day = ctx.from; // the list of properties was read before
     else root.appendChild(firstVisit(ctx));
   }
 

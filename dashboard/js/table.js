@@ -289,7 +289,8 @@ export function reportTable(container, ctx, opts) {
     const domain = ctx.siteInfo && (ctx.siteInfo.domains || []).find((h) => !h.startsWith('*'));
     // Paths come from visitors' data: only a path proper ("/…", not "//host" or "@host") becomes a link.
     if ((d === 'page' || d === 'entry' || d === 'exit') && domain && typeof value === 'string' && /^\/(?![\/\\])/.test(value)) {
-      const a = el('a', { class: 'icon-btn', href: 'https://' + domain + value, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open the page' }, icon('external'));
+      const at = (ctx.siteInfo.origins || []).filter((o) => o.replace(/^https?:\/\//, '').replace(/:\d+$/, '') === domain);
+      const a = el('a', { class: 'icon-btn', href: (at.find((o) => o.startsWith('https:')) || at[0] || 'https://' + domain) + value, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Open the page' }, icon('external'));
       hint(a, 'Open the page on ' + domain);
       acts.appendChild(a);
       if (d === 'page') act('heat', 'Heatmap of this page', () => ctx.go('heatmaps', { page: value }));

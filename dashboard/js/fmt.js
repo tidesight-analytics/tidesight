@@ -58,6 +58,11 @@ export function month(iso, short = false) {
   const d = parseDay(iso);
   return Number.isNaN(d.getTime()) ? String(iso) : (short ? monthShortFmt : monthFmt).format(d);
 }
+// Whether it is the same time now here and in a time zone.
+export function sameClock(zone) {
+  const at = (timeZone) => new Intl.DateTimeFormat('en', { timeZone, day: 'numeric', hour: 'numeric', minute: 'numeric' }).format(new Date());
+  try { return !zone || at(zone) === at(undefined); } catch (e) { return true; }
+}
 export function when(msTs) { return msTs ? dtFmt.format(new Date(msTs)) : '—'; }
 export function time(msTs) { return msTs ? timeFmt.format(new Date(msTs)) : '—'; }
 export function ago(msTs) {
