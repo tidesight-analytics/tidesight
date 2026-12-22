@@ -189,6 +189,9 @@ class Check:
         with open(os.path.join(self.data, "tidesight.toml"), encoding="utf-8") as fh:
             text = fh.read()
         with open(os.path.join(self.site, "tidesight.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace('data_dir = "."', 'data_dir = "mydata"'))
+        assert self.ask("/dashboard/")[0] == 503 and not os.path.exists(os.path.join(self.site, "mydata"))  # beside index.php: the same
+        with open(os.path.join(self.site, "tidesight.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text.replace('data_dir = "."', 'data_dir = "%s"' % away.replace("\\", "/")).replace('"tidesight.log"', '"%s/tidesight.log"' % away.replace("\\", "/")))
         for path in ("/config.js?site=" + self.id, "/dashboard/", "/collect?site=" + self.id):  # not there yet: nothing begins anew
             status, _, body = self.ask(path)

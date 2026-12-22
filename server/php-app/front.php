@@ -77,12 +77,12 @@ final class Front
             $this->config = $this->data . '/tidesight.toml';
         }
         // Where the data are, without reading the whole configuration: this runs for every hit.
-        $dir = preg_match('/^\s*data_dir\s*=\s*"([^"]+)"/m', (string)@file_get_contents($this->config), $m) ? $m[1]
-            : ($given !== '' || is_file($this->config) ? 'data' : '.');
+        $named = preg_match('/^\s*data_dir\s*=\s*"([^"]+)"/m', (string)@file_get_contents($this->config), $m) === 1;
+        $dir = $named ? $m[1] : ($given !== '' || is_file($this->config) ? 'data' : '.');
         $here = dirname($this->config);
         $this->data = preg_match('#^(/|[A-Za-z]:|\\\\)#', $dir) ? $dir : ($dir === '.' ? $here : $here . '/' . $dir);
-        if ($this->data === $dir && is_file($this->config) && !is_dir($dir)) { // being moved, or mistyped: not a new, empty one
-            $this->problem = 'The folder that tidesight.toml names for the data (data_dir) is not there. Correct its name, or put the folder in place.';
+        if ($named && !is_dir($this->data)) { // being moved, or mistyped: not a new, empty one
+            $this->problem = 'The folder that tidesight.toml names for the data (data_dir) is not there. Correct its name, or put the folder in place (an empty one, for a new installation).';
         }
     }
 
