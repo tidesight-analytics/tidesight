@@ -80,6 +80,8 @@ export async function render(root, ctx) {
     el('a', { class: 'btn small', href: hrefFor('overview', { site: p.id, filters: null, goal: null }) }, icon('chart'), el('span', { text: 'Reports' }))));
   if (!p.managed) {
     head.body.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', { text: 'This property is defined in the configuration file (tidesight.toml), so it is shown read-only here: change it in the file, and the collector picks the change up within seconds.' })));
+  } else if (HOST && HOST.settings && p.id === HOST.site) {
+    head.body.appendChild(el('p', { class: 'note' }, 'Cookies, who sees the statistics, whose visits do not count and reports by email are set in ', el('a', { href: HOST.settings, target: '_top', text: 'Tidesight’s settings in ' + HOST.name }), '.'));
   } else if (!p.can_edit) {
     head.body.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', { text: 'Only dashboard admins can change properties.' })));
   }
@@ -274,10 +276,10 @@ function collection(root, ctx, p, { disabled, form }) {
         row.appendChild(rateBox);
       }
       c.body.appendChild(row);
-    }
-    root.appendChild(c.root);
       if (key === 'replay' && p.privacy.cookieless) c.body.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', {}, 'Only visitors who accept cookies are recorded: this property keeps nothing in the others’ browsers (',
         el('a', { href: hrefFor('property', { site: p.id, tab: 'privacy' }), text: 'Privacy' }), ').')));
+    }
+    root.appendChild(c.root);
   }
   const ex = card({ title: 'Pages not tracked', span: 12 });
   const paths = tagInput(p.exclude_paths, { placeholder: '/admin/*, /preview/*', disabled, onChange: (v) => form.edit({ exclude_paths: v }) });
@@ -288,7 +290,7 @@ function collection(root, ctx, p, { disabled, form }) {
 // ---- privacy ------------------------------------------------------------------------------------------------------------
 function privacy(root, ctx, p, { disabled, form }) {
   form.message = 'Privacy settings saved';
-  const c = card({ title: 'Privacy', span: 12, info: 'These apply to new data. To clean what is already stored, run jobs.py privacy-clean (docs/privacy.md).' });
+  const c = card({ title: 'Privacy', span: 12, info: 'These apply to new data.' + (HOST ? '' : ' To clean what is already stored, run jobs.py privacy-clean (docs/privacy.md).') });
   const ipMode = p.privacy.hash_ip ? 'hash' : p.privacy.truncate_ip ? 'truncate' : 'keep';
   const ip = segmented([{ id: 'keep', label: 'Keep' }, { id: 'truncate', label: 'Truncate' }, { id: 'hash', label: 'Hash' }], ipMode,
     (v) => form.edit({ privacy: { truncate_ip: v === 'truncate', hash_ip: v === 'hash' } }), { label: 'IP addresses' });
@@ -301,7 +303,10 @@ function privacy(root, ctx, p, { disabled, form }) {
     field('IP addresses', ip, 'Keep: full addresses (best geolocation and bot detection). Truncate: the last part dropped (/24, /48). Hash: a keyed hash (counts unique networks, reveals nothing).', { wide: true }),
     sw('honour_dnt', 'Honour Do Not Track', 'Browsers sending DNT: 1 are not recorded.'),
     sw('honour_gpc', 'Honour Global Privacy Control', 'Browsers sending Sec-GPC: 1 are not recorded.'),
-    sw('cookieless', 'No cookies', 'Nothing is kept in visitors’ browsers, and nothing identifies them there: visits are told apart by a hash that changes every day. No returning visitors, no session replays; someone who comes back the next day counts as new. tidesight(\'consent\', true) lifts it for a visitor who agrees.'),
+    HOST && HOST.settings && p.id === HOST.site ? el('div', { class: 'feature-row' }, el('div', { class: 'feature-text' }, el('b', { text: 'Cookies' }), el('span', { class: 'note' },
+      (p.privacy.cookieless ? 'Nothing is kept in visitors’ browsers without their consent. ' : 'A random identifier is kept in visitors’ browsers. '),
+      el('a', { href: HOST.settings, target: '_top', text: 'Change it in Tidesight’s settings in ' + HOST.name }), '.')))
+      : sw('cookieless', 'No cookies', 'Nothing is kept in visitors’ browsers, and nothing identifies them there: visits are told apart by a hash that changes every day. No returning visitors, no session replays; someone who comes back the next day counts as new. tidesight(\'consent\', true) lifts it for a visitor who agrees.'),
     sw('drop_fingerprint', 'No device fingerprinting', 'Turns off every fingerprint feature.'),
     field('Paths with secrets', redactPaths, 'What * matches becomes “redacted” before leaving the browser (e.g. /reset-password/* or /invite/*/accept).', { wide: true }),
     field('URL parameters never recorded', redactParams, 'Values of these parameters (glob, any case) are removed from every URL and referrer.', { wide: true })), form.bar);

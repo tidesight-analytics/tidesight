@@ -1,6 +1,6 @@
 // Properties: every site Tidesight records, whether data is arriving, and adding a new one (a three-step wizard:
 // website, data collection, tracking code with a live check for the first hit).
-import { send } from '../api.js';
+import { HOST, send } from '../api.js';
 import { card, el, icon, sparkline } from '../charts.js';
 import { hint } from '../dom.js';
 import * as fmt from '../fmt.js';
@@ -15,7 +15,7 @@ export async function render(root, ctx) {
   const head = card({ title: 'Properties', span: 12, className: 'props-head' });
   const search = el('input', { class: 'input search', type: 'search', placeholder: 'Find a property…', 'aria-label': 'Find a property' });
   const add = el('button', { type: 'button', class: 'btn primary', disabled: !admin || null }, icon('plus'), el('span', { text: 'Add property' }));
-  if (!admin) hint(add, 'Only admins can add properties (an admin can change your role on the Users page)');
+  if (!admin) hint(add, HOST ? 'Only administrators of ' + HOST.name + ' can add properties' : 'Only admins can add properties (an admin can change your role on the Users page)');
   add.addEventListener('click', () => addWizard(ctx, res));
   head.body.appendChild(el('div', { class: 'props-bar' },
     el('p', { class: 'note', text: fmt.plural(res.properties.length, 'property', 'properties') + '. A property is a website (one or more domains) with its own reports, goals and settings.' }),

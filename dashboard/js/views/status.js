@@ -1,5 +1,5 @@
 // Status: updates (admins), the website folder's check, storage, enrichment progress and flagged traffic.
-import { send } from '../api.js';
+import { HOST, send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { state } from '../state.js';
@@ -52,11 +52,12 @@ async function content(root, ctx, again, refresh, retry) {
     { key: 'name', label: 'Counter', format: (v) => LABELS[v] || v },
     { key: 'n', label: 'Count', num: true, format: fmt.num }
   ], st.counters_today || [], { sortKey: 'n', exportName: 'counters-today', empty: 'Nothing counted today.' });
-  counters.body.appendChild(el('p', { class: 'note', text: 'Refused requests are counted, not stored: see "Limits and abuse protection" in docs/configuration.md.' }));
+  counters.body.appendChild(el('p', { class: 'note', text: 'Refused requests are counted, not stored' + (HOST ? '.' : ': see "Limits and abuse protection" in docs/configuration.md.') }));
   const cron = st.state && st.state.cron;
   if (cron && !(cron.state === 'never' && state.me && state.me.demo)) root.append(jobsCard(cron).root);
   root.append(files.root, enrich.root, flagged.root, counters.root);
-  if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, root.firstChild);
+  if (st.web_check && !(HOST && st.web_check.skipped)) root.insertBefore( // the host checks it its own way
+    webCheckCard(st.web_check).root, root.firstChild);
   if (state.me && state.me.admin && state.me.auth !== 'none') {
     let up = null;
     try { up = await ctx.rawApi('update'); } catch (e) { if (again && e.status !== 403 && e.status !== 404) throw e; /* else not available: no card */ }
@@ -101,7 +102,8 @@ function jobsCard(cron) {
   }
   const names = Object.keys(JOBS);
   const place = (s) => (names.includes(s.name) ? names.indexOf(s.name) : names.length);
-  const rows = steps.filter((s) => s.state === 'failed' || !HOUSEKEEPING.includes(s.name)).sort((a, b) => place(a) - place(b));
+  const own = HOST ? [...HOUSEKEEPING, 'web_check', 'update', 'update_available'] : HOUSEKEEPING; // the host does those itself
+  const rows = steps.filter((s) => s.state === 'failed' || !own.includes(s.name)).sort((a, b) => place(a) - place(b));
   table(c.body.appendChild(el('div')), [
     { key: 'name', label: 'Job', format: label },
     { key: 'state', label: 'Last time', render: (r) => { const [i, text] = RESULTS[r.state] || ['info', r.state]; return el('span', { class: 'job-state ' + r.state }, icon(i), text); } },

@@ -4,6 +4,7 @@
 import { HOST, send, upload } from '../api.js';
 import { card, el, icon } from '../charts.js';
 import * as fmt from '../fmt.js';
+import { refreshSites } from '../main.js';
 import { hrefFor } from '../state.js';
 import { confirm, copyText, field, poll, toast } from '../ui.js';
 
@@ -30,6 +31,7 @@ export async function historyImports(root, ctx, p) {
   const table = el('div');
   list.body.appendChild(table);
   let stop = () => {};
+  const under = () => info.jobs.some((j) => j.status === 'queued' || j.status === 'running'); // once over, the reports begin with the imported days
   const draw = () => {
     table.replaceChildren();
     if (!info.jobs.length) { table.appendChild(el('div', { class: 'empty small', text: 'Nothing imported yet.' })); return; }
@@ -59,14 +61,14 @@ export async function historyImports(root, ctx, p) {
     table.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'From' }), el('th', { text: 'Status' }),
       el('th', { text: 'Days in the reports' }), el('th', { text: 'Asked' }), el('th'))), tbody)));
     stop();
-    if (info.jobs.some((j) => j.status === 'queued' || j.status === 'running')) {
+    if (under()) {
       table.appendChild(el('p', { class: 'note', text: HOST && HOST.work ? 'It goes on while this page is open, and more slowly without it.'
         : 'The scheduled jobs carry imports out, a little every few minutes: this list refreshes by itself.' }));
-      stop = poll(table, HOST && HOST.work ? 2000 : 15000, async () => { if (HOST && HOST.work) await HOST.work(); info = await ctx.rawApi('history', { site: p.id }); draw(); });
+      stop = poll(table, HOST && HOST.work ? 2000 : 15000, async () => { if (HOST && HOST.work) await HOST.work(); info = await ctx.rawApi('history', { site: p.id }); draw(); if (!under()) await refreshSites(); });
     }
   };
   draw();
-  const started = (res) => { info.jobs = res.jobs; draw(); toast('Import queued: it starts within a few minutes', { kind: 'success' }); list.root.scrollIntoView({ behavior: 'smooth' }); };
+  const started = (res) => { info.jobs = res.jobs; draw(); toast(HOST && HOST.work ? 'The import has started' : 'Import queued: it starts within a few minutes', { kind: 'success' }); list.root.scrollIntoView({ behavior: 'smooth' }); };
   const span = () => {
     const from = el('input', { class: 'input', type: 'date', 'aria-label': 'First day' });
     const to = el('input', { class: 'input', type: 'date', value: info.default_to || '', 'aria-label': 'Last day' });
@@ -87,6 +89,12 @@ export async function historyImports(root, ctx, p) {
       });
       c.body.appendChild(el('div', { class: 'found-tool' }, el('div', {}, el('b', { text: f.label }), el('div', { class: 'note', text: 'Figures of ' + fmt.range(f.first_day, f.last_day) })), go));
     }
+  }
+
+  if (!info.feeds.length && HOST && HOST.tools) {
+    const c = card({ title: 'Found in ' + HOST.name, span: 12 });
+    c.body.appendChild(el('p', { class: 'note', text: 'Nothing for now. The figures of ' + HOST.tools + ' are offered here for as long as they are in ' + HOST.name + '’s database, even once the plugin itself is off.' }));
+    root.appendChild(c.root);
   }
 
   // ---- Plausible

@@ -66,7 +66,7 @@ export function offered(ctx) {
     if (v.group || v.hidden) return false;
     if (PUBLIC) return v.id === 'realtime' ? !!ctx.siteInfo && (ctx.siteInfo.public_metrics || []).includes('realtime') : PUBLIC_VIEWS.has(v.id);
     if (v.id === 'goals') return ctx.goals.length > 0 || admin;
-    if (v.id === 'property') return !!ctx.site;
+    if (v.id === 'property') return !!ctx.site && (admin || !HOST); // there, those who may not change it have no use for it
     if (v.id === 'users') return admin && state.me.auth !== 'none';
     return true;
   });

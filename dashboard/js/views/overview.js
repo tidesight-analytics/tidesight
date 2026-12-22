@@ -131,9 +131,9 @@ export async function render(root, ctx) {
           const res = await newest(geo.body, ctx.api('breakdown', { dim: 'country', limit: 300 }, { compare: false }));
           const vals = {};
           for (const r of res.rows) if (r.value && r.value !== '(none)') vals[r.value] = r.visitors;
+          if (ctx.public && !Object.keys(vals).length) { geo.root.remove(); return; } // no places known: nothing to show
           await worldMap(geo.body, { values: vals, label: 'Visitors', onClick: ctx.public ? null : (cc) => ctx.setFilter('country', cc) });
         } else {
-          if (ctx.public && !Object.keys(vals).length) { geo.root.remove(); return; } // no places known: nothing to show
           await renderBreakdown(ctx, geo.body, null, { dim: k, label: k });
         }
         const note = placesNote();
