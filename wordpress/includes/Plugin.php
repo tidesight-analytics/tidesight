@@ -98,6 +98,7 @@ final class Plugin
             return;
         }
         Stats::work(20);
+        Import::later();
         Setup::door_again();
         Report::turn();
         Posts::sync(10);

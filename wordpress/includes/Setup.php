@@ -46,7 +46,7 @@ final class Setup
      */
     private static function place(): string
     {
-        return md5(implode('|', array_map([Store::class, 'real'], [ABSPATH, WP_CONTENT_DIR, Store::uploads(), dirname(TIDESIGHT_FILE)])));
+        return md5(implode('|', array_map([Store::class, 'real'], [ABSPATH, WP_CONTENT_DIR, Store::uploads(), dirname(TIDESIGHT_FILE)])) . (is_multisite() ? '|network' : ''));
     }
 
     /** The site's addresses, as its settings give them: plugins for several languages change home_url() from page to page. */
@@ -57,7 +57,13 @@ final class Setup
 
     public static function due(): bool
     {
-        return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts'));
+        return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts')) || self::door_gone();
+    }
+
+    /** Someone tidied the website's folder, or a security plugin did: visits would be lost without a word. */
+    private static function door_gone(): bool
+    {
+        return Store::get('door') === 'file' && !is_file(self::door_file());
     }
 
     public static function prepare(bool $wait = false): bool
@@ -98,7 +104,7 @@ final class Setup
         if (!self::property()) {
             return false;
         }
-        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place() || $name !== Store::get('name')) { // not for a new address alone
+        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place() || $name !== Store::get('name') || self::door_gone()) { // not for a new address alone
             self::scripts();
             if (Store::get('version') === '' || Store::get('place') !== self::place()) { // activated again, or another host
                 Store::set(['refused' => false]);
@@ -277,7 +283,7 @@ final class Setup
     }
 
     /** https://example.com, with and without www. are the same site to people: both may send visits. */
-    private static function origin(string $url): string
+    public static function origin(string $url): string
     {
         $p = wp_parse_url($url);
         if (empty($p['host'])) {

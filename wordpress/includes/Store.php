@@ -28,7 +28,7 @@ final class Store
         'report_to' => '',
         'forms' => true, 'shop' => true,
         'erase' => false,           // delete the statistics with the plugin
-        'trusted' => [],            // in a network: hosts its administrators imported from, on the server's own network perhaps
+        'trusted' => [],            // in a network: https://host:port its administrators imported from, on the server's own network perhaps
     ];
 
     /** @var array|null */
@@ -84,17 +84,19 @@ final class Store
      * Whose a private folder is, as it says itself: 'this' website's; 'other', a website on this server that is still there (a
      * copy of a website, made to try things or to start a second one, begins with the paths of the original, and must keep its
      * hands off it); 'nobody' whose website is gone, or whose folder this one is a copy of; '' when it does not say.
-     * This website is the same number of the same WordPress; or of another at the same address, with the folder where it was:
-     * some hosts put every new version of a website in a new folder, and keep the last ones beside it.
+     * This website is the same number of the same database, wherever its files are: some hosts put every new version of a
+     * website in a new folder, and keep the last ones beside it. Or it is at the same address, in the same folder or with its
+     * data where they were: the database was moved. The same folder alone does not say it: wp-config.php may choose between
+     * several websites by the address they are asked for.
      */
     public static function owner(string $dir): string
     {
         $m = json_decode((string)@file_get_contents($dir . '/' . self::MARK), true);
-        if (!is_array($m) || !isset($m['website'], $m['folder'], $m['blog'], $m['home'])) {
+        if (!is_array($m) || !isset($m['website'], $m['folder'], $m['blog'], $m['home'], $m['database'])) {
             return '';
         }
         $there = $m['folder'] === self::real($dir);
-        if ($m['blog'] === get_current_blog_id() && ($m['website'] === self::real(ABSPATH) || $there && $m['home'] === self::home())) {
+        if ($m['blog'] === get_current_blog_id() && ($m['database'] === self::database() || $m['home'] === self::home() && ($there || $m['website'] === self::real(ABSPATH)))) {
             return 'this';
         }
         return $there && is_file($m['website'] . '/wp-load.php') ? 'other' : 'nobody';
@@ -103,7 +105,16 @@ final class Store
     public static function mark(string $dir): void
     {
         file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'blog' => get_current_blog_id(), 'home' => self::home(),
-            'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+            'database' => self::database(), 'network' => is_multisite(), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+    }
+
+    public static function database(): string
+    {
+        global $wpdb;
+        $name = array_map(function (string $c): string {
+            return defined($c) ? (string)constant($c) : '';
+        }, ['DB_HOST', 'DB_NAME', 'FQDB']); // the last: SQLite's file
+        return md5(implode('|', $name) . '|' . $wpdb->base_prefix);
     }
 
     /** The website's address without what may change: http or https, www, capitals. */

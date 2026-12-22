@@ -123,7 +123,7 @@ final class Page
             $url = json_decode($body, true)['url'] ?? '';
             $url = is_string($url) && $url !== '' && strpos($url, '://') === false ? 'https://' . $url : $url;
             if ($url !== '' && is_super_admin()) {
-                Store::set(['trusted' => array_slice(array_unique(array_merge((array)Store::get('trusted'), [strtolower((string)wp_parse_url((string)$url, PHP_URL_HOST))])), -20)]);
+                Store::set(['trusted' => array_slice(array_unique(array_merge((array)Store::get('trusted'), [Setup::origin((string)$url)])), -20)]);
             } elseif ($url !== '' && !Stats::allowed((string)$url)) {
                 self::reply(400, ['error' => __('This address cannot be used here: only the network\'s administrators can import from the server\'s own network.', 'tidesight')]);
             }
@@ -143,6 +143,9 @@ final class Page
         }
         if ($method === 'PUT' && $r[0] === 'property' && strpos((string)$body, '"cookieless"') !== false) {
             Setup::follow();
+        }
+        if ($method === 'POST' && $r[0] === 'history') {
+            Import::later();
         }
         Stats::work();
         exit;

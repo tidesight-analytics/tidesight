@@ -18,7 +18,12 @@ function hit(string $data, string $what, string $query, string $self): void
     $work = function (float $seconds) use ($config, $json) {
         try {
             Engine::load(__DIR__);
-            Engine::run(function () use ($config, $json, $seconds) {
+            $whose = json_decode((string)@file_get_contents(dirname($config) . '/website.json'), true); // Store::mark()
+            Engine::run(function () use ($config, $json, $seconds, $whose) {
+                if (($whose['network'] ?? true) !== false) { // the address of a Matomo is given by who runs one site: WordPress checks it (Stats::send())
+                    Engine::modules(['tidesight.history']);
+                    \Tidesight\history\_G::$SOURCES->offsetUnset('matomo');
+                }
                 Engine::work($config, $seconds, $json);
             });
         } catch (\Throwable $e) {

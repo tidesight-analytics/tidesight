@@ -57,10 +57,11 @@ visitor ── main.js ──▶ site-data-3f9c.php        a small file that doe
 - **Page caches:** the tag is the same on every page and for every visitor, so cached pages count too. The plugin empties the caches it knows when it is activated and when the tag changes, and asks plugins that delay or merge scripts to leave this one alone.
 - **Ad blockers:** the script and the address visits go to have neutral names on the website's own domain.
 - **Firewalls** (ModSecurity, on many shared hosts) take some of what an analytics tool sends for an attack. Visits, recordings and the dashboard's requests that one refuses go out again in a form that passes, and from then on at once.
-- **Where the website's folder cannot be written**, WordPress receives the visits itself. That works too, at the cost of a page load per visit; Site Health says which of the two is in use.
+- **Where the website's folder cannot be written**, WordPress receives the visits itself. That works too, at the cost of a page load per visit; Site Health says which of the two is in use. The small file is put back by the next page if somebody deletes it.
 - **The WordPress database** holds only the plugin's settings and each post's number of views. Everything else is in SQLite files of the private folder, which backups of `wp-content/uploads` include.
 - **A site that moves**, to another folder, host or address, needs nothing: the next page puts things in place. After a restored backup of the database, the statistics are found again in `wp-content/uploads`.
-- **A copy of the site** (staging) keeps to its own statistics, even when it shares the original's uploads folder: it starts with none, and never writes into the original's.
+- **A copy of the site** (staging), or another website in the same WordPress folder, keeps to its own statistics, even when it shares the original's uploads folder: it starts with none, and never writes into the original's.
+- **In a network of websites** (multisite), each has its own statistics and its own people. Imports from a Matomo on the server's own network are for the network's administrators.
 - **Network disks**, which some hosts use, are recognised, and SQLite set to the way of writing that is safe on them.
 - **On nginx**, which ignores `.htaccess`, add `location ~ /\.ht { deny all; }` to the site's configuration if Site Health asks for it (most hosts have it already).
 

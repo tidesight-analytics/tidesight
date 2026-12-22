@@ -61,7 +61,8 @@ final class Import
 
     /**
      * Carries on with an import that is under way: for the browser that watches it, and in WordPress's scheduled tasks. The jobs
-     * that Stats::work() leaves to a request of their own run without WordPress, so without the other plugins' tables.
+     * that Stats::work() leaves to a request of their own run without WordPress, so without the other plugins' tables, and
+     * without its opinion of an address (hit.php).
      */
     public static function go(float $seconds = 12): void
     {
@@ -69,7 +70,13 @@ final class Import
             return;
         }
         Stats::work($seconds);
-        if (self::under_way() && !wp_next_scheduled('tidesight_import')) { // should the browser go away
+        self::later();
+    }
+
+    /** Should the browser go away. */
+    public static function later(): void
+    {
+        if (!wp_next_scheduled('tidesight_import') && self::under_way()) {
             wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'tidesight_import');
         }
     }

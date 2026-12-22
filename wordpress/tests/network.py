@@ -8,9 +8,11 @@ A WordPress network made for tests, in folders, with a second website at /second
 from __future__ import annotations
 
 import glob
+import http.server
 import os
 import shutil
 import sys
+import threading
 import time
 
 from check import Browser, Check, options
@@ -75,7 +77,40 @@ def main() -> int:
     assert "cannot be used" in str(two.php(called % "http://127.0.0.1:3399/")), two.php(called % "http://127.0.0.1:3399/")  # as after a redirection
     assert two.php(called % (a2.url + "/")) == 200  # its own address, whatever it is
     got = two.api("history", {"site": second["site"]}, "POST", ask("http://127.0.0.1:9/"))  # an administrator of the network
-    assert "cannot be used" not in str(got[1]) and two.option()["trusted"] == ["127.0.0.1"], (got, two.option())
+    assert "cannot be used" not in str(got[1]) and two.option()["trusted"] == ["http://127.0.0.1:9"], (got, two.option())
+    assert "cannot be used" in str(two.php(called % "http://127.0.0.1:3399/"))  # not the other ports of that address
+    # The jobs that run without WordPress leave such an import to it, which looks at each address, redirected ones too.
+    heard = []
+
+    class Matomo(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            heard.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode())
+            body = b'{"name": "site", "ts_created": "2020-01-01"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    matomo = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Matomo)
+    threading.Thread(target=matomo.serve_forever, daemon=True).start()
+    try:
+        got = two.api("history", {"site": second["site"]}, "POST", ask("http://127.0.0.1:%d/" % matomo.server_port))
+        assert got[0] < 300 and heard, got
+        time.sleep(3)  # what the request started by itself
+        before = len(heard)
+        two.php("$d = \\Tidesight\\WP\\Store::data(); @unlink($d . '/.jobs-last'); \\Tidesight\\WP\\Stats::engine(); require_once dirname(TIDESIGHT_FILE) . '/hit.php'; "
+                "\\Tidesight\\WP\\hit($d, 'jobs', '', ''); return 1;")
+        state = two.api("history", {"site": second["site"]})[1]["jobs"][0]
+        assert before == len(heard) == 1 and state["state"] == "queued", (heard, state)
+        two.work()
+        assert len(heard) > 1, two.api("history", {"site": second["site"]})[1]["jobs"]
+        for job in two.api("history", {"site": second["site"]})[1]["jobs"]:
+            two.api("history", {"site": second["site"], "id": job["id"]}, "DELETE")
+    finally:
+        matomo.shutdown()
     print("ok    the people of one website reach nothing of another's", flush=True)
     # The second website becomes a copy of the first, as cloning plugins make them: its options, then its files too.
     door = os.path.join(a.path, first["name"] + ".php")

@@ -56,7 +56,7 @@ final class Stats
      */
     public static function allowed(string $url): bool
     {
-        return in_array(strtolower((string)wp_parse_url($url, PHP_URL_HOST)), (array)Store::get('trusted'), true) || (bool)wp_http_validate_url($url);
+        return in_array(Setup::origin($url) ?: 'none', (array)Store::get('trusted'), true) || (bool)wp_http_validate_url($url);
     }
 
     /** In a network, every request Tidesight sends, to where it is redirected too. */

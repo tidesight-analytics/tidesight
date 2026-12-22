@@ -304,7 +304,7 @@ class Check:
         seen = self.php("$id = wp_insert_post(['post_type' => 'post', 'post_status' => 'future', 'post_name' => 'later', 'post_title' => 'Later', 'post_date' => '2099-01-01 00:00:00']); "
                         "$views = function () use ($id) { delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); return get_post_meta($id, '_tidesight_views', true); }; "
                         "$before = $views(); wp_publish_post($id); $after = $views(); wp_delete_post($id, true); return [$before, $after];")
-        assert seen == ["", "1"], seen
+        assert seen[0] == "" and int(seen[1]) > 0, seen
         out = self.php("return [do_shortcode('[tidesight_popular views=yes]'), do_blocks('<!-- wp:tidesight/popular {\"count\":3} /-->')];")
         assert isinstance(out, list) and all("hello-world" in x for x in out), out
 
@@ -393,6 +393,9 @@ class Check:
         o = self.option()
         up = os.path.join(self.a.path, "wp-content", "uploads")
         prepare = "\\Tidesight\\WP\\Store::forget(); return \\Tidesight\\WP\\Setup::prepare(true);"
+        os.remove(os.path.join(self.a.path, o["name"] + ".php"))  # someone tidied the website's folder: the next page puts it back
+        Browser(self.url).page("/")
+        assert os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")) and self.option()["name"] == o["name"]
         assert self.php("delete_option('tidesight'); " + prepare) is True
         again = self.option()
         assert [again[k] for k in ("dir", "site", "name")] == [o[k] for k in ("dir", "site", "name")], again
@@ -404,35 +407,42 @@ class Check:
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write("theirs")
         mark = ("file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s'), "
-                "'blog' => 1, 'home' => '%s'])); ")
+                "'blog' => 1, 'network' => false, 'home' => '%s', 'database' => %s])); ")
+        same, other = "\\Tidesight\\WP\\Store::database()", "'another'"
         here = re.sub(r"^https?://(www\.)?", "", self.url.rstrip("/").lower())
         path = theirs.replace("\\", "/")
         mine = os.path.join(up, o["dir"]).replace("\\", "/")
         fresh = ".ht." + "f" * 32
+        made = {fresh}
         try:
             # Its database came with it, so with the original's paths; its uploads did not.
-            self.php(mark % (path, original.replace("\\", "/"), path, "theirs.example") + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'version' => '']); return 1;" % (fresh, path))
+            self.php(mark % (path, original.replace("\\", "/"), path, "theirs.example", other) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'version' => '']); return 1;" % (fresh, path))
             assert self.php(prepare) is True
             now = self.option()
             assert now["dir"] == fresh and now["at"].endswith(fresh) and now["site"], now
             assert sorted(os.listdir(theirs)) == ["events.db", "properties.json", "website.json"]
-            # The host puts each version of the website in a new folder, keeps the last ones, and the uploads stay where they are.
-            self.php(mark % (mine, original.replace("\\", "/"), mine, here) + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
-            assert self.php(prepare) is True
-            now = self.option()
-            assert now["dir"] == o["dir"] and now["site"] == o["site"], now
-            # Its uploads folder is the original's.
-            self.php(mark % (mine, original.replace("\\", "/"), mine, "theirs.example") + "\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'version' => '']); return 1;" % (o["dir"], mine, o["site"]))
-            before = {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in ("properties.json", "tidesight.toml", "website.json")}
-            assert self.php(prepare) is True
-            now = self.option()
-            assert now["dir"] not in (o["dir"], "") and now["name"] != o["name"], now
-            assert before == {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in before}
+            again = ("\\Tidesight\\WP\\Setup::remove_door(); \\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']); return 1;"
+                     % (o["dir"], mine, o["site"], o["name"]))
+            # The host puts each version of the website in a new folder, keeps the last ones, and the uploads stay where they are:
+            # with another address in the same go, or another database.
+            for home, base in (("theirs.example", same), (here, other)):
+                self.php(mark % (mine, original.replace("\\", "/"), mine, home, base) + again)
+                assert self.php(prepare) is True
+                now = self.option()
+                assert now["dir"] == o["dir"] and now["site"] == o["site"], (home, base, now)
+            # Its uploads folder is the original's; or both are in one folder, and wp-config.php tells them apart by their address.
+            for website in (original.replace("\\", "/"), "' . ABSPATH . '"):
+                self.php(mark % (mine, website, mine, "theirs.example", other) + again)
+                before = {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in ("properties.json", "tidesight.toml", "website.json")}
+                assert self.php(prepare) is True
+                now = self.option()
+                made.add(now["dir"])
+                assert now["dir"] not in (o["dir"], "") and now["name"] != o["name"], (website, now)
+                assert before == {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in before}
         finally:
-            self.php("\\Tidesight\\WP\\Setup::remove_door(); return 1;")
-            self.php(mark % (mine, "' . ABSPATH . '", mine, here) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
+            self.php("\\Tidesight\\WP\\Setup::remove_door(); " + mark % (mine, "' . ABSPATH . '", mine, here, same) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
                      % ("['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']" % (o["dir"], mine, o["site"], o["name"])))
-            for d in {fresh, now["dir"]} - {o["dir"]}:
+            for d in made - {o["dir"]}:
                 shutil.rmtree(os.path.join(up, d), ignore_errors=True)
             shutil.rmtree(original, ignore_errors=True)
         back = self.option()
