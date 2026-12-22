@@ -403,6 +403,10 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
+class JobRunning(RuntimeError):
+    """Another run holds the lock: it is doing the job."""
+
+
 class JobLock:
     """An exclusive lock file so overlapping cron runs do not step on each other."""
 
@@ -444,7 +448,7 @@ class JobLock:
 
     def __enter__(self) -> "JobLock":
         if not self.acquire():
-            raise RuntimeError("another Tidesight job is running (lock: %s)" % self.path)
+            raise JobRunning("another Tidesight job is running (lock: %s)" % self.path)
         return self
 
     def __exit__(self, *exc: Any) -> None:

@@ -744,7 +744,7 @@ class App:
             return self.admin(cfg, environ, start_response, method, endpoint, params, user)
         if endpoint == "export":
             return self.export(cfg, start_response, params)
-        return self.api(cfg, environ, start_response, endpoint, None, params=params)
+        return self.api(cfg, environ, start_response, endpoint, None, params=params, admin=self.is_admin(cfg, user))
 
     def demo_api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse, method: str,
                  endpoint: str) -> Iterable[bytes]:
@@ -865,7 +865,7 @@ class App:
         return self.static(cfg, environ, start_response, rest, share=True)
 
     def api(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse, endpoint: str,
-            public_site: Optional[str], params: Optional[Dict[str, str]] = None) -> Iterable[bytes]:
+            public_site: Optional[str], params: Optional[Dict[str, str]] = None, admin: bool = False) -> Iterable[bytes]:
         if environ.get("REQUEST_METHOD", "GET").upper() not in ("GET", "HEAD"):
             return _json(start_response, "405 Method Not Allowed", {"error": "read-only API"})
         if params is None:
@@ -874,7 +874,7 @@ class App:
         if fmt and (public_site is not None or endpoint not in REPORT_EXPORTS):
             fmt = ""  # file downloads are for the private dashboard's reports
         try:
-            api = Api(cfg)
+            api = Api(cfg, admin)
             data = api.call(endpoint, params, public_site)
         except ApiError as exc:
             return _json(start_response, _status(exc.status), {"error": exc.message})

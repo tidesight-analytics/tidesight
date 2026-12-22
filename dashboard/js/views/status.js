@@ -41,8 +41,10 @@ export async function render(root, ctx) {
     { key: 'n', label: 'Count', num: true, format: fmt.num }
   ], st.counters_today || [], { sortKey: 'n', exportName: 'counters-today', empty: 'Nothing counted today.' });
   counters.body.appendChild(el('p', { class: 'note', text: 'Refused requests are counted, not stored: see "Limits and abuse protection" in docs/configuration.md.' }));
+  const cron = st.state && st.state.cron;
+  if (cron && !(cron.state === 'never' && state.me && state.me.demo)) root.append(jobsCard(cron).root);
   root.append(files.root, enrich.root, flagged.root, counters.root);
-  if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, files.root);
+  if (st.web_check) root.insertBefore(webCheckCard(st.web_check).root, root.firstChild);
   if (state.me && state.me.admin && state.me.auth !== 'none') {
     let up = null;
     try { up = await ctx.rawApi('update'); } catch (e) { /* not available: no card */ }
@@ -51,6 +53,51 @@ export async function render(root, ctx) {
       root.insertBefore(updateCard(up, refresh, () => ctx.rawApi('update')).root, root.firstChild);
     }
   }
+}
+
+// The scheduled jobs (jobs.py cron): how the last run went, and each of its jobs. The names are those of the command's
+// output; the last ones are housekeeping, listed when they fail.
+const JOBS = {
+  load_spool: 'Visits kept in files', enrich: 'Reports', purged: 'Data of deleted properties', web_check: 'Website folder check',
+  search_engines: 'Search engine figures', history: 'History imports', geo_update: 'Location databases',
+  update_available: 'New version check', update: 'Installing updates', resolved_config: 'Configuration for other connectors',
+  update_settled: 'Permissions of the updated code'
+};
+const HOUSEKEEPING = ['resolved_config', 'update_settled'];
+const RESULTS = { ok: ['check', 'Went well'], failed: ['alert', 'Failed'], skipped: ['info', 'Left to a run already under way'] };
+
+function jobsCard(cron) {
+  const c = card({ title: 'Scheduled jobs', span: 12 });
+  const say = (cls, iconName, text) => c.body.appendChild(el('div', { class: 'notice' + cls }, icon(iconName), el('span', { text })));
+  const label = (name) => JOBS[name] || name;
+  const steps = Object.entries(cron.steps || {}).map(([name, s]) => ({ name, ...s }));
+  const failed = steps.filter((s) => s.state === 'failed');
+  const last = cron.finished_at ? 'The last run ended ' + fmt.ago(cron.finished_at) + '.' : '';
+  if (cron.state === 'never') {
+    say(' warn', 'alert', 'No run recorded yet. Reports are updated by a scheduled job: check that the cron line of the installation guide is in place (jobs.py cron, every few minutes).');
+    return c;
+  }
+  if (cron.state === 'interrupted') {
+    say(' warn', 'alert', 'Runs start and none ends: the last one started ' + fmt.ago(cron.started_at) + '. ' + (last || 'None has ended yet.') +
+      ' The host may be stopping them, or the computer was turned off during one.');
+  } else if (cron.finished_at && Date.now() - cron.finished_at > 2 * 3600000) {
+    say(' warn', 'alert', last + ' They should run every few minutes: check the cron line (docs/deploy-dreamhost.md).');
+  } else if (!failed.length) {
+    say('', 'check', cron.state === 'running' ? 'A run is under way. ' + last : 'Every job went well. ' + last);
+  }
+  for (const s of failed) {
+    say(' warn', 'alert', label(s.name) + ': failing ' + (s.since && s.since < s.at ? 'since ' + fmt.when(s.since) : fmt.ago(s.at)) + (s.error ? '. ' + s.error.charAt(0).toUpperCase() + s.error.slice(1) : '. An admin sees the reason here.'));
+  }
+  const names = Object.keys(JOBS);
+  const place = (s) => (names.includes(s.name) ? names.indexOf(s.name) : names.length);
+  const rows = steps.filter((s) => s.state === 'failed' || !HOUSEKEEPING.includes(s.name)).sort((a, b) => place(a) - place(b));
+  table(c.body.appendChild(el('div')), [
+    { key: 'name', label: 'Job', format: label },
+    { key: 'state', label: 'Last time', render: (r) => { const [i, text] = RESULTS[r.state] || ['info', r.state]; return el('span', { class: 'job-state ' + r.state }, icon(i), text); } },
+    { key: 'at', label: 'When', format: (v) => fmt.ago(v) },
+    { key: 'seconds', label: 'Took', num: true, format: (v) => (v < 1 ? 'under 1 s' : Math.round(v) + ' s') }
+  ], rows, { sortKey: null });
+  return c;
 }
 
 // Whether a request seen pending has come to something the card should show: its installation started, it was

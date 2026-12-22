@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from . import __repository__, __version__, webcheck
+from . import __repository__, __version__, states, webcheck
 from .config import Config, SiteConfig
 from .enrich.timeutil import local_day, zone
 from .enrich.util import url_parts
@@ -149,8 +149,9 @@ def _rrweb_events(data: Any) -> List[Dict[str, Any]]:
 class Api:
     """Executes API calls against the databases of one deployment."""
 
-    def __init__(self, cfg: Config) -> None:
+    def __init__(self, cfg: Config, admin: bool = False) -> None:
         self.cfg = cfg
+        self.admin = admin  # the texts of the server's errors, which may hold its paths, are for admins
 
     # -- connections ----------------------------------------------------------
 
@@ -297,6 +298,8 @@ class Api:
         except OSError:
             out["disk_free_mb"] = None
         out["min_free_disk_mb"] = self.cfg.server["min_free_disk_mb"]
+        if not public:
+            out["state"] = states.read(self.cfg, errors=self.admin)
         check = webcheck.state(self.cfg)
         if check and not public:  # files inside the website's folder: can the web download them? (no server paths)
             out["web_check"] = {k: check.get(k) for k in ("checked_at", "verified_at", "exposed", "unverified", "url",

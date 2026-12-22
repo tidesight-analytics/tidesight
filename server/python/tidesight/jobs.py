@@ -34,9 +34,9 @@ import os
 import sqlite3
 import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
-from . import __version__
+from . import __version__, states
 from . import users as users_mod
 from . import webcheck
 from .auth import hash_password
@@ -88,70 +88,127 @@ def _current(cfg: Config) -> Config:
     return cfg if fresh.properties_error or fresh.users_error else fresh
 
 
-def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
-    """Load the spool (if any), enrich within a time budget, roll up; delete the data of properties deleted in the
-    dashboard; import what search engines have new; refresh [server] resolved_config_file. Safe to run every
-    minute."""
-    from .enrich import pipeline
-    from .maintenance import purge_queued
-    out: Dict[str, Any] = {}
-    if os.path.isdir(os.path.join(cfg.data_dir, "spool")):
-        out["load_spool"] = cmd_load_spool(cfg, args)
+NOT_DUE = {"not_due": True}  # what a job of the cron run answers when there is nothing for it to do yet
+
+
+def _step(cfg: Config, out: Dict[str, Any], name: str, fn: Callable[..., Any], *args: Any) -> None:
+    """One job of the cron run: what it did, if anything, goes into `out` under its name, how it went into cron.json
+    (states.py; a job that is not due keeps its last outcome). One that fails never keeps the next from running."""
+    from .enrich.db import JobRunning
+    started = time.time()
     try:
-        out["enrich"] = pipeline.run(cfg, max_seconds=args.max_seconds)
-    except RuntimeError as exc:  # another run holds the lock
-        out["enrich"] = {"skipped": str(exc)}
-    purged = purge_queued(cfg)
-    if purged:
-        out["purged"] = purged
+        result = fn(*args)
+    except JobRunning as exc:
+        out[name] = {"skipped": str(exc)}
+        states.cron_step(cfg, name, "skipped", started, str(exc))
+        return
+    except (Exception, SystemExit) as exc:  # SystemExit: a message meant for the command line
+        log.error("cron: %s failed: %s", name, exc, exc_info=not isinstance(exc, SystemExit))
+        error = str(exc) or type(exc).__name__
+        out[name] = {"error": error}
+        out.setdefault("failed", []).append(name)
+        states.cron_step(cfg, name, "failed", started, error)
+        return
+    if result == NOT_DUE:
+        return
+    if result:
+        out[name] = result
+    errors = result.get("errors") if isinstance(result, dict) else None  # it did what it could
+    if errors:
+        out.setdefault("failed", []).append(name)
+    states.cron_step(cfg, name, "failed" if errors else "ok", started, "; ".join(errors) if errors else None)
+
+
+def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    """The usual every-few-minutes run: one :func:`_step` after the other, each within a time budget. Safe to run
+    every minute. The output has a key per job that did something, and `failed`, the names of those that failed."""
+    out: Dict[str, Any] = {}
+    states.cron_started(cfg)
+    _step(cfg, out, "load_spool", _cron_spool, cfg)
+    _step(cfg, out, "enrich", _cron_enrich, cfg, args.max_seconds)
+    _step(cfg, out, "purged", _cron_purge, cfg)
     cfg = _current(cfg)  # nothing below brings back rows of a property deleted since cron started
-    if cfg.server["resolved_config_file"]:
-        out["resolved_config"] = write_resolved(cfg, cfg.server["resolved_config_file"], only_if_changed=True)
+    _step(cfg, out, "resolved_config", _cron_resolved_config, cfg)
     if cfg.dashboard["users"]:  # a setup code made by a process that had not seen the first user yet
         users_mod.remove_setup_code(cfg.data_dir)
-    # Files inside the website's folder: can the web download them? Every 10 minutes, every run while it could.
-    last = webcheck.state(cfg)
-    if not last or last.get("exposed") or time.time() * 1000 - (last.get("checked_at") or 0) > 600000:
-        result = webcheck.check(cfg)
-        if result.get("exposed") or result.get("unverified") or result.get("warnings"):
-            out["web_check"] = result
-    # Google's and Bing's figures, for the properties linked to them: what is due, within a time budget.
-    from . import searchengines
-    try:
-        imported = searchengines.run(cfg, max_seconds=min(30.0, max(5.0, args.max_seconds * 0.6)))
-    except Exception as exc:  # never in the way of what follows (updates)
-        log.exception("search engine import failed")
-        imported = {"error": str(exc)}
-    if imported:
-        out["search_engines"] = imported
-    # History imported from another tool: what the dashboard asked for, within a time budget.
-    from . import history
-    try:
-        carried = history.run(cfg, max_seconds=min(25.0, max(5.0, args.max_seconds * 0.5)))
-    except Exception as exc:
-        log.exception("history import failed")
-        carried = {"error": str(exc)}
-    if carried:
-        out["history"] = carried
-    # The geo databases: refreshed every geo_refresh_days (the next enrichment recomputes locations with them).
-    try:
-        if geo_refresh_due(cfg):
-            out["geo_update"] = geo_refresh(cfg)
-    except Exception as exc:
-        log.exception("geo database refresh failed")
-        out["geo_update"] = {"error": str(exc)}
-    # New releases: looked for once a day; one an admin asked for is installed last, when nothing else runs here.
-    from . import updates
-    if updates.settle(cfg):  # the code an update installed: as private as the code it replaced
-        out["update_settled"] = True
-    if updates.due(cfg):
-        found = updates.check(cfg)
-        if found.get("available"):
-            out["update_available"] = found["latest"]
-    installed = updates.run_requested(cfg, web_dirs=webcheck.web_folders(cfg))
-    if installed:
-        out["update"] = installed
+    _step(cfg, out, "web_check", _cron_web_check, cfg)
+    _step(cfg, out, "search_engines", _cron_search_engines, cfg, min(30.0, max(5.0, args.max_seconds * 0.6)))
+    _step(cfg, out, "history", _cron_history, cfg, min(25.0, max(5.0, args.max_seconds * 0.5)))
+    _step(cfg, out, "geo_update", _cron_geo_update, cfg)
+    _step(cfg, out, "update_settled", _cron_update_settled, cfg)
+    _step(cfg, out, "update_available", _cron_update_available, cfg)
+    _step(cfg, out, "update", _cron_update, cfg)  # last, when nothing else runs here
+    states.cron_finished(cfg)
     return out
+
+
+def _cron_spool(cfg: Config) -> Any:
+    if not os.path.isdir(os.path.join(cfg.data_dir, "spool")):
+        return NOT_DUE
+    return cmd_load_spool(cfg, argparse.Namespace())
+
+
+def _cron_enrich(cfg: Config, max_seconds: float) -> Any:
+    from .enrich import pipeline
+    return pipeline.run(cfg, max_seconds=max_seconds)
+
+
+def _cron_purge(cfg: Config) -> Any:
+    """The data of the properties deleted in the dashboard."""
+    from .maintenance import purge_queued
+    return purge_queued(cfg)
+
+
+def _cron_resolved_config(cfg: Config) -> Any:
+    path = cfg.server["resolved_config_file"]
+    return write_resolved(cfg, path, only_if_changed=True) if path else NOT_DUE
+
+
+def _cron_web_check(cfg: Config) -> Any:
+    """Files inside the website's folder: can the web download them? Every 10 minutes, every run while it could."""
+    last = webcheck.state(cfg)
+    if last and not last.get("exposed") and time.time() * 1000 - (last.get("checked_at") or 0) <= 600000:
+        return NOT_DUE
+    result = webcheck.check(cfg)
+    return result if result.get("exposed") or result.get("unverified") or result.get("warnings") else None
+
+
+def _cron_search_engines(cfg: Config, max_seconds: float) -> Any:
+    """Google's and Bing's figures, for the properties linked to them: what is due."""
+    from . import searchengines
+    return searchengines.run(cfg, max_seconds=max_seconds)
+
+
+def _cron_history(cfg: Config, max_seconds: float) -> Any:
+    """History imported from another tool: what the dashboard asked for."""
+    from . import history
+    return history.run(cfg, max_seconds=max_seconds)
+
+
+def _cron_geo_update(cfg: Config) -> Any:
+    """The geo databases, every geo_refresh_days (the next enrichment recomputes locations with them)."""
+    return geo_refresh(cfg) if geo_refresh_due(cfg) else NOT_DUE
+
+
+def _cron_update_settled(cfg: Config) -> Any:
+    """The code an update installed: as private as the code it replaced."""
+    from . import updates
+    return updates.settle(cfg)
+
+
+def _cron_update_available(cfg: Config) -> Any:
+    """New releases, looked for once a day."""
+    from . import updates
+    if not updates.due(cfg):
+        return NOT_DUE
+    found = updates.check(cfg)
+    return found["latest"] if found.get("available") else None
+
+
+def _cron_update(cfg: Config) -> Any:
+    """The release an admin asked for."""
+    from . import updates
+    return updates.run_requested(cfg, web_dirs=webcheck.web_folders(cfg))
 
 
 def cmd_backup(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
@@ -161,6 +218,7 @@ def cmd_backup(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
 
 GEO_STATE_FILE = "geo-update.json"
 GEO_RETRY_MS = 6 * 3600 * 1000  # after a failed refresh
+MAXMIND_NEEDS = "maxmind needs [enrich] maxmind_account_id and maxmind_license_key"
 
 
 def _geo_dir(cfg: Config) -> str:
@@ -224,7 +282,7 @@ def geo_refresh(cfg: Config, sources: Optional[List[str]] = None) -> Dict[str, A
         try:
             if source == "maxmind":
                 if not cfg.enrich["maxmind_license_key"] or not cfg.enrich["maxmind_account_id"]:
-                    raise SystemExit("maxmind needs [enrich] maxmind_account_id and maxmind_license_key")
+                    raise geo_update.GeoUpdateError(MAXMIND_NEEDS)
                 updated += geo_update.download_maxmind(dest, cfg.enrich["maxmind_account_id"],
                                                        cfg.enrich["maxmind_license_key"])
             elif source == "ip-location-db":
@@ -234,7 +292,8 @@ def geo_refresh(cfg: Config, sources: Optional[List[str]] = None) -> Dict[str, A
                 updated += geo_update.download_mirror(dest, names)
             else:
                 updated += geo_update.download_dbip(dest)
-        except geo_update.GeoUpdateError as exc:  # some files may still have been updated
+        except Exception as exc:  # some files may still have been updated; the other sources are tried
+            log.info("geo databases: %s: %s", source, exc)
             updated += list(getattr(exc, "updated", []) or [])
             errors.append("%s: %s" % (source, exc))
     removed: List[str] = []
@@ -277,6 +336,8 @@ def _write_json(path: str, doc: Dict[str, Any]) -> None:
 
 
 def cmd_geo_update(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    if args.source == "maxmind" and not (cfg.enrich["maxmind_license_key"] and cfg.enrich["maxmind_account_id"]):
+        raise SystemExit(MAXMIND_NEEDS)
     return geo_refresh(cfg, [args.source] if args.source else None)
 
 
@@ -333,6 +394,7 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
             finally:
                 conn.close()
             out["files"][name] = info
+    out["state"] = states.read(cfg)
     spool = os.path.join(cfg.data_dir, "spool")
     if os.path.isdir(spool):
         out["spool_files"] = sum(len(f) for _r, _d, f in os.walk(spool))
@@ -735,7 +797,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if isinstance(result, dict):
             result.setdefault("seconds", round(time.time() - started, 2))
         _print(result)
-    return 0
+    return 1 if args.func is cmd_cron and result.get("failed") else 0
 
 
 if __name__ == "__main__":

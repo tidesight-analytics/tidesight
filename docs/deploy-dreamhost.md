@@ -246,5 +246,5 @@ Where Passenger still runs Python apps, copy `server/python/passenger_wsgi.py` i
 - **Signing in fails:** an admin makes a password link on the Users page; without any admin, `jobs.py user link NAME` on the server (step 7). After 10 failures a client waits 10 minutes (`429`).
 - **A property says "No data":** its tracking code is missing, or the site runs on a domain the property does not list: its Tracking code tab shows the refused origins, with a button to allow each.
 - **`database is locked`:** the collector falls back to the spool automatically; if it happens often, use `journal_mode = "delete"` or `storage_mode = "spool"` per the Phase 0 test.
-- **Stale data:** check `data/cron.log` and `jobs.py status` (last enrichment time).
+- **Stale data:** the dashboard's Status page (**Scheduled jobs**) says when the cron run last ended and which of its jobs fails, since when and why; `jobs.py status` gives the same under `state`, and `data/cron.log` the details.
 - **Which processes run:** `ps -u $USER -o pid,etime,rss,args | grep tidesight.fcgi` (about 25 MB each).

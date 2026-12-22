@@ -72,11 +72,24 @@ dashboard (static) ──► wsgi.py: sign-in (session cookie, or HTTP Basic for
 | `web.db` | dashboard | Sign-in sessions (token hashes), the sign-in throttle, saved segments, annotations, and the properties whose data `jobs.py cron` is to delete. Deleting it signs everyone out and forgets segments and notes. |
 | `properties.json` | dashboard | The properties added in the dashboard, as `[sites.<id>]` tables (written atomically, under a lock). |
 | `users.json` | the Users page, `jobs.py user`, the first-account form | People who can sign in: password hash and role, merged with the configuration file's `[dashboard] users` (written atomically, under a lock). |
+| `cron.json` | `jobs.py cron` | How the scheduled run went: when the last one started and ended, and the last outcome of each of its jobs (`states.py`). Deleting it loses nothing: the next run writes it again. |
 | `update.json`, `update-request.json` | `jobs.py cron`, the Status page | The latest release on GitHub (looked for once a day), an admin's request to install it, and the last update's outcome (`updates.py`). |
 | `.htaccess`, `web-root.json`, `web-check.json` | the web app, `jobs.py cron` | With the data inside the website's folder: the data directory's own `.htaccess` (refusing every request), the web server's folder as the app saw it, and the last outside check that its files cannot be downloaded (`webcheck.py`). |
 | `setup-code.txt` | dashboard | While there is no user: the one-time code that lets the first account be created in the dashboard (mode 600, deleted once a user exists). |
 
 The schema and its migrations are documented in `docs/schema.md`.
+
+## Lifecycles
+
+What Tidesight is doing has a name, computed in one place (`states.py`) and given under `state` by `jobs.py status` and by the API's `GET status`: the dashboard, a script and an agent read the same thing. Nothing else should work out a state again from the files below.
+
+| `state.` | Names | Kept in | What changes it |
+|---|---|---|---|
+| `cron.state` | `never`, `running`, `ok`, `failed` (a job failed the last time it ran), `interrupted` (runs start and none has ended for 15 minutes) | `cron.json` | `jobs.py cron` writes when it starts, after each job, and when it ends. |
+| `cron.steps.<job>` | `state`: `ok`, `failed`, `skipped` (another run was doing it); `at`, `seconds`, `error`, and `since` when it fails (the first failure in a row) | `cron.json` | The job, each time it runs. One that is not due keeps its last outcome. |
+| `deletions` | The properties whose data waits to be deleted: `site_id`, `requested_at` | `web.db` | The dashboard adds one with **Delete property and data**; the next cron run carries it out. |
+
+A job of the cron run is a function called through `_step` in `jobs.py`, under the name it has in the command's output. A job that fails is recorded and logged, the next ones run, and the command exits with 1.
 
 ## Wire protocol
 
