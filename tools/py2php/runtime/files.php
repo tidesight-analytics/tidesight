@@ -1077,6 +1077,23 @@ function copyfileobj($src, $dst, $length = 1048576): void
     }
 }
 
+function copytree($src, $dst, $symlinks = false)
+{
+    \TsPy\os\makedirs($dst);
+    foreach (\TsPy\os\listdir($src)->a as $n) {
+        $from = $src . \DIRECTORY_SEPARATOR . $n;
+        $to = $dst . \DIRECTORY_SEPARATOR . $n;
+        if (\is_link($from) && $symlinks) {
+            @\symlink((string)\readlink($from), $to);
+        } elseif (\is_dir($from)) {
+            copytree($from, $to, $symlinks);
+        } else {
+            copy2($from, $to);
+        }
+    }
+    return $dst;
+}
+
 function rmtree($path, $ignore_errors = false): void
 {
     try {

@@ -31,10 +31,11 @@ import getpass
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__, states
 from . import users as users_mod
@@ -123,6 +124,7 @@ def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """The usual every-few-minutes run: one :func:`_step` after the other, each within a time budget. Safe to run
     every minute. The output has a key per job that did something, and `failed`, the names of those that failed."""
     out: Dict[str, Any] = {}
+    began = time.time()
     states.cron_started(cfg)
     _step(cfg, out, "load_spool", _cron_spool, cfg)
     _step(cfg, out, "enrich", _cron_enrich, cfg, args.max_seconds)
@@ -134,7 +136,7 @@ def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     _step(cfg, out, "web_check", _cron_web_check, cfg)
     _step(cfg, out, "search_engines", _cron_search_engines, cfg, min(30.0, max(5.0, args.max_seconds * 0.6)))
     _step(cfg, out, "history", _cron_history, cfg, min(25.0, max(5.0, args.max_seconds * 0.5)))
-    _step(cfg, out, "geo_update", _cron_geo_update, cfg)
+    _step(cfg, out, "geo_update", _cron_geo_update, cfg, max(5.0, args.max_seconds - (time.time() - began)))
     _step(cfg, out, "update_settled", _cron_update_settled, cfg)
     _step(cfg, out, "update_available", _cron_update_available, cfg)
     _step(cfg, out, "update", _cron_update, cfg)  # last, when nothing else runs here
@@ -185,9 +187,9 @@ def _cron_history(cfg: Config, max_seconds: float) -> Any:
     return history.run(cfg, max_seconds=max_seconds)
 
 
-def _cron_geo_update(cfg: Config) -> Any:
+def _cron_geo_update(cfg: Config, max_seconds: float) -> Any:
     """The geo databases, every geo_refresh_days (the next enrichment recomputes locations with them)."""
-    return geo_refresh(cfg) if geo_refresh_due(cfg) else NOT_DUE
+    return geo_refresh(cfg, max_seconds=max_seconds) if geo_refresh_due(cfg) else NOT_DUE
 
 
 def _cron_update_settled(cfg: Config) -> Any:
@@ -218,6 +220,8 @@ def cmd_backup(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
 
 GEO_STATE_FILE = "geo-update.json"
 GEO_RETRY_MS = 6 * 3600 * 1000  # after a failed refresh
+GEO_STOPPED_MS = 5 * 60 * 1000  # after one whose process was stopped (hosts do that to long scripts)
+GEO_ROUND_MS = 24 * 3600 * 1000  # a round not over after this long begins again
 MAXMIND_NEEDS = "maxmind needs [enrich] maxmind_account_id and maxmind_license_key"
 
 
@@ -229,12 +233,13 @@ def geo_sources(cfg: Config) -> List[str]:
     """What geo-update downloads by default: MaxMind with a licence key, ip-location-db unless switched off, DB-IP."""
     e = cfg.enrich
     return ((["maxmind"] if e["maxmind_license_key"] else []) + (["ip-location-db"] if e["geo_mirror"] else [])
-            + ["dbip"])
+            + (["dbip"] if e["geo_dbip"] else []))
 
 
 def geo_refresh_due(cfg: Config, now_ms: Optional[int] = None) -> bool:
     """True when the last successful refresh is older than geo_refresh_days, a database is missing, or a copy of
-    GeoLite2 is about to be too old to use; never sooner than 6 hours after a failed attempt."""
+    GeoLite2 is about to be too old to use; never sooner than 6 hours after a failed attempt. A round that ran out
+    of time goes on at once, one that was stopped after 5 minutes."""
     from .enrich import geo
     days = cfg.enrich["geo_refresh_days"]
     if not days or days <= 0:
@@ -242,6 +247,8 @@ def geo_refresh_due(cfg: Config, now_ms: Optional[int] = None) -> bool:
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     doc = _read_json(os.path.join(cfg.data_dir, GEO_STATE_FILE))
     attempted, refreshed = doc.get("attempted_at"), doc.get("refreshed_at")
+    if isinstance(doc.get("round"), dict):
+        return bool(doc["round"].get("paused")) or not isinstance(attempted, int) or now_ms - attempted > GEO_STOPPED_MS
     if isinstance(attempted, int) and now_ms - attempted < GEO_RETRY_MS and attempted != refreshed:
         return False
     if not isinstance(refreshed, int) or now_ms - refreshed > days * 86400000:
@@ -265,37 +272,62 @@ def geo_refresh_due(cfg: Config, now_ms: Optional[int] = None) -> bool:
     return False
 
 
-def geo_refresh(cfg: Config, sources: Optional[List[str]] = None) -> Dict[str, Any]:
+def geo_refresh(cfg: Config, sources: Optional[List[str]] = None, max_seconds: Optional[float] = None) -> Dict[str, Any]:
     """Download the geo databases of *sources* (default :func:`geo_sources`), then delete copies of GeoLite2 that
-    are too old to use. Remembers the attempt in data_dir/geo-update.json."""
+    are too old to use. Out of *max_seconds*, it stops, and the next call goes on where it was: data_dir/geo-update.json
+    remembers what the round has done. The new files take their places together at the end of the round, because every
+    change of databases makes all locations be computed again."""
+    from .enrich.db import JobLock, JobRunning
+    lock = JobLock(cfg.data_dir, "geo")
+    if not lock.acquire():
+        raise JobRunning("the location databases are being downloaded")
+    try:
+        return _geo_round(cfg, list(sources or geo_sources(cfg)), max_seconds)
+    finally:
+        lock.release()
+
+
+def _geo_round(cfg: Config, sources: List[str], max_seconds: Optional[float]) -> Dict[str, Any]:
     from .enrich import geo, geo_update, mmdb
     dest = _geo_dir(cfg)
-    os.makedirs(dest, exist_ok=True)
+    stage = os.path.join(dest, ".next")
+    os.makedirs(stage, exist_ok=True)
     state_path = os.path.join(cfg.data_dir, GEO_STATE_FILE)
     doc = _read_json(state_path)
-    doc["attempted_at"] = int(time.time() * 1000)
-    _write_json(state_path, doc)  # a cron run that starts meanwhile does not download the same files
-    sources = list(sources or geo_sources(cfg))
-    updated: List[str] = []
-    errors: List[str] = []
-    for source in sources:
+    now = int(time.time() * 1000)
+    turn = doc.get("round")
+    if not isinstance(turn, dict) or turn.get("sources") != sources or now - int(turn.get("started_at") or 0) > GEO_ROUND_MS:
+        turn = {"started_at": now, "sources": sources, "done": [], "errors": []}
+    turn["paused"] = False  # still so when it is over without a word: it was stopped
+    doc.update({"attempted_at": now, "round": turn})
+    _write_json(state_path, doc)
+    geo_update.clean(dest)
+    geo_update.clean(stage)
+    until = None if max_seconds is None else time.monotonic() + max_seconds
+    files = _geo_files(cfg, sources)
+    for source, name in files:
+        if name in turn["done"]:
+            continue
         try:
-            if source == "maxmind":
-                if not cfg.enrich["maxmind_license_key"] or not cfg.enrich["maxmind_account_id"]:
-                    raise geo_update.GeoUpdateError(MAXMIND_NEEDS)
-                updated += geo_update.download_maxmind(dest, cfg.enrich["maxmind_account_id"],
-                                                       cfg.enrich["maxmind_license_key"])
-            elif source == "ip-location-db":
-                # MaxMind's own GeoLite2 City wins over the copy: then only the country check is downloaded.
-                names = [n for n in geo_update.MIRROR_FILES
-                         if not (n.startswith("geolite2-city") and cfg.enrich["maxmind_license_key"])]
-                updated += geo_update.download_mirror(dest, names)
-            else:
-                updated += geo_update.download_dbip(dest)
-        except Exception as exc:  # some files may still have been updated; the other sources are tried
+            if until is not None and time.monotonic() > until:
+                raise geo_update.Paused(name)
+            _geo_download(cfg, stage, source, name, until)
+        except geo_update.Paused:
+            turn["paused"] = True
+            _write_json(state_path, doc)
+            return {"dir": dest, "goes_on": "%d of %d databases so far" % (len(turn["done"]), len(files))}
+        except Exception as exc:  # the others are tried
             log.info("geo databases: %s: %s", source, exc)
-            updated += list(getattr(exc, "updated", []) or [])
-            errors.append("%s: %s" % (source, exc))
+            text = "%s: %s" % (source, exc)
+            turn["errors"] += [] if text in turn["errors"] else [text]
+        turn["done"].append(name)
+        _write_json(state_path, doc)
+    updated: List[str] = []
+    for name in sorted(os.listdir(stage)):
+        if name.endswith(".mmdb"):
+            os.replace(os.path.join(stage, name), os.path.join(dest, name))
+            updated.append(os.path.join(dest, name))
+    shutil.rmtree(stage, ignore_errors=True)
     removed: List[str] = []
     oldest = time.time() - geo.MIRROR_MAX_AGE_DAYS * 86400
     for name in sorted(os.listdir(dest)):
@@ -309,9 +341,11 @@ def geo_refresh(cfg: Config, sources: Optional[List[str]] = None) -> Dict[str, A
         if stale:  # MaxMind's licence: old GeoLite data is deleted within 30 days of a newer release
             os.remove(path)
             removed.append(path)
+    errors = turn["errors"]
     if not errors:
         doc["refreshed_at"] = doc["attempted_at"]
     doc["error"] = "; ".join(errors) or None
+    del doc["round"]
     _write_json(state_path, doc)
     out: Dict[str, Any] = {"updated": updated, "dir": dest}
     if removed:
@@ -319,6 +353,34 @@ def geo_refresh(cfg: Config, sources: Optional[List[str]] = None) -> Dict[str, A
     if errors:
         out["errors"] = errors
     return out
+
+
+def _geo_files(cfg: Config, sources: List[str]) -> List[Tuple[str, str]]:
+    """(source, database) for each file to download: one at a time, so that a round can stop between two."""
+    from .enrich import geo_update
+    out: List[Tuple[str, str]] = []
+    for source in sources:
+        if source == "maxmind":
+            out += [(source, name) for name in ("GeoLite2-City", "GeoLite2-ASN")]
+        elif source == "ip-location-db":
+            # MaxMind's own GeoLite2 City wins over the copy: then only the country check is downloaded.
+            out += [(source, name) for name in geo_update.MIRROR_FILES
+                    if not (name.startswith("geolite2-city") and cfg.enrich["maxmind_license_key"])]
+        else:
+            out += [(source, "dbip-" + kind) for kind in cfg.enrich["geo_dbip"] or ["city", "asn"]]
+    return out
+
+
+def _geo_download(cfg: Config, dest: str, source: str, name: str, until: Optional[float]) -> List[str]:
+    from .enrich import geo_update
+    if source == "maxmind":
+        if not cfg.enrich["maxmind_license_key"] or not cfg.enrich["maxmind_account_id"]:
+            raise geo_update.GeoUpdateError(MAXMIND_NEEDS)
+        return geo_update.download_maxmind(dest, cfg.enrich["maxmind_account_id"], cfg.enrich["maxmind_license_key"],
+                                           [name], until=until)
+    if source == "ip-location-db":
+        return geo_update.download_mirror(dest, [name], until=until)
+    return geo_update.download_dbip(dest, [name[len("dbip-"):]], until=until)
 
 
 def _read_json(path: str) -> Dict[str, Any]:
@@ -336,9 +398,13 @@ def _write_json(path: str, doc: Dict[str, Any]) -> None:
 
 
 def cmd_geo_update(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    from .enrich.db import JobRunning
     if args.source == "maxmind" and not (cfg.enrich["maxmind_license_key"] and cfg.enrich["maxmind_account_id"]):
         raise SystemExit(MAXMIND_NEEDS)
-    return geo_refresh(cfg, [args.source] if args.source else None)
+    try:
+        return geo_refresh(cfg, [args.source] if args.source else None)
+    except JobRunning as exc:
+        raise SystemExit(str(exc))
 
 
 def cmd_privacy_clean(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:

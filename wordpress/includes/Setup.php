@@ -165,6 +165,7 @@ final class Setup
             '',
             '[enrich]',
             'geo_dir = ' . $q($dir . '/geo'),
+            'geo_dbip = ["asn"]              # GeoLite2 has the cities: 125 MB less in uploads and in backups',
             'geo_refresh_days = ' . (Store::get('geo') ? 14 : 0),
             '',
             '[dashboard]',

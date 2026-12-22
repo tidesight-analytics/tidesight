@@ -18,6 +18,7 @@ log = logging.getLogger("tidesight.states")
 
 CRON_FILE = "cron.json"
 CRON_QUIET_MS = 15 * 60 * 1000  # runs that started, none that finished for this long: they are being stopped
+STARTED_BY = "schedule"  # or "visits": the PHP edition and WordPress run the jobs after a visit, and while people read the reports
 
 
 def _now_ms() -> int:
@@ -79,7 +80,8 @@ def cron_step(cfg: Config, name: str, state: str, started: float, error: Optiona
 
 
 def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict[str, Any]:
-    """never | running | ok | failed (a job failed the last time it ran) | interrupted (runs start and none finishes)."""
+    """never | running | ok | failed (a job failed the last time it ran) | interrupted (runs start and none finishes).
+    `started_by`: schedule, or visits where nobody has to set up a scheduled task."""
     doc = _cron_doc(cfg)
     now = _now_ms() if now_ms is None else now_ms
     steps = {}
@@ -94,7 +96,8 @@ def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict
         name = "interrupted" if now - since > CRON_QUIET_MS else "running"
     else:
         name = "failed" if any(s.get("state") == "failed" for s in steps.values()) else "ok"
-    return {"state": name, "started_at": doc.get("started_at"), "finished_at": doc.get("finished_at"), "steps": steps}
+    return {"state": name, "started_by": STARTED_BY, "started_at": doc.get("started_at"), "finished_at": doc.get("finished_at"),
+            "steps": steps}
 
 
 # ---------------------------------------------------------------------------

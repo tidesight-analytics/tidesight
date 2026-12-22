@@ -87,7 +87,8 @@ Days to keep, applied by `jobs.py privacy-clean --retention --apply`; `0` keeps 
 | `internal_ips` | `[]` | CIDRs flagged as internal traffic (excluded from reports). |
 | `maxmind_account_id`, `maxmind_license_key` | `""` | Optional: download GeoLite2 City and ASN from MaxMind itself (free GeoLite account), instead of ip-location-db's copy. |
 | `geo_mirror` | `true` | Download, without any account, GeoLite2 City (MaxMind's data, republished by [ip-location-db](https://github.com/sapics/ip-location-db) under MaxMind's licence) and ip-location-db's own `user-country` database (public domain). `false`: DB-IP Lite only (plus MaxMind with a licence key). |
-| `geo_refresh_days` | `14` | The cron job refreshes the geo databases this often (a failed refresh is tried again 6 hours later); `0` leaves it to `jobs.py geo-update`. Copies of GeoLite2 City older than 30 days are not used, and are deleted (MaxMind's licence). |
+| `geo_dbip` | `["city", "asn"]` | Which of DB-IP Lite's databases to download: `city`, `country`, `asn` (networks and companies); `[]` for none. `["asn"]` saves about 125 MB of disk where GeoLite2 City already gives the cities. |
+| `geo_refresh_days` | `14` | The cron job refreshes the geo databases this often (a failed refresh is tried again 6 hours later; one that runs out of time goes on with the next run); `0` leaves it to `jobs.py geo-update`. Copies of GeoLite2 City older than 30 days are not used, and are deleted (MaxMind's licence). |
 | `batch_size` | `5000` | Raw hits per enrichment transaction. |
 
 ## `[dashboard]`

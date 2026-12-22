@@ -32,6 +32,7 @@ from .util import b36, jdump, num, status_code, to_int, to_str, url_parts
 log = logging.getLogger("tidesight.enrich")
 
 PIPELINE_VERSION = 3  # bump when hit processing changes
+REBUILDS_IN_SLICES = False  # True: a rebuild keeps to max_seconds too, and the next run goes on (PHP, which hosts stop)
 DAY_MS = 86400000
 
 # Hit types copied to the typed tables.
@@ -88,7 +89,8 @@ class Enricher:
         """Process new raw hits. Rebuilds from the first one when the version changed (or when asked)."""
         batch_size = batch_size or int(self.cfg.enrich["batch_size"])
         if not raw_paths(self.data_dir):
-            return {"hits": 0, "note": "no events.db yet"}
+            open_derived(self.derived_file).close()  # empty: the reports open, and say that no visit has come yet
+            return {"hits": 0, "note": "no visit yet"}
         version = self.version()
         target = self.derived_file
         conn = open_derived(target)
@@ -99,11 +101,16 @@ class Enricher:
             target = self.derived_file + NEXT_SUFFIX
             conn = self._open_next(target, version, from_zero=rebuild)
             log.info("rebuilding derived data from hit %d (version %s)", get_state(conn, "enrich")["last_id"], version)
-            max_seconds = None  # a rebuild runs to completion before it is swapped in
+            if not REBUILDS_IN_SLICES:
+                max_seconds = None  # a rebuild runs to completion before it is swapped in
         else:
             drop_next(self.derived_file)  # none is needed any more
+        began = time.monotonic()
         try:
             stats = self._process(conn, version, max_seconds, batch_size, rebuilding)
+            if rebuilding and max_seconds is not None and stats["hits"] and (stats.get("stopped_early") or time.monotonic() - began > max_seconds / 2):
+                conn.close()  # the next run goes on; what follows the batches gets a run of its own
+                return dict(stats, version=version, goes_on=True)
             stats["identity"] = identity.run(conn, self.cfg)
             stats["rollup"] = rollup.run(conn, self.cfg)
             conn.execute("PRAGMA optimize")

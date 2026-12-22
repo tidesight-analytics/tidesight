@@ -341,7 +341,7 @@ test('consent refused on a site with cookies: the ids go, the visits still count
   expect([...new Set(await traces(page, context))]).toEqual(['ts_ok']); // the choice itself
   const tag = 'refused' + Date.now();
   await page.goto('/index.html?tag=' + tag);
-  const hits = await waitForHits(request, { site: 'example' }, (h) => h.some((x) => x.type === 'pageview' && String(x.data.url).includes(tag)));
+  const hits = await waitForHits(request, { site: 'core' }, (h) => h.some((x) => x.type === 'pageview' && String(x.data.url).includes(tag)));
   expect(hits.find((x) => String(x.data.url).includes(tag)).visitor_id).toBeNull();
   expect([...new Set(await traces(page, context))]).toEqual(['ts_ok']);
 });

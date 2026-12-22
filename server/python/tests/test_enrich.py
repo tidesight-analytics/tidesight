@@ -610,21 +610,26 @@ def test_geo_refresh_due_and_state(tmp_path, monkeypatch):
     cfg.enrich["geo_refresh_days"] = 14
     calls = []
 
-    def fake(name):
-        def download(dest, *args, **kwargs):
+    def fake(source):
+        def download(dest, names, until=None):
+            name = source + " " + names[0]
             calls.append(name)
-            if name == "dbip" and fail:
-                raise geo_update.GeoUpdateError("dbip-city-lite: HTTP 503")
+            if source == "dbip" and fail:
+                raise geo_update.GeoUpdateError("dbip-%s-lite: HTTP 503" % names[0])
+            with open(os.path.join(dest, name.replace(" ", "-") + ".mmdb"), "w"):
+                pass
             return [name]
         return download
     monkeypatch.setattr(geo_update, "download_mirror", fake("mirror"))
     monkeypatch.setattr(geo_update, "download_dbip", fake("dbip"))
-    monkeypatch.setattr(geo_update, "download_maxmind", fake("maxmind"))
+    monkeypatch.setattr(geo_update, "download_maxmind", lambda dest, account, key, editions, until=None: [])
     assert jobs.geo_sources(cfg) == ["ip-location-db", "dbip"]
     assert jobs.geo_refresh_due(cfg)  # never refreshed
     fail = True
     out = jobs.geo_refresh(cfg)
-    assert calls == ["mirror", "dbip"] and out["errors"] and out["updated"] == ["mirror"]
+    assert calls == ["mirror geolite2-city-ipv4", "mirror geolite2-city-ipv6", "mirror user-country", "dbip city", "dbip asn"]
+    assert len(out["errors"]) == 2 and [os.path.basename(p) for p in out["updated"]] == [
+        "mirror-geolite2-city-ipv4.mmdb", "mirror-geolite2-city-ipv6.mmdb", "mirror-user-country.mmdb"]
     assert not jobs.geo_refresh_due(cfg)  # a failure is retried 6 hours later
     assert jobs.geo_refresh_due(cfg, now_ms=int(time.time() * 1000) + 7 * 3600 * 1000)
     fail = False
@@ -636,13 +641,64 @@ def test_geo_refresh_due_and_state(tmp_path, monkeypatch):
     # With a MaxMind licence key: MaxMind's own files, and only the country check from ip-location-db.
     cfg.enrich.update(maxmind_license_key="k", maxmind_account_id="1")
     seen = []
-    monkeypatch.setattr(geo_update, "download_mirror", lambda dest, names: seen.append(names) or [])
+    monkeypatch.setattr(geo_update, "download_mirror", lambda dest, names, until=None: seen.append(names) or [])
     jobs.geo_refresh(cfg)
     assert seen == [["user-country"]]
     cfg.enrich.update(maxmind_license_key="", geo_mirror=False)
     assert jobs.geo_sources(cfg) == ["dbip"]
+    cfg.enrich["geo_dbip"] = []
+    assert jobs.geo_sources(cfg) == []
     cfg.enrich["geo_refresh_days"] = 0
     assert not jobs.geo_refresh_due(cfg, now_ms=int(time.time() * 1000) + 99 * 86400000)
+
+
+def test_geo_refresh_goes_on_where_it_was(tmp_path, monkeypatch):
+    """Hosts stop long scripts: a round of downloads takes as many runs as it needs, and the databases change once."""
+    from tidesight import jobs
+    from tidesight.enrich import geo_update
+    from tidesight.enrich.db import JobLock, JobRunning
+    cfg = make_config(tmp_path)
+    cfg.enrich.update(geo_refresh_days=14, geo_dbip=["asn"])
+    geo = tmp_path / "geo"
+    before = sorted(os.listdir(str(geo)))
+    asked, stop_at = [], ["geolite2-city-ipv6"]
+
+    def download(dest, names, until=None):
+        asked.append(names[0])
+        if names[0] in stop_at:
+            stop_at.clear()
+            raise geo_update.Paused(names[0])
+        with open(os.path.join(dest, names[0] + "-new.mmdb"), "w"):
+            pass
+        return [names[0]]
+    monkeypatch.setattr(geo_update, "download_mirror", download)
+    monkeypatch.setattr(geo_update, "download_dbip", download)
+    out = jobs.geo_refresh(cfg, max_seconds=20)
+    assert out["goes_on"] == "1 of 4 databases so far" and asked == ["geolite2-city-ipv4", "geolite2-city-ipv6"]
+    assert [n for n in sorted(os.listdir(str(geo))) if n != ".next"] == before  # nothing changed yet
+    assert jobs.geo_refresh_due(cfg)  # the next run goes on at once
+    asked.clear()
+    assert jobs.geo_refresh(cfg, max_seconds=-1)["goes_on"] == "1 of 4 databases so far" and not asked  # no time left
+    stop_at.append("asn")
+    monkeypatch.setattr(geo_update, "Paused", KeyError)  # stopped without a word, as a host does it
+    with pytest.raises(BaseException):
+        monkeypatch.setattr(geo_update, "download_dbip", lambda *a, **k: (_ for _ in ()).throw(SystemExit("killed")))
+        jobs.geo_refresh(cfg, max_seconds=20)
+    assert asked == ["geolite2-city-ipv6", "user-country"]
+    now = int(time.time() * 1000)
+    assert not jobs.geo_refresh_due(cfg, now_ms=now) and jobs.geo_refresh_due(cfg, now_ms=now + 6 * 60000)
+    monkeypatch.setattr(geo_update, "download_dbip", download)
+    stop_at.clear()
+    asked.clear()
+    out = jobs.geo_refresh(cfg)
+    assert asked == ["asn"] and len(out["updated"]) == 4 and not (geo / ".next").exists()
+    assert set(os.listdir(str(geo))) == set(before) | {n + "-new.mmdb" for n in ("geolite2-city-ipv4", "geolite2-city-ipv6", "user-country", "asn")}
+    assert not jobs.geo_refresh_due(cfg, now_ms=now)
+    lock = JobLock(cfg.data_dir, "geo")
+    assert lock.acquire()
+    with pytest.raises(JobRunning):
+        jobs.geo_refresh(cfg)
+    lock.release()
 
 
 def test_geo_refresh_deletes_old_copies_of_geolite2(tmp_path, monkeypatch):

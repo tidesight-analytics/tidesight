@@ -896,45 +896,46 @@ def test_download_mirror_rejects_bad_arguments(tmp_path, kwargs):
         geo_update.download_mirror(str(tmp_path), **kwargs)
 
 
+class Piece:
+    """What is left of a file, as urlopen gives it."""
+
+    def __init__(self, body: bytes, status: int, headers: Dict[str, str]) -> None:
+        self.source, self.status, self.headers = io.BytesIO(body), status, headers
+
+    def read(self, size: int = -1) -> bytes:
+        return self.source.read(size)
+
+    def __enter__(self) -> "Piece":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.source.close()
+
+
 class Ranges:
-    """A website that serves one file in slow pieces, and the rest of it when asked (Range, If-Range)."""
+    """A website that serves one file, and the rest of it when asked (Range, If-Range)."""
+
+    url = "https://files.example.com"
 
     def __init__(self, body: bytes, tag: str) -> None:
         self.body, self.tag, self.asked = body, tag, []
-        site = self
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                wanted, tag = self.headers.get("Range"), self.headers.get("If-Range")
-                site.asked.append(wanted)
-                start = int(wanted[6:-1]) if wanted and tag == site.tag else 0
-                self.send_response(206 if start else 200)
-                if start:
-                    self.send_header("Content-Range", "bytes %d-%d/%d" % (start, len(site.body) - 1, len(site.body)))
-                self.send_header("ETag", site.tag)
-                self.send_header("Content-Length", str(len(site.body) - start))
-                self.end_headers()
-                try:
-                    self.wfile.write(site.body[start:])
-                except OSError:  # the client had enough
-                    pass
-
-            def log_message(self, *args: Any) -> None:
-                pass
-
-        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
-        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+    def open(self, url: str, authorization: Any = None, headers: Any = None) -> Piece:
+        wanted, tag = (headers or {}).get("Range"), (headers or {}).get("If-Range")
+        self.asked.append(wanted)
+        start = int(wanted[6:-1]) if wanted and tag == self.tag else 0
+        answer = {"ETag": self.tag, "Content-Length": str(len(self.body) - start)}
+        if start:
+            answer["Content-Range"] = "bytes %d-%d/%d" % (start, len(self.body) - 1, len(self.body))
+        return Piece(self.body[start:], 206 if start else 200, answer)
 
 
 @pytest.fixture
 def ranges(monkeypatch):
-    monkeypatch.setenv("no_proxy", "*")
     monkeypatch.setattr(geo_update, "CHUNK_SIZE", 1000)
     site = Ranges(gzip.compress(city_db(), 0), '"v1"')
-    yield site
-    site.httpd.shutdown()
-    site.httpd.server_close()
+    monkeypatch.setattr(geo_update, "_open_url", site.open)
+    return site
 
 
 def test_a_download_out_of_time_goes_on_where_it_was(ranges, tmp_path):

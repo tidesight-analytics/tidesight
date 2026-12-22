@@ -187,6 +187,23 @@ final class MonkeyPatch
 {
     private $undo = [];
 
+    /** with monkeypatch.context() as m: what m replaces is back at the end of the block. */
+    public function context(): self
+    {
+        return new self();
+    }
+
+    public function __enter__(): self
+    {
+        return $this;
+    }
+
+    public function __exit__($type, $e, $tb): bool
+    {
+        $this->undo();
+        return false;
+    }
+
     private function put($target, string $name, $value): void
     {
         if ($target instanceof P\PyModule) {
@@ -635,5 +652,25 @@ final class Runner
             }
         }
         return $text;
+    }
+}
+
+namespace Tidesight\tests\test_rebuild;
+
+use TsPy as P;
+
+/** A rebuild that stops after `$count - 1` batches: by the clock here, where Python's tests end a process. */
+function kill($cfg, $tmp_path, $place, $count = 1): void
+{
+    if ($place !== 'batch' || $count < 2) {
+        throw new \TsPy\pytest\Skipped('ends a Python process');
+    }
+    \Tidesight\enrich\pipeline\_G::$REBUILDS_IN_SLICES = true;
+    try {
+        for ($i = 1; $i < $count; $i++) {
+            \Tidesight\enrich\pipeline\run($cfg, false, 0);
+        }
+    } finally {
+        \Tidesight\enrich\pipeline\_G::$REBUILDS_IN_SLICES = false;
     }
 }

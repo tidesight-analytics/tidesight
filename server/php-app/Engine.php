@@ -96,6 +96,9 @@ final class Engine
         foreach ($names as $name) {
             P\need($name);
         }
+        if (isset(P\Loader::$done['tidesight.states'])) {
+            \Tidesight\states\_G::$STARTED_BY = 'visits'; // nobody has to set up a scheduled task
+        }
         foreach (['wsgi' => '_REPO_ROOT', 'collect' => '_REPO_ROOT', 'webcheck' => 'CODE_DIR'] as $module => $variable) {
             if (isset(P\Loader::$done['tidesight.' . $module])) {
                 $g = '\\Tidesight\\' . $module . '\\_G';
@@ -192,7 +195,8 @@ final class Engine
      */
     public static function work(string $config, float $seconds, string $json = ''): array
     {
-        self::modules(['tidesight.jobs']);
+        self::modules(['tidesight.jobs', 'tidesight.enrich.pipeline']);
+        \Tidesight\enrich\pipeline\_G::$REBUILDS_IN_SLICES = true;     // hosts stop PHP after a while
         $done = \Tidesight\jobs\cmd_cron(\Tidesight\config\load($config), (object)['max_seconds' => $seconds]);
         if ($json !== '') {
             self::resolve($config, $json);

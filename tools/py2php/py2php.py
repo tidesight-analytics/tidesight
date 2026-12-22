@@ -30,7 +30,10 @@ PACKAGE = os.path.join(REPO, "server", "python", "tidesight")
 EXCLUDED = {"tidesight.fcgi"}
 # Optional packages and later standard modules the Python code tries to import: never there in PHP.
 ABSENT = {"tomllib", "tomli", "ua_parser", "maxminddb", "geoip2"}
-NATIVE = {"tidesight.rs256": os.path.join(HERE, "native", "rs256.php"), "tidesight.updates": os.path.join(HERE, "native", "updates.php")}
+NATIVE = {"tidesight.rs256": os.path.join(HERE, "native", "rs256.php")}
+# Modules translated except for these functions, which native/<module>.php has (it is loaded after the module's own code).
+NATIVE_PARTS = {"tidesight.updates": {"_archive_url", "_head", "_unpack", "_announced_version", "_compile_all", "start_requested",
+                                      "_follow_web_copies"}}
 
 RESERVED = set("""abstract and array as break callable case catch class clone const continue declare default die do echo else
 elseif empty enddeclare endfor endforeach endif endswitch endwhile eval exit extends final finally fn for foreach function
@@ -560,6 +563,8 @@ class Translator:
         self.emit("}")
         self.emit("")
         self.block(module.tree.body)
+        if module.name in NATIVE_PARTS:
+            self.emit("require __DIR__ . '/%s.native.php';" % module.name.split(".")[-1])
         return "\n".join(self.out) + "\n"
 
     def block(self, body: List[ast.stmt]) -> None:
@@ -878,8 +883,9 @@ class Translator:
                 types, broad = self.catch_types(h.type)
                 self.emit("} catch (%s %s) {" % (" | ".join(types), name))
                 self.ind += 1
-                if broad:  # `except Exception` lets SystemExit and KeyboardInterrupt through
-                    self.emit("P\\not_exit(%s);" % name)
+                if broad:  # `except Exception` lets SystemExit and the like through, unless they are named next to it
+                    too = [t for n in (h.type.elts if isinstance(h.type, ast.Tuple) else []) for t in self.catch_types(n)[0] if t != "\\Throwable"]
+                    self.emit("P\\not_exit(%s);" % ", ".join([name] + [t + "::class" for t in dict.fromkeys(too)]))
                 self.emit("P\\Exc::$cur = %s;" % name)
                 if h.name and self.scope.kind == "module":
                     self.emit("%s = %s;" % (self.g(self.module, h.name), name))
@@ -1069,6 +1075,8 @@ class Translator:
     def s_FunctionDef(self, fn: ast.FunctionDef) -> None:
         if self.scope.kind != "module":
             self.nested_function(fn)
+            return
+        if fn.name in NATIVE_PARTS.get(self.module.name, ()):
             return
         decorators = self.decorators(fn)
         name = fn_name(fn.name)
@@ -1450,6 +1458,8 @@ class Translator:
             if name == "__name__":
                 return Ex(php_str(target.name), "str", True)
             if name in self.all_methods(target):
+                if owner == "class" and not any(name in c.static | c.classm for c in self.hierarchy(target)):  # called with the object first
+                    return Ex("P\\unbound(%s, %s)" % (php_str("\\" + target.module.ns + "\\" + target.name), php_str(name)), "callable", True)
                 return Ex("[%s, %s]" % (php_str("\\" + target.module.ns + "\\" + target.name), php_str(name)), "callable")
             return Ex("%s::$%s" % ("static" if owner == "cls" else self.class_ref(info), name), None, True)
         if owner == "self":
@@ -2216,6 +2226,10 @@ def build(out: str, patchable: Set[str] = frozenset(), extra: Sequence[Tuple[str
     for name, src in NATIVE.items():
         path = os.path.join(out, "core", *php_path(name).split("/"))
         shutil.copyfile(src, path)
+        written.append(path)
+    for name in NATIVE_PARTS:
+        path = os.path.join(out, "core", name.split(".")[-1] + ".native.php")
+        shutil.copyfile(os.path.join(HERE, "native", name.split(".")[-1] + ".php"), path)
         written.append(path)
     shutil.copytree(RUNTIME, os.path.join(out, "runtime"), dirs_exist_ok=True)
     return written

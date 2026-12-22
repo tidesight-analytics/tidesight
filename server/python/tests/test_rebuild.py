@@ -105,6 +105,21 @@ def test_a_rebuild_goes_on_where_it_was_stopped(old, tmp_path, place, count, lef
     assert pipeline.run(old)["hits"] == 0
 
 
+def test_a_rebuild_in_slices(old, monkeypatch):
+    """What PHP does: one slice of time after another, and the end in a slice of its own."""
+    monkeypatch.setattr(pipeline, "REBUILDS_IN_SLICES", True)
+    for n in range(10):
+        done = pipeline.run(old, max_seconds=0)
+        assert done["goes_on"] and done["hits"] == 3 and "identity" not in done
+        now = states.derived(old)
+        assert (now["state"], now["total"]) == ("rebuilding", 30)
+        assert query_db(derived_path(old.data_dir), "SELECT COUNT(*) AS n FROM sessions")[0]["n"] > 0  # still the old one
+    done = pipeline.run(old, max_seconds=0)
+    assert done["rebuilt"] and done["hits"] == 0 and "goes_on" not in done
+    assert tables(old) == old.expected
+    assert states.derived(old) == {"state": "current"} and leftovers(old) == []
+
+
 def test_a_rebuild_stopped_again_and_again_ends(old, tmp_path):
     for _ in range(4):  # two batches a run: 24 of the 30 hits
         kill(old, tmp_path, "batch", 3)
@@ -125,8 +140,9 @@ def test_when_a_rebuild_starts_from_the_first_hit(old, tmp_path, monkeypatch, wh
         conn.execute("DROP TABLE job_state")
         conn.close()
     if why == "not a database":
-        for suffix in ("-wal", "-shm"):
-            os.remove(path + suffix)
+        for name in os.listdir(old.data_dir):
+            if name in ("derived.db.next-wal", "derived.db.next-shm"):
+                os.remove(os.path.join(old.data_dir, name))
         with open(path, "wb") as fh:
             fh.write(b"half a file" * 1000)
     done = pipeline.run(old, rebuild=why == "asked for by hand")

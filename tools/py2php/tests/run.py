@@ -31,6 +31,7 @@ NOT_FOR_PHP = {
                   "test_open_reader_prefers_the_extension"),  # Python's C extension
     "test_toml": ("test_excessive_nesting",),  # PHP functions call each other until the memory is used up
     "test_ua": ("test_fake_uap", "test_pure_env"),
+    "test_rebuild": ("kill",),  # a Python process that ends in the middle: tests/runtime/pytest.php has another
 }
 LEFT_OUT = {"test_fcgi", "test_updates", "test_conformance", "test_demo", "test_install", "test_serve", "mp_helpers", "mmdb_writer"}
 
@@ -153,7 +154,7 @@ def replaced(modules: Dict[str, py2php.Module]) -> Set[str]:
                 for k, v in py2php.import_names(node, m).items():
                     names[k] = v[1] if v[0] == "module" else v[1] + "." + v[2]
         for node in ast.walk(m.tree):
-            if isinstance(node, ast.Call) and ast.unparse(node.func) == "monkeypatch.setattr":
+            if isinstance(node, ast.Call) and ast.unparse(node.func) in ("monkeypatch.setattr", "m.setattr"):  # with monkeypatch.context() as m
                 a = node.args
                 if len(a) == 2 and isinstance(a[0], ast.Constant):
                     out.add(a[0].value)

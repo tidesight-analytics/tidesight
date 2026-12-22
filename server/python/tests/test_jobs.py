@@ -62,13 +62,24 @@ def step(cfg, name):
 
 def test_a_run_that_goes_well(made):
     cfg = made()
-    assert states.cron(cfg) == {"state": "never", "started_at": None, "finished_at": None, "steps": {}}
+    assert states.cron(cfg) == {"state": "never", "started_by": "schedule", "started_at": None, "finished_at": None, "steps": {}}
     out = jobs.cmd_cron(cfg, ARGS)
     assert "failed" not in out and "enrich" in out
     now = states.cron(cfg)
     assert now["state"] == "ok" and now["started_at"] <= now["finished_at"]
     assert set(now["steps"]) == {"enrich", "purged", "web_check", "search_engines", "history", "update_settled", "update"}
     assert step(cfg, "enrich")["state"] == "ok" and step(cfg, "enrich")["error"] is None
+
+
+def test_reports_open_before_the_first_visit(made):
+    cfg = made()
+    app = create_app(cfg.path, auth=False)
+    ask = lambda: call(app, path="/dashboard/api/overview", query="site=shop&period=today")  # noqa: E731
+    r = ask()
+    assert r.code == 503 and b"has not run" in r.body
+    assert jobs.cmd_cron(cfg, ARGS)["enrich"]["note"] == "no visit yet"
+    r = ask()
+    assert r.code == 200 and json.loads(r.body)["totals"]["visitors"] == 0
 
 
 def test_a_job_that_fails_does_not_stop_the_next_ones(made, monkeypatch):
@@ -99,7 +110,7 @@ def test_a_message_for_the_command_line_does_not_end_the_run(made, monkeypatch):
 
 def test_maxmind_without_its_account_leaves_the_other_databases(made, monkeypatch):
     cfg = made('[enrich]\ngeo_refresh_days = 14\nmaxmind_license_key = "k"\ngeo_mirror = false\n')
-    monkeypatch.setattr(geo_update, "download_dbip", lambda dest: cfg.ran.append("dbip") or [])
+    monkeypatch.setattr(geo_update, "download_dbip", lambda dest, kinds, until=None: cfg.ran.append("dbip") or [])
     out = jobs.cmd_cron(cfg, ARGS)
     assert out["failed"] == ["geo_update"] and "dbip" in cfg.ran and "update" in cfg.ran
     assert "maxmind_account_id" in step(cfg, "geo_update")["error"]
@@ -163,7 +174,7 @@ def test_status_says_what_is_going_on(made, monkeypatch, capsys):
                % (hash_password("owner-pass", iterations=1000), hash_password("guest-pass", iterations=1000)))
     assert jobs.main(["--config", cfg.path, "status"]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == {
-        "access": "ready", "cron": {"state": "never", "started_at": None, "finished_at": None, "steps": {}},
+        "access": "ready", "cron": {"state": "never", "started_by": "schedule", "started_at": None, "finished_at": None, "steps": {}},
         "derived": {"state": "empty"}, "deletions": [], "update": "idle"}
     assert not os.path.exists(os.path.join(cfg.data_dir, "web.db"))  # asking creates nothing
     WebDB(cfg.data_dir).add_purge("old", "owner")

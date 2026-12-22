@@ -51,7 +51,6 @@ class Check:
         self.site = os.path.join(self.top, "site")
         self.url = "http://127.0.0.1:%d" % free_port()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Stay())
-        self.csrf = ""
 
     # -- tools ---------------------------------------------------------------------------------------------------
     def ask(self, path: str, data: object = None, method: str | None = None, headers: dict | None = None) -> tuple:
@@ -65,7 +64,7 @@ class Check:
             return e.code, e.headers, e.read()
 
     def api(self, path: str, data: object = None, method: str | None = None) -> dict:
-        status, _, body = self.ask("/dashboard/api/" + path, data, method, {"X-CSRF-Token": self.csrf} if self.csrf else None)
+        status, _, body = self.ask("/dashboard/api/" + path, data, method)
         assert status in (200, 201), (path, status, body[:400])
         return json.loads(body)
 
@@ -100,21 +99,31 @@ class Check:
         with zipfile.ZipFile(self.a.zip) as z:
             z.extractall(self.top)
         os.rename(os.path.join(self.top, "tidesight-php"), self.site)
+        self.github = GitHub(self.a.zip)
+        at = os.path.join(self.site, "tidesight", "engine", "core", "init.php")
+        with open(at, encoding="utf-8") as fh:
+            text = fh.read()
+        assert text.count("https://github.com/tidesight-analytics/tidesight") == 1
+        with open(at, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace("https://github.com/tidesight-analytics/tidesight", self.github.url))
         self.start()
         status, headers, _ = self.ask("/")
         assert status == 302 and headers["Location"].endswith("dashboard/"), (status, dict(headers))
         status, _, body = self.ask("/dashboard/")
         assert status == 200 and b"Tidesight" in body, (status, body[:200])
+        me = self.api("me")
+        assert me["setup"] and not me["user"], me
         with open(os.path.join(self.site, "data", "setup-code.txt"), encoding="utf-8") as fh:
-            code = fh.read()
-        me = self.api("me")
-        assert me.get("setup"), me
-        code = re.search(r"[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,})+|[A-Za-z0-9_-]{16,}", code).group(0)
-        assert self.ask("/dashboard/api/setup", {"code": "wrong", "username": "ann", "password": "a-long-password-1"})[0] in (400, 401, 403)
-        self.api("setup", {"code": code, "username": "ann", "password": "a-long-password-1"})
-        me = self.api("me")
-        self.csrf = me.get("csrf") or ""
-        assert me["user"], me
+            code = re.search(r"\b\w{4}-\w{4}-\w{4}-\w{4}\b", fh.read()).group(0)
+        assert self.ask("/dashboard/api/setup", {"code": "wrong", "user": "ann", "password": "a-long-password-1"})[0] == 401
+        self.api("setup", {"code": code, "user": "ann", "password": "a-long-password-1"})
+        assert self.api("me")["user"] == "ann"
+
+        at = os.path.join(self.site, "tidesight.toml")  # no 100 MB of location databases for a test
+        with open(at, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(at, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text.replace("[enrich]\n", "[enrich]\ngeo_refresh_days = 0\n"))
 
     def check_private(self) -> None:
         for path in ("/tidesight.toml", "/data/events.db", "/data/setup-code.txt", "/tidesight/Engine.php", "/.htaccess", "/data/", "/tidesight/engine/core/api.php"):
@@ -127,36 +136,29 @@ class Check:
         status, headers, body = self.ask("/ts.js")
         assert status == 200 and "javascript" in headers["Content-Type"] and len(body) > 9000
         assert self.ask("/config.js?site=" + self.id)[0] == 200
-        beacon = {"v": 1, "site": self.id, "vid": "v1", "sid": "s1", "sent": int(time.time() * 1000), "page": {"url": "https://shop.example.com/", "title": "Home"},
-                  "events": [{"id": "e1", "t": "pageview", "ts": int(time.time() * 1000), "url": "https://shop.example.com/"}]}
-        body = b"b=" + base64.b64encode(json.dumps(beacon).encode()).replace(b"+", b"_").replace(b"/", b".")
+        now, page = int(time.time() * 1000), "https://shop.example.com/"
+        beacon = {"v": 1, "site": self.id, "sent": now, "lib": "ts.js/check", "vid": "v1", "sid": "s1",
+                  "events": [{"t": "pageview", "id": "e1", "pid": "p1", "ts": now, "url": page, "title": "Home"}]}
+        body = b"b=" + base64.b64encode(json.dumps(beacon).encode()).rstrip(b"=").replace(b"+", b"_").replace(b"/", b".")
         status, _, text = self.ask("/collect?site=" + self.id, body, headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://shop.example.com"})
         assert status in (200, 204), (status, text[:300])
-        self.jobs(lambda: self.api("overview?site=%s&range=today" % self.id)["totals"]["visitors"] == 1)
+        self.jobs(lambda: self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1)
 
     def check_update(self) -> None:
-        github = GitHub(self.a.zip)
-        try:
-            at = os.path.join(self.site, "tidesight", "engine", "core", "init.php")
-            with open(at, encoding="utf-8") as fh:
-                text = fh.read()
-            assert text.count("https://github.com/tidesight-analytics/tidesight") == 1
-            with open(at, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text.replace("https://github.com/tidesight-analytics/tidesight", github.url))
-            time.sleep(1.1)
-            before = self.api("updates/check", {})
-            assert before["available"] and before["latest"] == "99.0.0" and not before.get("managed_by"), before
-            self.api("updates/request", {"version": "99.0.0"})
-            self.jobs(lambda: self.api("updates")["current"] == "99.0.0", 120)
-            st = self.api("updates")
-            assert st["state"] == "installed" and not st["last_update"].get("error"), st
-            assert os.path.isdir(os.path.join(self.site, "tidesight.previous", "engine")) and not github.asked_twice, st
-            left = [n for n in os.listdir(self.site) if "update-" in n]
-            assert not left, left
-            assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
-            assert self.api("overview?site=%s&range=today" % self.id)["totals"]["visitors"] == 1
-        finally:
-            github.close()
+        before = self.api("update_check", {})
+        assert before["available"] and before["latest"] == "99.0.0" and not before["managed_by"], before
+        with open(os.path.join(self.site, "index.php"), "a", encoding="utf-8") as fh:
+            fh.write("// edited by hand\n")
+        self.api("update", {"version": "99.0.0"})
+        self.jobs(lambda: self.api("update")["current"] == "99.0.0", 120)
+        st = self.api("update")
+        assert st["state"] == "installed" and not st["last_update"].get("error") and self.github.asked == 1, st
+        assert len(st["last_update"]["to_do"]) == 1 and "index.php" in st["last_update"]["to_do"][0], st
+        assert os.path.isdir(os.path.join(self.site, "tidesight.previous", "engine"))
+        left = [n for n in os.listdir(self.site) if "update-" in n]
+        assert not left, left
+        assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
 
     def run(self) -> int:
         failed = 0
@@ -171,6 +173,8 @@ class Check:
                     print("FAIL  %s\n%s" % (name, traceback.format_exc()), flush=True)
                     break
         finally:
+            if hasattr(self, "github"):
+                self.github.close()
             if hasattr(self, "server"):
                 self.server.terminate()
                 self.server.wait(20)
@@ -201,7 +205,7 @@ class GitHub:
                     assert n == 1, "where is __version__ in init.php?"
                 new.writestr(info.filename, data)
         archive, me = buf.getvalue(), self
-        self.asked, self.asked_twice = 0, False
+        self.asked = 0
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_HEAD(self) -> None:
@@ -215,7 +219,6 @@ class GitHub:
                     self.end_headers()
                 elif self.path == "/releases/download/v99.0.0/tidesight-php.zip":
                     me.asked += 1
-                    me.asked_twice = me.asked > 1
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(archive)))
                     self.end_headers()

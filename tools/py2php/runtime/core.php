@@ -314,10 +314,15 @@ function raising($e)
     return $e instanceof PyClass ? $e() : $e;
 }
 
-/** `except Exception`: SystemExit and KeyboardInterrupt go through. */
-function not_exit($e): void
+/** `except Exception`: SystemExit and other kinds of BaseException go through, but those named next to it. */
+function not_exit($e, string ...$but): void
 {
-    if ($e instanceof SystemExit_ || $e instanceof KeyboardInterrupt_ || $e instanceof GeneratorExit_) {
+    if ($e instanceof BaseException_ && !$e instanceof Exception_) {
+        foreach ($but as $class) {
+            if ($e instanceof $class) {
+                return;
+            }
+        }
         throw $e;
     }
     if (Exc::$watch !== null) {
@@ -561,6 +566,23 @@ function bound($obj, $name)
     return [$obj, $name];
 }
 
+/** Class.method as a value: its first argument is the object. It is the method itself, also while a test replaces it. */
+function unbound(string $class, string $name): \Closure
+{
+    $key = Patch::key($class) . '.' . $name;
+    return function ($self, ...$args) use ($key, $name) {
+        $was = Patch::$fn[$key] ?? null;
+        unset(Patch::$fn[$key]);
+        try {
+            return $self->$name(...$args);
+        } finally {
+            if ($was !== null) {
+                Patch::$fn[$key] = $was;
+            }
+        }
+    };
+}
+
 function getattr_($o, $name, $default = DEF)
 {
     if (\is_object($o)) {
@@ -705,6 +727,9 @@ function mcall($o, $name, ...$args)
 
 function mcallkw($o, $name, array $args, array $kw)
 {
+    if ($o instanceof logging\Logger) {
+        return $o->_with($name, $args, $kw);
+    }
     if (\is_string($o) || $o instanceof PyBytes) {
         \array_unshift($args, $o);
         return callkw('\\TsPy\\str_' . $name, $args, $kw);

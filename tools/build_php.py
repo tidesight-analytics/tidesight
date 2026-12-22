@@ -99,6 +99,7 @@ def build(out: str) -> str:
     copy(os.path.join(app, "front.php"), os.path.join(folder, "tidesight", "front.php"))
     for src, dst in (("index.php", "index.php"), ("htaccess.txt", ".htaccess"), ("user.ini", ".user.ini")):
         copy(os.path.join(app, src), os.path.join(folder, dst))
+        copy(os.path.join(app, src), os.path.join(folder, "tidesight", "site", src))  # as made: an update tells an edited one
     v = version()
     with open(os.path.join(folder, "README.txt"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(README.format(version=v, line="=" * len("Tidesight %s, PHP edition" % v)))

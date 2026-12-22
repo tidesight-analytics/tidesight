@@ -104,6 +104,7 @@ ENRICH_DEFAULTS: Dict[str, Any] = {
     # Download GeoLite2 City (MaxMind's data, republished by github.com/sapics/ip-location-db) and that project's
     # user-country database, no account needed.
     "geo_mirror": True,
+    "geo_dbip": ["city", "asn"],  # DB-IP Lite's databases (or "country"); []: none
     "geo_refresh_days": 14,  # the cron job refreshes the geo databases this often; 0: only `jobs.py geo-update`
     "batch_size": 5000,
 }
@@ -250,7 +251,7 @@ _CHOICES = {
 
 # List settings whose items must be strings.
 _STRING_LISTS = frozenset({"origins", "search_params", "redact_params", "redact_paths", "exclude_paths",
-                           "download_extensions", "public_metrics", "asset_origins", "rate_limit_proxies", "admins"})
+                           "download_extensions", "public_metrics", "asset_origins", "rate_limit_proxies", "admins", "geo_dbip"})
 
 
 class ConfigError(ValueError):

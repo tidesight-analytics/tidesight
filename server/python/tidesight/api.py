@@ -167,7 +167,8 @@ class Api:
     def derived(self) -> sqlite3.Connection:
         conn = self._conn("derived.db")
         if conn is None:
-            raise ApiError(503, "no derived data yet: run `jobs.py enrich`")
+            raise ApiError(503, "No reports yet: the scheduled job makes them (`jobs.py cron`), and it has not run."
+                           if states.STARTED_BY == "schedule" else "No reports yet: they come after the first visit.")
         return conn
 
     # -- dispatch -------------------------------------------------------------

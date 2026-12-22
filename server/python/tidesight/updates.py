@@ -13,6 +13,10 @@ release does not have (a configuration file kept there by the layout of earlier 
 the copies of tidesight.fcgi and of the .htaccess in the website's folder are refreshed when nobody edited them.
 Running FastCGI processes pick the new code up by themselves; database migrations run as usual. A git checkout is
 left to `git pull`.
+
+Where something else installs new versions (TIDESIGHT_MANAGED_BY: Docker, WordPress), the dashboard says who, and
+Tidesight never touches its own code. The PHP edition runs this module too, with its own way to get, unpack and check
+an archive (tools/py2php/native/updates.php).
 """
 
 from __future__ import annotations
@@ -46,6 +50,9 @@ MAX_UNPACKED = 300 * 1024 * 1024  # bytes unpacked
 MAX_MEMBERS = 20000
 VERSION_RE = re.compile(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})\Z")
 CODE_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+MANAGED_BY = os.environ.get("TIDESIGHT_MANAGED_BY") or None  # who installs new versions here, when it is not Tidesight
+ASKS_GITHUB = True  # False where MANAGED_BY looks for them itself
+ROLLBACK = "jobs.py update --rollback"  # how to go back to the version before, in the dashboard's words
 
 Head = Callable[[str], Tuple[int, Optional[str]]]
 Download = Callable[[str, str, int], None]
@@ -94,7 +101,7 @@ def state(cfg: Any) -> Dict[str, Any]:
     return {"current": __version__, "repository": __repository__, "latest": latest, "available": available,
             "release_url": doc.get("release_url"), "checked_at": doc.get("checked_at"), "error": doc.get("error"),
             "request": _read(_path(cfg, REQUEST_FILE)) or None, "last_update": doc.get("last_update"),
-            "git": is_checkout(CODE_DIR), "state": phase(cfg)}
+            "git": is_checkout(CODE_DIR), "managed_by": MANAGED_BY, "rollback": ROLLBACK, "state": phase(cfg)}
 
 
 def phase(cfg: Any) -> str:
@@ -153,6 +160,8 @@ def _head(url: str) -> Tuple[int, Optional[str]]:
 
 def check(cfg: Any, head: Optional[Head] = None) -> Dict[str, Any]:
     """Ask GitHub for the latest release and remember it."""
+    if not ASKS_GITHUB:
+        return state(cfg)
     head = head or _head
     doc = _read(_path(cfg, STATE_FILE))
     doc["checked_at"] = int(time.time() * 1000)
@@ -174,6 +183,8 @@ def check(cfg: Any, head: Optional[Head] = None) -> Dict[str, Any]:
 
 
 def due(cfg: Any) -> bool:
+    if not ASKS_GITHUB:
+        return False
     checked = _read(_path(cfg, STATE_FILE)).get("checked_at")
     return not isinstance(checked, int) or time.time() * 1000 - checked > CHECK_EVERY_MS
 
@@ -181,6 +192,8 @@ def due(cfg: Any) -> bool:
 def request(cfg: Any, version: Any, user: Optional[str]) -> Dict[str, Any]:
     """An admin asks for the latest release: the next cron run installs it."""
     st = state(cfg)
+    if MANAGED_BY:
+        raise UpdateError("Tidesight is updated by %s here" % MANAGED_BY)
     if not st["available"] or version != st["latest"]:
         raise UpdateError("%s is not the newer release Tidesight knows of (latest: %s)" % (version, st["latest"]))
     if st["git"]:
@@ -197,6 +210,10 @@ def cancel(cfg: Any) -> None:
         os.remove(_path(cfg, REQUEST_FILE))
     except FileNotFoundError:
         pass
+
+
+def _archive_url(version: str) -> str:
+    return "%s/archive/refs/tags/v%s.tar.gz" % (__repository__, version)
 
 
 def _download(url: str, dest: str, limit: int) -> None:
@@ -278,10 +295,12 @@ def _same_file(a: str, b: str) -> bool:
         return False
 
 
-def install(cfg: Any, version: str, code_dir: str = CODE_DIR, download: Optional[Download] = None,
+def install(cfg: Any, version: str, code_dir: Optional[str] = None, download: Optional[Download] = None,
             web_dirs: Optional[List[str]] = None) -> Dict[str, Any]:
     """Download, check and swap in a release; returns what was done. Raises UpdateError, changing nothing."""
-    download = download or _download
+    code_dir, download = code_dir or CODE_DIR, download or _download
+    if MANAGED_BY:
+        raise UpdateError("Tidesight is updated by %s here" % MANAGED_BY)
     if parse_version(version) is None:
         raise UpdateError("not a version: %r" % version)
     if is_checkout(code_dir):
@@ -300,7 +319,7 @@ def install(cfg: Any, version: str, code_dir: str = CODE_DIR, download: Optional
     notes: List[str] = []
     try:
         archive = os.path.join(work, "release.tar.gz")
-        download("%s/archive/refs/tags/v%s.tar.gz" % (__repository__, version), archive, MAX_ARCHIVE)
+        download(_archive_url(version), archive, MAX_ARCHIVE)
         _unpack(archive, fresh)
         announced = _announced_version(fresh)
         if announced != version:
@@ -382,9 +401,10 @@ def match_privacy(root: str, like: str) -> bool:
     return changed
 
 
-def settle(cfg: Any, code_dir: str = CODE_DIR) -> bool:
+def settle(cfg: Any, code_dir: Optional[str] = None) -> bool:
     """After an update (jobs.py cron): the new code is as private as the code it replaced. Updaters before 0.2.1
     unpacked with the default permissions; this repairs what they installed, once."""
+    code_dir = code_dir or CODE_DIR
     doc = _read(_path(cfg, STATE_FILE))
     last = doc.get("last_update")
     if not isinstance(last, dict) or last.get("error") or last.get("settled"):
@@ -426,10 +446,11 @@ def _carry_out(cfg: Any, version: str, user: Optional[str], code_dir: str, downl
 
 
 def run_requested(cfg: Any, web_dirs: Optional[List[str]] = None, download: Optional[Download] = None,
-                  code_dir: str = CODE_DIR) -> Optional[Dict[str, Any]]:
+                  code_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The update an admin asked for, if any (jobs.py cron): marked as started (the Status page says so), carried out,
     then spent whatever happened. One found already started was interrupted (the process was stopped): it is not
     tried again."""
+    code_dir = code_dir or CODE_DIR
     if not os.path.exists(_path(cfg, REQUEST_FILE)):
         return None
     lock = _lock(cfg)
@@ -486,8 +507,9 @@ def start_requested(cfg: Any) -> bool:
 
 
 def install_now(cfg: Any, version: str, web_dirs: Optional[List[str]] = None, download: Optional[Download] = None,
-                code_dir: str = CODE_DIR) -> Dict[str, Any]:
+                code_dir: Optional[str] = None) -> Dict[str, Any]:
     """`jobs.py update --install`: at once, in place of a pending request. The result has `error` on failure."""
+    code_dir = code_dir or CODE_DIR
     lock = _lock(cfg)
     if not lock.acquire():
         raise UpdateError("another update is running")
@@ -498,8 +520,9 @@ def install_now(cfg: Any, version: str, web_dirs: Optional[List[str]] = None, do
         lock.release()
 
 
-def rollback(cfg: Any, code_dir: str = CODE_DIR) -> Dict[str, Any]:
+def rollback(cfg: Any, code_dir: Optional[str] = None) -> Dict[str, Any]:
     """Back to the code the last update replaced (the two folders swap places)."""
+    code_dir = code_dir or CODE_DIR
     lock = _lock(cfg)
     if not lock.acquire():
         raise UpdateError("an update is running")

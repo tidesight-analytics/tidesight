@@ -18,6 +18,7 @@
 defined('ABSPATH') || exit;
 
 define('TIDESIGHT_FILE', __FILE__);
+define('TIDESIGHT_MANAGED_BY', 'WordPress'); // new versions come from the Plugins page, not from Tidesight's own updater
 
 if (PHP_VERSION_ID < 70400) { // WordPress checks it too, when it activates a plugin; not when the host changes PHP afterwards
     return;

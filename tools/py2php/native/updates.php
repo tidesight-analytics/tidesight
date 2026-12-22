@@ -1,65 +1,133 @@
 <?php
-/** updates.py where something else installs new versions (WordPress updates its plugins itself). */
+/**
+ * updates.py for the PHP edition: what differs there. A release is tidesight-php.zip, whose folder tidesight/ takes the
+ * place of the one running; index.php, .htaccess and .user.ini beside it follow when nobody edited them (tidesight/site/
+ * has them as they were made). Everything else, from the daily check to the swap and the Status page, is updates.py.
+ *
+ * A host program that installs new versions itself says so: define('TIDESIGHT_MANAGED_BY', 'WordPress').
+ */
 namespace Tidesight\updates;
 
 use TsPy as P;
 
-class UpdateError extends P\Exception_ {}
-
-final class _G
-{
-    public static $RECHECK_MIN_MS = 30000;
-    /** Who installs new versions, for the dashboard. */
-    public static $managed_by = 'WordPress';
+_G::$CODE_DIR = P\os\path\realpath(\dirname(P\Loader::$core, 2));
+_G::$ROLLBACK = 'the folder tidesight.previous';
+if (\defined('TIDESIGHT_MANAGED_BY')) {
+    _G::$MANAGED_BY = (string)\constant('TIDESIGHT_MANAGED_BY');
+    _G::$ASKS_GITHUB = false;
 }
 
-function state($cfg)
+function _archive_url($version)
 {
     P\need('tidesight');
-    return P\d(['current' => \Tidesight\init\_G::$__version__, 'repository' => \Tidesight\init\_G::$__repository__, 'latest' => null, 'available' => false,
-        'release_url' => null, 'checked_at' => null, 'error' => null, 'request' => null, 'last_update' => null, 'git' => false, 'managed_by' => _G::$managed_by]);
+    return \Tidesight\init\_G::$__repository__ . '/releases/download/v' . $version . '/tidesight-php.zip';
 }
 
-function check($cfg, $head = null)
+/** Status and Location of a HEAD request, redirects not followed. */
+function _head($url)
 {
-    return state($cfg);
+    P\need('tidesight');
+    P\std('urllib.request');
+    $sink = \fopen('php://temp', 'w+b');
+    $a = (\TsPy\urllib\request\_G::$transport)('HEAD', $url, ['User-Agent' => 'Tidesight/' . \Tidesight\init\_G::$__version__ . ' update check'], null, 20, $sink);
+    \fclose($sink);
+    if (\is_string($a)) {
+        throw new UpdateError($a);
+    }
+    return new P\PyTuple([$a[0], \array_change_key_case($a[2])['location'] ?? null]);
 }
 
-function due($cfg): bool
+/** The folder tidesight/ of the archive goes to $dest; nothing can be written anywhere else. */
+function _unpack($archive, $dest)
 {
+    P\std('zipfile');
+    $z = new \TsPy\zipfile\ZipFile($archive);
+    $size = 0;
+    foreach ($z->infolist()->a as $info) {
+        $parts = \explode('/', $info->filename);
+        if (\in_array('..', $parts, true) || \strpos($info->filename, '\\') !== false || $parts[0] !== 'tidesight-php') {
+            throw new UpdateError('unexpected path in the archive: ' . $info->filename);
+        }
+        if (($parts[1] ?? '') !== 'tidesight' || \count($parts) < 3 || \end($parts) === '') {
+            continue;
+        }
+        $size += $info->file_size;
+        if ($size > _G::$MAX_UNPACKED) {
+            throw new UpdateError('the archive unpacks to more than ' . \intdiv(_G::$MAX_UNPACKED, 1048576) . ' MB');
+        }
+        $path = $dest . '/' . \implode('/', \array_slice($parts, 2));
+        if (!\is_dir(\dirname($path))) {
+            \mkdir(\dirname($path), 0755, true);
+        }
+        $text = $z->read($info->filename)->b;
+        if (\file_put_contents($path, $text) !== \strlen($text)) {
+            throw new UpdateError('the disk is full, or its quota is reached');
+        }
+        @\chmod($path, 0644);
+    }
+    $z->close();
+}
+
+function _announced_version($code)
+{
+    return \preg_match('/\$__version__ = \'([^\']+)\';/', (string)@\file_get_contents($code . '/engine/core/init.php'), $m) ? $m[1] : null;
+}
+
+/** Every PHP file of the new code parses, and nothing that starts it is missing. */
+function _compile_all($code)
+{
+    foreach (['front.php', 'Engine.php', 'engine/runtime/core.php', 'engine/core/wsgi.php', 'collector/tidesight.php', 'dashboard/index.html', 'tracker/build/ts.js'] as $f) {
+        if (!\is_file($code . '/' . $f)) {
+            throw new UpdateError('the archive lacks ' . $f);
+        }
+    }
+    if (!\function_exists('token_get_all')) {
+        return;
+    }
+    foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($code, \FilesystemIterator::SKIP_DOTS)) as $f) {
+        if ($f->getExtension() === 'php') {
+            try {
+                \token_get_all((string)\file_get_contents($f->getPathname()), \TOKEN_PARSE);
+            } catch (\ParseError $e) {
+                throw new UpdateError('the new code does not run on this PHP (' . \PHP_VERSION . '): ' . $f->getFilename() . ' line ' . $e->getLine() . ', ' . $e->getMessage());
+            }
+        }
+    }
+}
+
+/** The jobs carry the update out, and they are due now: right after the request that asked for it was answered. */
+function start_requested($cfg)
+{
+    @\unlink($cfg->data_dir . '/.jobs-last');
     return false;
 }
 
-function settle($cfg): bool
+/** The new code is in place: PHP forgets the old, and the website's own files follow. */
+function _follow_web_copies($done, $code_dir, $web_dirs)
 {
-    return false;
-}
-
-function request($cfg, $version, $user)
-{
-    throw new UpdateError('Tidesight is updated by ' . _G::$managed_by . ' here');
-}
-
-function cancel($cfg): void
-{
-}
-
-function start_requested($cfg): bool
-{
-    return false;
-}
-
-function run_requested($cfg, $web_dirs = null, $download = null)
-{
-    return null;
-}
-
-function install_now($cfg, $version, $web_dirs = null, $download = null)
-{
-    return request($cfg, $version, null);
-}
-
-function rollback($cfg)
-{
-    return request($cfg, '', null);
+    if (\function_exists('opcache_reset')) {
+        @\opcache_reset();
+    }
+    $notes = $done['notes']->a;
+    $to_do = [];
+    foreach (['index.php' => 'index.php', '.htaccess' => 'htaccess.txt', '.user.ini' => 'user.ini'] as $name => $source) {
+        $mine = \dirname($code_dir) . '/' . $name;
+        $new = @\file_get_contents($code_dir . '/site/' . $source);
+        $have = @\file_get_contents($mine);
+        if ($new === false || $have === false || $have === $new) {
+            continue;
+        }
+        if ($have !== @\file_get_contents($done['previous'] . '/site/' . $source)) {
+            $to_do[] = $name . ' was edited by hand: compare it with tidesight/site/' . $source;
+        } elseif (@\file_put_contents($mine . '.new', $new) === \strlen($new) && @\rename($mine . '.new', $mine)) {
+            $notes[] = 'refreshed ' . $name;
+        } else {
+            $to_do[] = $name . ' could not be written: copy tidesight/site/' . $source . ' over it';
+        }
+    }
+    $done['notes'] = new P\PyList(\array_merge($notes, $to_do));
+    if ($to_do) {
+        $done['to_do'] = new P\PyList($to_do);
+    }
+    return $done;
 }

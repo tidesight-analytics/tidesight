@@ -82,15 +82,17 @@ function jobsCard(cron) {
   const steps = Object.entries(cron.steps || {}).map(([name, s]) => ({ name, ...s }));
   const failed = steps.filter((s) => s.state === 'failed');
   const last = cron.finished_at ? 'The last run ended ' + fmt.ago(cron.finished_at) + '.' : '';
+  const visits = cron.started_by === 'visits'; // no cron line to check
   if (cron.state === 'never') {
-    say(' warn', 'alert', 'No run recorded yet. Reports are updated by a scheduled job: check that the cron line of the installation guide is in place (jobs.py cron, every few minutes).');
+    if (visits) say('', 'info', 'Nothing to report yet: these jobs run after a visit to the website, and while this dashboard is open.');
+    else say(' warn', 'alert', 'No run recorded yet. Reports are updated by a scheduled job: check that the cron line of the installation guide is in place (jobs.py cron, every few minutes).');
     return c;
   }
   if (cron.state === 'interrupted') {
     say(' warn', 'alert', 'Runs start and none ends: the last one started ' + fmt.ago(cron.started_at) + '. ' + (last || 'None has ended yet.') +
       ' The host may be stopping them, or the computer was turned off during one.');
-  } else if (cron.finished_at && Date.now() - cron.finished_at > 2 * 3600000) {
-    say(' warn', 'alert', last + ' They should run every few minutes: check the cron line (docs/deploy-dreamhost.md).');
+  } else if (!visits && cron.finished_at && Date.now() - cron.finished_at > 2 * 3600000) {
+    say(' warn', 'alert', last + ' They should run every few minutes: check the cron line of the installation guide.');
   } else if (!failed.length) {
     say('', 'check', cron.state === 'running' ? 'A run is under way. ' + last : 'Every job went well. ' + last);
   }
@@ -175,16 +177,19 @@ function updateCard(up, refresh, retry, fetchState) {
     poll(c.root, 4000, async () => { if (settled(await fetchState(), up)) await retry(); });
   } else if (up.available) {
     const notes = up.release_url ? el('a', { href: up.release_url, rel: 'noopener', text: 'What is new' }) : null;
-    const go = el('button', { type: 'button', class: 'btn primary small', text: 'Update to ' + up.latest, disabled: up.git || null });
-    go.addEventListener('click', async () => {
+    const go = up.managed_by ? null : el('button', { type: 'button', class: 'btn primary small', text: 'Update to ' + up.latest, disabled: up.git || null });
+    if (go) go.addEventListener('click', async () => {
       const ok = await confirm({ title: 'Update Tidesight to ' + up.latest + '?', confirmLabel: 'Update',
         message: 'Tidesight downloads ' + up.latest + ' from GitHub now, checks it and puts it in place of ' + up.current +
-          ', which is kept for a rollback (jobs.py update --rollback). Recording goes on meanwhile; this page says when it is done.' });
+          ', which is kept for a rollback (' + up.rollback + '). Recording goes on meanwhile; this page says when it is done.' });
       if (!ok) return;
       try { await send('POST', 'update', { version: up.latest }); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); }
     });
     say(' warn', 'info', 'Tidesight ' + up.latest + ' is available: you run ' + up.current + '. ', notes, notes ? '.' : '',
-      up.git ? el('span', { class: 'note', text: ' This installation is a git checkout: update it with git pull.' }) : null, go);
+      up.git ? el('span', { class: 'note', text: ' This installation is a git checkout: update it with git pull.' }) : null,
+      up.managed_by ? el('span', { class: 'note', text: ' ' + up.managed_by + ' installs it: ' + (up.managed_by === 'Docker' ? 'pull the new image and start the container again.' : 'update it there.') }) : null, go);
+  } else if (up.managed_by && !up.latest) {
+    say('', 'info', 'Tidesight ' + up.current + '. ' + up.managed_by + ' installs its new versions.');
   } else if (up.latest) {
     say('', 'check', 'Tidesight ' + up.current + ' is the latest release (checked ' + fmt.ago(up.checked_at) + ').', checkNow(refresh));
   } else {

@@ -121,6 +121,14 @@ final class Logger
         }
     }
 
+    /** log.error(..., exc_info=True): the exception being handled is told too. */
+    public function _with(string $name, array $args, array $kw): void
+    {
+        $level = \array_search(\strtoupper($name), NAMES, true) ?: 40;
+        $exc = $kw['exc_info'] ?? $name === 'exception';
+        $this->_log($level, $args[0], \array_slice($args, 1), $exc instanceof \Throwable ? $exc : (P\t($exc) ? P\Exc::$cur : null));
+    }
+
     public function debug($msg, ...$args): void
     {
         $this->_log(10, $msg, $args);
