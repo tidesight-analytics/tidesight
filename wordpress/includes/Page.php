@@ -66,6 +66,7 @@ final class Page
         wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), true);
         wp_enqueue_script('tidesight-page', plugins_url('assets/page.js', TIDESIGHT_FILE), ['tidesight-api'], Store::version(), true);
         wp_add_inline_script('tidesight-page', 'window.tidesightAccess=' . wp_json_encode(self::access() + [
+            'places' => !Store::get('geo') && current_user_can('tidesight_manage') ? admin_url('admin.php?page=tidesight-settings') : '',
             'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'), 'policy' => Stats::ready() ? Stats::policy() : '',
             'text' => [
                 'waiting' => __('Waiting for the first visit. Yours do not count while you are signed in: open your website in a private window, or let the next visitor do it.', 'tidesight'),

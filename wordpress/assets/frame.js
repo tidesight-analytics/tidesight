@@ -13,7 +13,7 @@
     document.head.prepend(policy);
   }
   window.tidesightHost = {
-    name: 'WordPress', site: access.site, tracking: true, fetch: api.fetch,
+    name: 'WordPress', site: access.site, tracking: true, places: access.places, fetch: api.fetch,
     work: () => fetch(access.ajax, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ action: 'tidesight_tool', do: 'import', _ajax_nonce: access.nonce }) }), // some of an import
     url: (endpoint, query) => (/(^|&)format=|^$/.test(query) || endpoint === 'export' ? api.link(endpoint, query) : api.url(endpoint, query))
   };

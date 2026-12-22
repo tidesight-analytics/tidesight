@@ -18,6 +18,7 @@ final class Plugin
         add_action('tidesight_import', [Import::class, 'turn']);
         add_filter('user_has_cap', [self::class, 'capabilities'], 10, 4);
         add_action('switch_blog', [Store::class, 'forget']);
+        add_action('update_option_blogname', [Setup::class, 'renamed'], 10, 2);
         add_action('admin_bar_menu', [Panels::class, 'bar'], 90);
         add_action('enqueue_block_assets', [Posts::class, 'editor']);
         add_action('wp_abilities_api_categories_init', [Abilities::class, 'category']);

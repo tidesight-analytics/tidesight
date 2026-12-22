@@ -135,6 +135,7 @@ final class Posts
     /** A post has a new address (0: they all do): what was learnt about its paths is out of date. */
     public static function moved(int $id = 0): void
     {
+        delete_transient('tidesight_synced');
         $known = get_option('tidesight_paths');
         if ($id === 0 || !is_array($known)) {
             delete_option('tidesight_paths');

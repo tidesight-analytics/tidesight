@@ -239,7 +239,7 @@ final class Setup
         }
         $made = Stats::ask('POST', 'properties', [], [
             'origins' => $hosts,
-            'name' => mb_substr(trim(wp_specialchars_decode((string)get_bloginfo('name'), ENT_QUOTES)), 0, 100),
+            'name' => self::title((string)get_bloginfo('name')),
             'timezone' => self::timezone(),
             'privacy' => ['cookieless' => true, 'truncate_ip' => true, 'drop_fingerprint' => true],
         ]);
@@ -249,6 +249,20 @@ final class Setup
         }
         Store::set(['site' => $made['id']]);
         return true;
+    }
+
+    private static function title(string $name): string
+    {
+        return mb_substr(trim(wp_specialchars_decode($name, ENT_QUOTES)), 0, 100);
+    }
+
+    /** The website has another title: its property too, unless it was given a name of its own in the dashboard. */
+    public static function renamed($before, $after): void
+    {
+        $site = ['site' => Store::get('site')];
+        if (self::title((string)$after) !== '' && Stats::ready() && (Stats::ask('GET', 'property', $site)['name'] ?? null) === self::title((string)$before)) {
+            Stats::ask('PUT', 'property', $site, ['name' => self::title((string)$after)]);
+        }
     }
 
     /** "No cookies" was switched in the dashboard: the plugin's own setting, which writes the tag, says the same. */
