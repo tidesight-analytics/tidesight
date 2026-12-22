@@ -63,7 +63,7 @@ dashboard (static) ──► wsgi.py: sign-in (session cookie, or HTTP Basic for
 
 | File | Written by | Contents |
 |---|---|---|
-| `events.db` | collector (and `load-spool`) | `raw_requests`, `raw_hits`, `rate_limits`, `meta`. The source of truth. |
+| `events.db` | collector (and `load-spool`, safe to run twice at once) | `raw_requests`, `raw_hits`, `rate_limits`, `meta`. The source of truth. |
 | `replay.db` | collector (and `load-spool`) | `chunks`: compressed replay and mouse-movement data. |
 | `derived.db` | jobs | Everything computed: lookups, sessions, pageviews, visitors, rollups, job state. Can be deleted and rebuilt. |
 | `search.db` | jobs | The search engines' figures (Google Search Console, Bing Webmaster Tools): rows per query and page, totals, import state (`docs/search-engines.md`). Not rebuildable: backed up. |
