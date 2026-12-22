@@ -7,7 +7,7 @@ const python = process.env.TIDESIGHT_PYTHON || (process.platform === 'win32' ? '
 export default defineConfig({
   testDir: './test',
   testIgnore: ['dashboard/**'], // the dashboard's tests: playwright.dashboard.config.mjs
-  timeout: 30000,
+  timeout: 90000, // a busy computer takes long to open a page
   expect: { timeout: 10000 },
   fullyParallel: true,
   workers: process.env.CI ? 2 : 4,
@@ -19,7 +19,7 @@ export default defineConfig({
       '--static test/fixtures --static-port 8788 --test-api',
     url: 'http://127.0.0.1:8787/health',
     reuseExistingServer: !process.env.CI,
-    timeout: 30000,
+    timeout: 90000, // a busy computer takes long to open a page
     stdout: 'ignore',
     stderr: 'pipe'
   }

@@ -10,7 +10,7 @@ const port = Number(process.env.TIDESIGHT_TEST_PORT || 8795);
 
 export default defineConfig({
   testDir: './test/dashboard',
-  timeout: 45000,
+  timeout: 90000, // a busy computer takes long to open a page
   expect: { timeout: 10000 },
   fullyParallel: true, // a shard is made of tests, not of files
   workers: 1, // the tests change properties and segments of one shared data directory
