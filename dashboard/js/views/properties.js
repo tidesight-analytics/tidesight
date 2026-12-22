@@ -175,10 +175,12 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
   const steps = el('ol', { class: 'wizard-steps' });
   const back = el('button', { type: 'button', class: 'btn', text: 'Back' });
   const next = el('button', { type: 'button', class: 'btn primary', text: 'Continue' });
+  // The new property in the picker and in the list behind; if that fails, the next look at the list shows it.
+  const showCreated = () => refreshSites().then(() => { if (location.hash.startsWith('#/properties')) ctx.go('properties', {}, true); }).catch(() => {});
   const d = dialog({ title: 'Add a property', width: 720, body: el('div', {}, steps, body), actions: [back, next],
     onClose: () => {
       clearInterval(poll);
-      if (created) refreshSites().then(() => { if (location.hash.startsWith('#/properties')) ctx.go('properties', {}, true); });
+      if (created) showCreated();
     } });
 
   const origins = () => {
@@ -244,20 +246,24 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
       try {
         created = await send('POST', 'properties', { domains: origins(), name: name.value.trim() || undefined, timezone: zone.value,
           preset, id: idIn.value.trim() || undefined });
-        toast('Property created', { kind: 'success' });
-        await refreshSites();
-        step = 3;
-        drawStep();
       } catch (e) {
         err.textContent = e.message;
         err.hidden = false;
         if (e.status === 409 || /domain|id/i.test(e.message)) { step = 1; drawStep(); err.textContent = e.message; err.hidden = false; }
-      } finally {
         next.disabled = false;
+        return;
       }
+      // Created: whatever fails from here on, asking again would create a second one.
+      toast('Property created', { kind: 'success' });
+      if (!d.el.isConnected) { showCreated(); return; } // the dialog was closed meanwhile
+      await refreshSites().catch(() => {});
+      next.disabled = false;
+      step = 3;
+      drawStep();
     } else {
       clearInterval(poll);
       const id = created.id;
+      if (!state.sites.some((s) => s.id === id)) await refreshSites().catch(() => {}); // it could not be a moment ago
       created = null;
       d.close();
       go('overview', { site: id, filters: null, goal: null });
