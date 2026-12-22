@@ -53,6 +53,22 @@ test('visits from an address the property does not list are named, and allowed w
   await remove(page, ['localhost']);
 });
 
+// The page was open before the first visit, with a filter that this visit does not pass.
+test('the first visit draws the overview again once, whatever the filter', async ({ page }) => {
+  let asked = 0;
+  await page.route('**/api/sites*', async (route) => {
+    const r = await route.fetch(), d = await r.json();
+    for (const s of d.sites) if (s.id === 'demo') s.first_day = null;
+    await route.fulfill({ response: r, json: d });
+  }, { times: 1 });
+  page.on('request', (r) => { if (/api\/(overview|sites)/.test(r.url())) asked++; });
+  await open(page, '#/overview?site=demo&filters=' + encodeURIComponent('[["country","is",["ZZ"]]]'));
+  await expect(page.locator('.tile').first()).toBeVisible();
+  await page.waitForTimeout(3000);
+  expect(asked).toBeLessThan(8);
+  await expect(page.locator('#view .wait-box')).toHaveCount(0);
+});
+
 test('a period without visits is not a property without visits', async ({ page }) => {
   await open(page, '#/overview?site=demo&from=2020-01-01&to=2020-01-31');
   await expect(page.locator('.tile').first()).toBeVisible();

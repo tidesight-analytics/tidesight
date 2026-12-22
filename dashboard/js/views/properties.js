@@ -7,7 +7,7 @@ import * as fmt from '../fmt.js';
 import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, state } from '../state.js';
 import { dialog, field, menu, poll, toast } from '../ui.js';
-import { confirmDelete, snippetBlock } from './property.js';
+import { confirmDelete, siteAddress, snippetBlock } from './property.js';
 
 export async function render(root, ctx) {
   const res = await ctx.rawApi('properties');
@@ -246,7 +246,7 @@ function addWizard(ctx, listing, { id: presetId } = {}) {
         } else {
           status.className = 'wait-box';
           status.append(el('span', { class: 'pulse' }), el('div', {}, el('b', { text: 'Waiting for the first visit…' }),
-            el('div', { class: 'note', text: 'Open a page of ' + (created.domains[0] || 'your site') + ' with the code installed; this turns green within seconds.' })));
+            el('div', { class: 'note', text: 'Open a page of ' + (siteAddress(created) || 'your site') + ' with the code installed; this turns green within seconds.' })));
         }
       };
       setWaiting(created);

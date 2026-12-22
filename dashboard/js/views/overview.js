@@ -28,8 +28,11 @@ function firstVisit(ctx) {
       else say('', 'No visit yet', 'They show here once the tag is on the site’s pages. ', 'Tracking code');
       return true;
     }
-    if ((await ctx.rawApi('overview', { site: ctx.site, from: ctx.from, to: ctx.to })).totals.sessions) { ctx.go('overview', {}, true); return false; }
-    say('ok', 'The first visit has arrived', 'It shows here within a few minutes.');
+    const first = (await ctx.rawApi('sites', {})).sites.find((s) => s.id === ctx.site).first_day;
+    if (first) { ctx.siteInfo.first_day = first; ctx.go('overview', {}, true); return false; }
+    const bots = (await ctx.rawApi('overview', { site: ctx.site, from: ctx.from, to: ctx.to, bots: 'only' })).totals.sessions;
+    if (bots) say('', 'Only bots so far', 'Programs, such as search engines, have opened the site, and nobody else yet. Traffic, above, can show them.');
+    else say('ok', 'The first visit has arrived', 'It shows here within a few minutes.');
     return true;
   };
   look().then((more) => { if (more) poll(box, 10000, look); }).catch(() => {});

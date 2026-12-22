@@ -229,7 +229,7 @@ class Api:
         conn = self._conn("derived.db")
         if conn is not None:
             try:  # the first day with data: where "All time" starts
-                first = {r[0]: r[1] for r in conn.execute("SELECT site_id, MIN(day) FROM daily GROUP BY site_id")}
+                first = {r[0]: r[1] for r in conn.execute("SELECT site_id, MIN(day) FROM daily WHERE sessions > 0 GROUP BY site_id")}
             except sqlite3.Error:
                 pass
             finally:

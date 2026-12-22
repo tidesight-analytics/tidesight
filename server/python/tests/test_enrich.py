@@ -13,6 +13,7 @@ import pytest
 from conftest import Harness, query_db
 from mmdb_writer import write_database
 from tidesight import collect
+from tidesight.api import Api
 from tidesight.config import loads
 from tidesight.enrich import pipeline
 from tidesight.enrich.db import derived_path
@@ -374,12 +375,15 @@ def test_a_visit_goes_on_once_its_address_is_allowed(tmp_path, monkeypatch):
     send(1, "pL1")
     pipeline.run(cfg)
     assert [r["site_ok"] for r in sessions(cfg).values()] == [0]
+    first = lambda: next(s for s in Api(cfg).call("sites", {})["sites"] if s["id"] == "example")["first_day"]
+    assert first() is None  # the dashboard goes on saying that visits are refused
     cfg.sites["example"].origins.append(here)
     send(20, "pL1")  # the page that was open all along, then another
     send(40, "pL2")
     pipeline.run(cfg)
     got = sessions(cfg)
     assert {k: (r["site_ok"], r["pageviews"], r["events"]) for k, r in got.items()} == {"example/sessL1": (1, 2, 2), "example/sessL1-refused": (0, 1, 1)}
+    assert first()
 
 
 def test_a_backup_that_fails_leaves_the_good_ones(world, monkeypatch):

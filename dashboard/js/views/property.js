@@ -138,13 +138,19 @@ function copyButton(text, label = 'Copy') {
 }
 
 // ---- tracking code -------------------------------------------------------------------------------------------------
+/** The website as people say it: example.com where www.example.com is listed too. */
+export function siteAddress(p) {
+  const first = p.domains[0] || '', bare = first.replace(/^www\./, '');
+  return p.domains.includes(bare) ? bare : first;
+}
+
 export function snippetBlock(p, publicUrl) {
   const base = collectorBase(publicUrl);
   const bare = p.privacy.cookieless ? ' data-cookieless' : '';
   const tag = '<script async src="' + base + 'ts.js" data-site="' + p.id + '"' + bare + '></script>';
   const all = '<script async src="' + base + 'ts.all.js" data-site="' + p.id + '"' + bare + '></script>';
   const host = new URL(base).origin;
-  const prompt = 'Add this web analytics tag to the <head> of every page of ' + (p.domains[0] || p.label) + ', in the layout or template its pages share:\n\n' + tag
+  const prompt = 'Add this web analytics tag to the <head> of every page of ' + (siteAddress(p) || p.label) + ', in the layout or template its pages share:\n\n' + tag
     + '\n\nIf the site sends a Content-Security-Policy, allow ' + host + ' in script-src and connect-src. Change nothing else, and ask me before you publish. '
     + 'Then open a page in a browser and check that it sends a request to ' + base + 'collect.\n'
     + 'Custom events, consent and single-page apps: https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/tracker.md';
