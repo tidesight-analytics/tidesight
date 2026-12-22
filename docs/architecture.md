@@ -89,6 +89,7 @@ What Tidesight is doing has a name, computed in one place (`states.py`) and give
 | `cron.state` | `never`, `running`, `ok`, `failed` (a job failed the last time it ran), `interrupted` (runs start and none has ended for 15 minutes) | `cron.json` | `jobs.py cron` writes when it starts, after each job, and when it ends. |
 | `cron.steps.<job>` | `state`: `ok`, `failed`, `skipped` (another run was doing it); `at`, `seconds`, `error`, and `since` when it fails (the first failure in a row) | `cron.json` | The job, each time it runs. One that is not due keeps its last outcome. |
 | `deletions` | The properties whose data waits to be deleted: `site_id`, `requested_at` | `web.db` | The dashboard adds one with **Delete property and data**; the next cron run carries it out. |
+| `update` | `idle`, `available` (a newer release), `requested`, `installing`, `interrupted` (its process was stopped before the end), `installed` (the last update, which runs), `failed` (the code is as it was), `rolled_back` | `update.json`, `update-request.json`, and the lock `.update.lock` (`updates.phase`) | The daily look at GitHub, the Status page, `jobs.py update`, the process installing it. |
 
 A job of the cron run is a function called through `_step` in `jobs.py`, under the name it has in the command's output. A job that fails is recorded and logged, the next ones run, and the command exits with 1.
 

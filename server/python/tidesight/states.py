@@ -121,4 +121,6 @@ def _part(name: str, reader: Callable[..., Any], *args: Any) -> Any:
 
 def read(cfg: Config, errors: bool = True) -> Dict[str, Any]:
     """Every state. `errors`: with the texts of errors, which may hold paths of the server (admins only)."""
-    return {"access": cfg.access, "cron": _part("cron", cron, cfg, errors), "deletions": _part("deletions", deletions, cfg)}
+    from . import updates
+    return {"access": cfg.access, "cron": _part("cron", cron, cfg, errors),
+            "deletions": _part("deletions", deletions, cfg), "update": _part("update", updates.phase, cfg)}

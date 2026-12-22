@@ -100,14 +100,13 @@ function jobsCard(cron) {
   return c;
 }
 
-// Whether a request seen pending has come to something the card should show: its installation started, it was
-// installed and the server runs it, it failed, or it was withdrawn.
-function settled(now, req) {
-  if (!now) return false;
-  if (now.request) return Boolean(now.request.started_at) !== Boolean(req.started_at);
+// Whether an update seen under way has come to something the card should show. Once installed, the server still has to
+// start the new version.
+function settled(now, up) {
+  if (!now || now.state === up.state) return false;
   const last = now.last_update;
-  if (last && last.to === req.version && last.at >= req.requested_at) return Boolean(last.error) || now.current === req.version;
-  return true;
+  const done = !now.request && last && last.to === up.request.version && last.at >= up.request.requested_at && !last.error;
+  return !done || now.current === up.request.version;
 }
 
 // "Check now": asks GitHub for the latest release at once, instead of waiting for the daily check.
@@ -139,19 +138,28 @@ function updateCard(up, refresh, fetchState) {
     reload.addEventListener('click', () => location.reload());
     say('', 'check', 'The server now runs Tidesight ' + up.current + ': reload the page to use it.', reload);
   }
-  const last = up.last_update;
-  if (last && last.error) say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
-  else if (last && last.rollback && last.to === up.current) say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
-  else if (last && last.to === up.current) say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : '') + '.');
-  if (up.request) {
-    const req = up.request;
-    if (req.started_at) {
-      say('', 'info', 'Installing Tidesight ' + req.version + ' (started ' + fmt.ago(req.started_at) + '). Recording goes on meanwhile.');
-    } else {
-      const cancel = el('button', { type: 'button', class: 'btn small', text: 'Cancel' });
-      cancel.addEventListener('click', async () => { try { await send('DELETE', 'update'); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); } });
+  const button = (text, act, primary = false) => {
+    const b = el('button', { type: 'button', class: 'btn small' + (primary ? ' primary' : ''), text });
+    b.addEventListener('click', async () => { b.disabled = true; try { await act(); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); b.disabled = false; } });
+    return b;
+  };
+  const last = up.last_update, req = up.request;
+  if (up.state === 'failed') say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
+  else if (up.state === 'rolled_back') say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
+  else if (!req && last && last.to === up.current && !last.error && !last.rollback) {
+    say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : '') + '.');
+    for (const text of last.to_do || []) say(' warn', 'alert', 'To do by hand: ' + text + '.');
+  }
+  if (up.state === 'interrupted') {
+    say(' warn', 'alert', 'The installation of Tidesight ' + req.version + ' was stopped before its end (started ' + fmt.ago(req.started_at) + '). The version you run was not changed.',
+      button('Withdraw', () => send('DELETE', 'update')), button('Try again', () => send('POST', 'update', { version: req.version }), true));
+  } else if (up.state === 'installed' && req) {
+    say('', 'check', 'Tidesight ' + req.version + ' is installed.');
+  } else if (up.state === 'installing' || up.state === 'requested') {
+    if (up.state === 'installing') say('', 'info', 'Installing Tidesight ' + req.version + ' (started ' + fmt.ago(req.started_at) + '). Recording goes on meanwhile.');
+    else {
       say('', 'info', 'Tidesight ' + req.version + ' is about to be installed' + (req.requested_by ? ', as ' + req.requested_by + ' asked' : '') +
-        ' (if it does not start, the next scheduled job run installs it, within a few minutes).', cancel);
+        ' (if it does not start, the next scheduled job run installs it, within a few minutes).', button('Cancel', () => send('DELETE', 'update')));
     }
     // Look again while it waits or installs, as long as this card is shown, and show how it went.
     let tries = 0;
@@ -159,7 +167,7 @@ function updateCard(up, refresh, fetchState) {
       if (!c.root.isConnected) return;
       let now = null;
       try { now = await fetchState(); } catch (e) { /* the server may be switching to the new code: look again */ }
-      if (settled(now, req) || ++tries > 300) refresh(); else again();
+      if (settled(now, up) || ++tries > 300) refresh(); else again();
     }, 4000);
     again();
   } else if (up.available) {

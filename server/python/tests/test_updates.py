@@ -13,6 +13,7 @@ from test_team import api, cookie_of, link_call, team  # noqa: F401  (fixtures)
 from test_users import fresh  # noqa: F401
 from tidesight import __repository__, __version__, updates
 from tidesight.config import loads
+from tidesight.enrich.db import JobLock
 
 
 @pytest.fixture
@@ -191,7 +192,6 @@ def test_admins_ask_for_an_update_in_the_dashboard(team, tmp_path, monkeypatch):
 
 def test_one_update_at_a_time(cfg, tmp_path, monkeypatch):
     from tidesight import jobs
-    from tidesight.enrich.db import JobLock
     app = str(tmp_path / "app")
     code_tree(app, "0.1.0")
     monkeypatch.setattr(updates, "CODE_DIR", app)
@@ -239,8 +239,7 @@ def test_an_interrupted_install_is_said_and_not_tried_again(cfg, tmp_path, monke
     updates.request(cfg, "9.9.10", "owner")
     started = dict(updates.state(cfg)["request"], started_at=1)  # the process installing it was killed
     updates._write(updates._path(cfg, updates.REQUEST_FILE), started)
-    with pytest.raises(updates.UpdateError, match="being installed"):
-        updates.request(cfg, "9.9.10", "owner")
+    assert updates.phase(cfg) == "interrupted"
     done = updates.run_requested(cfg, download=release(tmp_path, "9.9.10"), code_dir=app)
     assert "interrupted" in done["error"] and updates.state(cfg)["request"] is None
     assert updates._announced_version(app) == "9.9.9"  # not tried again
@@ -254,10 +253,19 @@ def test_an_update_being_installed_cannot_be_withdrawn(team, tmp_path, monkeypat
     updates.check(cfg, head=lambda url: (302, __repository__ + "/releases/tag/v99.0.0"))
     assert api(app, "POST", "update", owner, {"version": "99.0.0"}).code == 201
     updates._write(updates._path(cfg, updates.REQUEST_FILE), dict(updates.state(cfg)["request"], started_at=1))
-    refused = api(app, "DELETE", "update", owner)
-    assert refused.code == 409 and "being installed" in refused.json()["error"]
-    assert api(app, "POST", "update", owner, {"version": "99.0.0"}).code == 409
-    assert api(app, "GET", "update", owner).json()["request"]["started_at"] == 1
+    with JobLock(cfg.data_dir, "update"):  # held by the process installing it
+        refused = api(app, "DELETE", "update", owner)
+        assert refused.code == 409 and "being installed" in refused.json()["error"]
+        assert api(app, "POST", "update", owner, {"version": "99.0.0"}).code == 409
+        now = api(app, "GET", "update", owner).json()
+        assert now["request"]["started_at"] == 1 and now["state"] == "installing"
+    # Its process was stopped (no cron here to say so): it can be asked for again, or withdrawn.
+    assert api(app, "GET", "update", owner).json()["state"] == "interrupted"
+    again = api(app, "POST", "update", owner, {"version": "99.0.0"})
+    assert again.code == 201 and again.json()["state"] == "requested" and "started_at" not in again.json()["request"]
+    updates._write(updates._path(cfg, updates.REQUEST_FILE), dict(updates.state(cfg)["request"], started_at=1))
+    gone = api(app, "DELETE", "update", owner)
+    assert gone.code == 200 and gone.json()["request"] is None and gone.json()["state"] == "available"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
@@ -348,3 +356,66 @@ def test_jobs_update_requested(cfg, tmp_path, monkeypatch):
     monkeypatch.setattr(updates, "run_requested", lambda c, web_dirs=None: seen.append(c.data_dir) or {"to": "9.9.9"})
     assert jobs.main(["-q", "--config", path, "update", "--requested"]) == 0
     assert seen == [cfg.data_dir]
+
+
+class Killed(BaseException):
+    """The process is stopped there: nothing after it runs, not even what cleans up."""
+
+
+def test_an_update_stopped_after_the_new_code_is_in_place_is_an_update(cfg, tmp_path, monkeypatch):
+    app, web = str(tmp_path / "app"), str(tmp_path / "web")
+    code_tree(app, "0.1.0")
+    write(os.path.join(web, "tidesight.fcgi"), "#!/usr/bin/env python3\n# entry, old\n")
+    monkeypatch.setattr(updates, "CODE_DIR", app)
+    updates._write(updates._path(cfg, updates.REQUEST_FILE), {"version": "9.9.9", "requested_by": "owner", "requested_at": 1})
+
+    def killed(*args):
+        raise Killed()
+
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        m.setattr(updates, "_follow_web_copies", killed)
+        m.setattr(updates, "cancel", lambda cfg: None)
+        updates.run_requested(cfg, download=release(tmp_path, "9.9.9"), code_dir=app, web_dirs=[web])
+    assert updates.phase(cfg) == "installed" and updates.state(cfg)["request"]["started_at"]
+    done = updates.run_requested(cfg, code_dir=app, web_dirs=[web])  # the next cron run
+    assert (done["from"], done["to"], done["requested_by"]) == ("0.1.0", "9.9.9", "owner") and "error" not in done
+    with open(os.path.join(web, "tidesight.fcgi"), encoding="utf-8") as fh:
+        assert "entry, new" in fh.read()  # what was left to do is done
+    assert updates.state(cfg)["request"] is None and updates.state(cfg)["last_update"]["to"] == "9.9.9"
+
+
+def test_trouble_with_the_website_copies_is_a_note_not_a_failure(cfg, tmp_path, monkeypatch):
+    app, web = str(tmp_path / "app"), str(tmp_path / "web")
+    code_tree(app, "0.1.0")
+    write(os.path.join(web, "tidesight.fcgi"), "#!/usr/bin/env python3\n# entry, old\n")
+    write(os.path.join(web, ".htaccess"), "# mine\n")
+    copy = updates.shutil.copyfile
+
+    def refused(src, dst, *args, **kw):
+        if dst.endswith(".new"):
+            raise PermissionError(13, "Permission denied", dst)
+        return copy(src, dst, *args, **kw)
+
+    monkeypatch.setattr(updates.shutil, "copyfile", refused)
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=app, web_dirs=[web])
+    assert "error" not in done and updates._announced_version(app) == "9.9.9"
+    assert len(done["to_do"]) == 2 and "tidesight.fcgi could not be refreshed (Permission denied)" in done["to_do"][0]
+    assert ".htaccess was edited by hand" in done["to_do"][1] and set(done["to_do"]) <= set(done["notes"])
+
+
+@pytest.mark.parametrize("latest,last,expected", [
+    (None, None, "idle"),
+    ("0.0.1", None, "idle"),
+    ("99.0.0", None, "available"),
+    (None, {"from": "0.0.1", "to": __version__}, "installed"),
+    ("99.0.0", {"from": "0.0.1", "to": __version__}, "available"),
+    ("99.0.0", {"to": "99.0.0", "error": "no network"}, "failed"),
+    ("99.0.1", {"to": "99.0.0", "error": "no network"}, "available"),  # another release: worth trying
+    ("99.0.0", {"to": __version__, "error": "no network"}, "available"),  # installed by hand since
+    ("99.0.0", {"from": "99.0.0", "to": __version__, "rollback": True}, "rolled_back"),
+    ("99.0.1", {"from": "99.0.0", "to": __version__, "rollback": True}, "available"),
+    (None, "odd", "idle"),
+])
+def test_where_updating_stands(cfg, latest, last, expected):
+    updates._write(updates._path(cfg, updates.STATE_FILE), {"latest": latest, "last_update": last})
+    assert updates.phase(cfg) == updates.state(cfg)["state"] == expected

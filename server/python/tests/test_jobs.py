@@ -163,7 +163,7 @@ def test_status_says_what_is_going_on(made, monkeypatch, capsys):
                % (hash_password("owner-pass", iterations=1000), hash_password("guest-pass", iterations=1000)))
     assert jobs.main(["--config", cfg.path, "status"]) == 0
     assert json.loads(capsys.readouterr().out)["state"] == {
-        "access": "ready", "cron": {"state": "never", "started_at": None, "finished_at": None, "steps": {}}, "deletions": []}
+        "access": "ready", "cron": {"state": "never", "started_at": None, "finished_at": None, "steps": {}}, "deletions": [], "update": "idle"}
     assert not os.path.exists(os.path.join(cfg.data_dir, "web.db"))  # asking creates nothing
     WebDB(cfg.data_dir).add_purge("old", "owner")
     monkeypatch.setattr(history, "run", fail(OSError("cannot open /home/someone/data/history.db")))

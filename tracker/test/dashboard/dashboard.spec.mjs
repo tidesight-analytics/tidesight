@@ -556,9 +556,20 @@ test('admins see a newer release, and its installation', async ({ page }) => {
     await expect(card.getByRole('button', { name: 'Update to 99.0.0' })).toBeDisabled(); // the tests run from a git checkout
     await expect(card).toContainText('git pull');
     writeFileSync(DATA_DIR + 'update-request.json', JSON.stringify({ version: '99.0.0', requested_by: 'admin', requested_at: Date.now() - 60000, started_at: Date.now() - 5000 }));
+    await page.reload(); // no process holds the update lock: the one that started it was stopped
+    await expect(card).toContainText('The installation of Tidesight 99.0.0 was stopped before its end');
+    await expect(card.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    await page.route('**/api/update', async (r) => { // as while a process is installing it
+      const doc = await (await r.fetch()).json();
+      await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...doc, state: 'installing' }) });
+    });
     await page.reload();
     await expect(card).toContainText('Installing Tidesight 99.0.0');
-    await expect(card.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: /Cancel|Withdraw|Try again/ })).toHaveCount(0);
+    await page.unroute('**/api/update');
+    await page.reload();
+    await card.getByRole('button', { name: 'Withdraw' }).click();
+    await expect(card).toContainText('Tidesight 99.0.0 is available');
   } finally {
     rmSync(DATA_DIR + 'update.json', { force: true });
     rmSync(DATA_DIR + 'update-request.json', { force: true });

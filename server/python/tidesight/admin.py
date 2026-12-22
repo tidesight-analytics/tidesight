@@ -337,8 +337,7 @@ class Admin:
     def cancel_update(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
         from . import updates
         self._require_update_admin()
-        req = updates.state(self.cfg)["request"]
-        if req and req.get("started_at"):
+        if updates.phase(self.cfg) == "installing":
             raise ApiError(409, "the update is being installed: it can no longer be withdrawn")
         updates.cancel(self.cfg)
         return updates.state(self.cfg)

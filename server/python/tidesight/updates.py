@@ -94,7 +94,49 @@ def state(cfg: Any) -> Dict[str, Any]:
     return {"current": __version__, "repository": __repository__, "latest": latest, "available": available,
             "release_url": doc.get("release_url"), "checked_at": doc.get("checked_at"), "error": doc.get("error"),
             "request": _read(_path(cfg, REQUEST_FILE)) or None, "last_update": doc.get("last_update"),
-            "git": is_checkout(CODE_DIR)}
+            "git": is_checkout(CODE_DIR), "state": phase(cfg)}
+
+
+def phase(cfg: Any) -> str:
+    """Where updating stands, in one word (nothing else should work it out from the files):
+
+    "requested" (an admin asked; it starts at once, else with the next cron run), "installing", "interrupted" (the
+    process installing it was stopped: it can be asked for again, or withdrawn), "failed" (the code is as it was),
+    "rolled_back", "available" (a newer release), "installed" (the last update, which runs), or "idle"."""
+    req = _read(_path(cfg, REQUEST_FILE))
+    if req and not req.get("started_at"):
+        return "requested"
+    if req:
+        if not _abandoned(cfg, req):
+            return "installing"
+        return "installed" if _announced_version(CODE_DIR) == req.get("version") else "interrupted"
+    doc = _read(_path(cfg, STATE_FILE))
+    latest = parse_version(doc.get("latest"))
+    last = doc.get("last_update") if isinstance(doc.get("last_update"), dict) else {}
+    newer = latest is not None and latest > parse_version(__version__)
+    if last.get("error") or last.get("rollback"):  # said until something newer than what it was about comes out
+        about = parse_version(last.get("to") if last.get("error") else last.get("from"))
+        passed = about is None or parse_version(__version__) >= about or (newer and latest > about)
+        if not passed:
+            return "failed" if last.get("error") else "rolled_back"
+    if newer:
+        return "available"
+    return "installed" if last.get("to") == __version__ and not last.get("error") and not last.get("rollback") else "idle"
+
+
+def _abandoned(cfg: Any, req: Dict[str, Any]) -> bool:
+    """Whether the installation this request says has started is over without having said so: its process holds the
+    update lock for as long as it lives."""
+    lock = _lock(cfg)
+    try:
+        if not lock.acquire():
+            return False
+    except OSError:  # the lock file cannot be opened: no way to tell
+        return False
+    try:
+        return _read(_path(cfg, REQUEST_FILE)).get("started_at") == req.get("started_at")  # not ended just now
+    finally:
+        lock.release()
 
 
 def _head(url: str) -> Tuple[int, Optional[str]]:
@@ -143,7 +185,7 @@ def request(cfg: Any, version: Any, user: Optional[str]) -> Dict[str, Any]:
         raise UpdateError("%s is not the newer release Tidesight knows of (latest: %s)" % (version, st["latest"]))
     if st["git"]:
         raise UpdateError("this installation is a git checkout: update it with git pull")
-    if st["request"] and st["request"].get("started_at"):
+    if st["state"] == "installing":
         raise UpdateError("an update is being installed")
     doc = {"version": version, "requested_by": user, "requested_at": int(time.time() * 1000)}
     _write(_path(cfg, REQUEST_FILE), doc)
@@ -284,23 +326,38 @@ def install(cfg: Any, version: str, code_dir: str = CODE_DIR, download: Optional
             raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    # The copies in the website's folder follow, unless someone edited them.
+    done = {"from": __version__, "to": version, "at": int(time.time() * 1000), "previous": previous, "notes": notes}
+    return _follow_web_copies(done, code_dir, web_dirs)
+
+
+def _follow_web_copies(done: Dict[str, Any], code_dir: str, web_dirs: Optional[List[str]]) -> Dict[str, Any]:
+    """The new code is in place: its copies in the website's folder follow, unless someone edited them. What is left
+    to do by hand is in `notes`, and again in `to_do`, for the Status page: it does not make the update a failure."""
+    notes, to_do, previous = done["notes"], [], done["previous"]
     for web in web_dirs or []:
         for copy, old, new in (("tidesight.fcgi", "server/python/tidesight.fcgi", "server/python/tidesight.fcgi"),
                                (".htaccess", "server/python/web.htaccess", "server/python/web.htaccess")):
             target = os.path.join(web, copy)
             if not os.path.exists(target):
                 continue
+            fresh = os.path.join(code_dir, *new.split("/"))
+            if _same_file(target, fresh):
+                continue
             if _same_file(target, os.path.join(previous, *old.split("/"))):
-                if not _same_file(target, os.path.join(code_dir, *new.split("/"))):
-                    tmp = target + ".new"
-                    shutil.copyfile(os.path.join(code_dir, *new.split("/")), tmp)
+                tmp = target + ".new"
+                try:
+                    shutil.copyfile(fresh, tmp)
                     os.chmod(tmp, 0o755 if copy == "tidesight.fcgi" else 0o644)  # the web server reads them
                     os.replace(tmp, target)
                     notes.append("refreshed %s" % target)
+                except OSError as exc:
+                    to_do.append("%s could not be refreshed (%s): copy %s over it" % (target, exc.strerror or exc, fresh))
             else:
-                notes.append("%s was edited by hand: compare it with %s" % (target, os.path.join(code_dir, *new.split("/"))))
-    return {"from": __version__, "to": version, "at": int(time.time() * 1000), "previous": previous, "notes": notes}
+                to_do.append("%s was edited by hand: compare it with %s" % (target, fresh))
+    notes += to_do
+    if to_do:
+        done["to_do"] = to_do
+    return done
 
 
 def match_privacy(root: str, like: str) -> bool:
@@ -384,10 +441,16 @@ def run_requested(cfg: Any, web_dirs: Optional[List[str]] = None, download: Opti
             return None
         version, user = str(req.get("version")), req.get("requested_by")
         if req.get("started_at"):
-            cancel(cfg)
-            result = {"error": "its installation was interrupted (see the log); ask for it again", "to": version,
-                      "at": int(time.time() * 1000), "requested_by": user}
+            now, previous = int(time.time() * 1000), code_dir + ".previous"
+            if _announced_version(code_dir) == version:  # stopped after the new code was put in place: finish
+                result = _follow_web_copies({"from": _announced_version(previous), "to": version, "at": now,
+                                             "previous": previous, "notes": []}, code_dir, web_dirs)
+                result["requested_by"] = user
+            else:
+                result = {"error": "its installation was interrupted (see the log); ask for it again", "to": version,
+                          "at": now, "requested_by": user}
             _remember(cfg, result)
+            cancel(cfg)
             return result
         _write(_path(cfg, REQUEST_FILE), dict(req, started_at=int(time.time() * 1000)))
         try:
