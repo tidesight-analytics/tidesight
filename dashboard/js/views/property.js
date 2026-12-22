@@ -3,6 +3,7 @@
 import { collectorBase, send } from '../api.js';
 import { card, columnChart, el, icon } from '../charts.js';
 import { hint } from '../dom.js';
+import { editForm } from '../form.js';
 import * as fmt from '../fmt.js';
 import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, route } from '../state.js';
@@ -91,51 +92,34 @@ export async function render(root, ctx) {
   head.body.appendChild(tabs);
   root.appendChild(head.root);
   const disabled = !p.can_edit;
-  const save = async (changes, message = 'Saved') => {
-    try {
-      const fresh = await send('PUT', 'property', changes, { site: p.id });
-      toast(message, { kind: 'success' });
-      await refreshSites();
-      if (ctx.current()) ctx.go('property', { site: p.id, tab }, true); else redrawHead();
-      return fresh;
-    } catch (e) {
-      toast(e.message, { kind: 'error', timeout: 6000 });
-      return null;
-    }
-  };
+  const form = editForm({ disabled,
+    send: async (changes) => {
+      await send('PUT', 'property', changes, { site: p.id });
+      await refreshSites().catch(() => {}); // saved: the names in the menu can wait
+    },
+    redraw: () => { if (ctx.current()) ctx.go('property', { site: p.id, tab }, true); else redrawHead(); } });
   const view = { general, tracking, goals, search: searchEngines, history: historyImports, collection, privacy, sharing, danger }[tab];
-  await view(root, ctx, p, { disabled, save });
-}
-
-function saveBar(onSave, disabled) {
-  const btn = el('button', { type: 'button', class: 'btn primary', text: 'Save changes', disabled: true });
-  const reset = el('button', { type: 'button', class: 'btn ghost', text: 'Discard', hidden: true });
-  const bar = el('div', { class: 'save-bar', hidden: disabled }, el('span', { class: 'note dirty-note', text: '' }), el('span', { class: 'spacer' }), reset, btn);
-  btn.addEventListener('click', async () => { btn.disabled = true; btn.textContent = 'Saving…'; await onSave(); btn.textContent = 'Save changes'; });
-  reset.addEventListener('click', () => location.reload());
-  return { bar, dirty(on = true) { btn.disabled = !on; reset.hidden = !on; bar.querySelector('.dirty-note').textContent = on ? 'Unsaved changes' : ''; } };
+  await view(root, ctx, p, { disabled, form });
 }
 
 // ---- general ---------------------------------------------------------------------------------------------------
-function general(root, ctx, p, { disabled, save }) {
+function general(root, ctx, p, { disabled, form }) {
   const c = card({ title: 'General', span: 12 });
-  const changes = {};
-  const sb = saveBar(() => save(changes), disabled);
   const name = el('input', { class: 'input wide', value: p.name, placeholder: p.domains[0] || p.id, maxlength: 100, disabled: disabled || null });
-  name.addEventListener('input', () => { changes.name = name.value.trim(); sb.dirty(); });
+  name.addEventListener('input', () => form.edit({ name: name.value.trim() }));
   const domains = tagInput(p.origins.map((o) => o.replace(/^https:\/\//, '')), {
     placeholder: 'Add a domain and press Enter', disabled,
     normalize: (v) => { const http = /^http:\/\//i.test(v); const d = cleanDomain(v); return http ? 'http://' + d : d; },
     validate: (v) => (validDomain(v) || v === '*' ? null : '“' + v + '” is not a domain (example.com, *.example.com, localhost:3000)'),
-    onChange: (v) => { changes.origins = v; sb.dirty(v.length > 0); },
+    onChange: (v) => form.edit({ origins: v }, v.length ? '' : 'Keep at least one domain to save.'),
   });
   const zone = zoneSelect(p.timezone);
   zone.disabled = disabled;
-  zone.addEventListener('change', () => { changes.timezone = zone.value; sb.dirty(); });
+  zone.addEventListener('change', () => form.edit({ timezone: zone.value }));
   const quota = el('input', { class: 'input', type: 'number', min: 0, step: 1000, value: p.max_hits_per_day, disabled: disabled || null });
-  quota.addEventListener('input', () => { changes.max_hits_per_day = Math.max(0, parseInt(quota.value || '0', 10)); sb.dirty(); });
+  quota.addEventListener('input', () => form.edit({ max_hits_per_day: Math.max(0, parseInt(quota.value || '0', 10)) }));
   const timeout = el('input', { class: 'input', type: 'number', min: 1, max: 1440, value: p.session_timeout_min, disabled: disabled || null });
-  timeout.addEventListener('input', () => { changes.session_timeout_min = Math.min(1440, Math.max(1, parseInt(timeout.value || '30', 10))); sb.dirty(); });
+  timeout.addEventListener('input', () => form.edit({ session_timeout_min: Math.min(1440, Math.max(1, parseInt(timeout.value || '30', 10))) }));
   const idBox = el('div', { class: 'copy-field' }, el('code', { text: p.id }), copyButton(p.id));
   c.body.append(el('div', { class: 'form' },
     field('Name', name, 'Shown in the property list and reports. Leave empty to show the domain.', { wide: true }),
@@ -143,7 +127,7 @@ function general(root, ctx, p, { disabled, save }) {
     el('div', { class: 'row-2' }, field('Time zone', zone, 'Days start at midnight in this zone. A change applies to data processed from now on.'),
       field('Property id', idBox, 'The tracking code’s data-site. It cannot change.')),
     el('div', { class: 'row-2' }, field('Daily hit limit', quota, '0 = no limit. Beyond it, the day’s further hits are refused (a flood cannot fill the disk).'),
-      field('Visit timeout (minutes)', timeout, 'A new visit starts after this long without activity.'))), sb.bar);
+      field('Visit timeout (minutes)', timeout, 'A new visit starts after this long without activity.'))), form.bar);
   root.appendChild(c.root);
 }
 
@@ -175,7 +159,7 @@ const FLAG_TEXT = {
   feature_off: 'recordings of a switched-off feature',
 };
 
-async function tracking(root, ctx, p, { disabled, save }) {
+async function tracking(root, ctx, p, { disabled, form }) {
   const code = card({ title: 'Install', span: 7 });
   code.body.append(el('p', {}, 'Add this tag to the ', el('code', { text: '<head>' }), ' of every page:'), snippetBlock(p, ctx.me && ctx.me.public_url));
   root.appendChild(code.root);
@@ -194,7 +178,7 @@ async function tracking(root, ctx, p, { disabled, save }) {
   }
   for (const r of p.rejected_origins || []) {
     const allow = el('button', { type: 'button', class: 'btn small', disabled: disabled || null, text: 'Allow' });
-    allow.addEventListener('click', () => save({ origins: p.origins.concat([r.origin]) }, r.origin + ' allowed'));
+    allow.addEventListener('click', () => form.save({ origins: p.origins.concat([r.origin]) }, r.origin + ' allowed'));
     live.body.appendChild(el('div', { class: 'notice warn' }, icon('alert'),
       el('span', {}, fmt.plural(r.requests, 'request') + ' from ', el('code', { text: r.origin }), ' were refused: it is not one of the domains.'), allow));
   }
@@ -206,18 +190,19 @@ async function tracking(root, ctx, p, { disabled, save }) {
 }
 
 // ---- goals ------------------------------------------------------------------------------------------------------------
-async function goals(root, ctx, p, { disabled, save }) {
+async function goals(root, ctx, p, { disabled, form }) {
   const c = card({ title: 'Goals', span: 12, info: 'A goal is reached when a visit sends a custom event, or views a page, matching it. * matches anything: /thank-you*, purchase_*.' });
   root.appendChild(c.root);
   let list = p.goals.map((g) => ({ ...g }));
   const tbody = el('tbody');
-  const sb = saveBar(() => save({ goals: list.map((g) => ({ id: g.id, name: g.name, type: g.type, match: g.match })) }, 'Goals saved'), disabled);
+  const edited = () => form.edit({ goals: list.map((g) => ({ id: g.id, name: g.name, type: g.type, match: g.match })) });
+  form.message = 'Goals saved';
   const draw = () => {
     tbody.replaceChildren();
     if (!list.length) tbody.appendChild(el('tr', {}, el('td', { colspan: 4, class: 'empty', text: 'No goals yet: add one below.' })));
     list.forEach((g, i) => {
       const del = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove ' + g.name, disabled: disabled || null }, icon('trash'));
-      del.addEventListener('click', () => { list.splice(i, 1); draw(); sb.dirty(); });
+      del.addEventListener('click', () => { list.splice(i, 1); draw(); edited(); });
       tbody.appendChild(el('tr', {}, el('td', {}, el('b', { text: g.name })), el('td', {}, el('span', { class: 'badge', text: g.type === 'event' ? 'Event' : 'Page' })),
         el('td', {}, el('code', { text: g.match })), el('td', { class: 'num' }, del)));
     });
@@ -241,17 +226,16 @@ async function goals(root, ctx, p, { disabled, save }) {
     list.push({ name: name.value.trim(), type: type.value, match: match.value.trim() });
     name.value = ''; match.value = '';
     draw();
-    sb.dirty();
+    edited();
   });
   loadSuggestions();
   c.body.append(el('table', { class: 'data' }, el('thead', {}, el('tr', {}, el('th', { text: 'Goal' }), el('th', { text: 'Type' }), el('th', { text: 'Matches' }), el('th'))), tbody),
-    el('div', { class: 'goal-add' }, field('Name', name), field('When a visit…', type), field('Event name or page path', match, 'Suggestions come from the last 90 days.'), add, suggest), sb.bar);
+    el('div', { class: 'goal-add' }, field('Name', name), field('When a visit…', type), field('Event name or page path', match, 'Suggestions come from the last 90 days.'), add, suggest), form.bar);
 }
 
 // ---- data collection ---------------------------------------------------------------------------------------------------
-function collection(root, ctx, p, { disabled, save }) {
-  const changes = { features: {} };
-  const sb = saveBar(() => save(changes, 'Data collection updated'), disabled);
+function collection(root, ctx, p, { disabled, form }) {
+  form.message = 'Data collection updated';
   const intro = card({ title: 'Data collection', span: 12 });
   intro.body.appendChild(el('p', { class: 'note', text: 'Switches apply to visitors’ browsers within minutes (the tracker refreshes its configuration). Turning a feature off stops new data; what was recorded stays.' }));
   root.appendChild(intro.root);
@@ -259,12 +243,12 @@ function collection(root, ctx, p, { disabled, save }) {
     const c = card({ title: g.group, span: 6 });
     for (const [key, label, help, opt] of g.items) {
       const row = el('div', { class: 'feature-row' });
-      const sw = toggle(p.features[key], (on) => { changes.features[key] = on; sb.dirty(); }, { disabled, id: 'f-' + key });
+      const sw = toggle(p.features[key], (on) => form.edit({ features: { [key]: on } }), { disabled, id: 'f-' + key });
       row.append(sw, el('label', { for: 'f-' + key, class: 'feature-text' }, el('b', { text: label }), el('span', { class: 'note', text: help })));
       if (opt) {
         const rate = el('input', { type: 'number', class: 'input tiny', min: 0, max: 100, step: 1, disabled: disabled || null,
           value: Math.round(((p.options[opt] || {}).sample_rate ?? 1) * 100), 'aria-label': label + ' sample rate (%)' });
-        rate.addEventListener('input', () => { changes[opt] = Object.assign({}, changes[opt] || {}, { sample_rate: Math.min(1, Math.max(0, Number(rate.value) / 100)) }); sb.dirty(); });
+        rate.addEventListener('input', () => form.edit({ [opt]: { sample_rate: Math.min(1, Math.max(0, Number(rate.value) / 100)) } }));
         const rateBox = el('span', { class: 'rate' }, rate, el('span', { class: 'note', text: '% of visits' }));
         hint(rateBox, 'Share of visits recorded (decided per visit)');
         row.appendChild(rateBox);
@@ -274,48 +258,43 @@ function collection(root, ctx, p, { disabled, save }) {
     root.appendChild(c.root);
   }
   const ex = card({ title: 'Pages not tracked', span: 12 });
-  const paths = tagInput(p.exclude_paths, { placeholder: '/admin/*, /preview/*', disabled, onChange: (v) => { changes.exclude_paths = v; sb.dirty(); } });
-  ex.body.append(field('Excluded paths', paths, 'Pages whose path matches (* for anything) send nothing.', { wide: true }), sb.bar);
+  const paths = tagInput(p.exclude_paths, { placeholder: '/admin/*, /preview/*', disabled, onChange: (v) => form.edit({ exclude_paths: v }) });
+  ex.body.append(field('Excluded paths', paths, 'Pages whose path matches (* for anything) send nothing.', { wide: true }), form.bar);
   root.appendChild(ex.root);
 }
 
 // ---- privacy ------------------------------------------------------------------------------------------------------------
-function privacy(root, ctx, p, { disabled, save }) {
-  const changes = { privacy: {} };
-  const sb = saveBar(() => save(changes, 'Privacy settings saved'), disabled);
+function privacy(root, ctx, p, { disabled, form }) {
+  form.message = 'Privacy settings saved';
   const c = card({ title: 'Privacy', span: 12, info: 'These apply to new data. To clean what is already stored, run jobs.py privacy-clean (docs/privacy.md).' });
   const ipMode = p.privacy.hash_ip ? 'hash' : p.privacy.truncate_ip ? 'truncate' : 'keep';
-  const ip = segmented([{ id: 'keep', label: 'Keep' }, { id: 'truncate', label: 'Truncate' }, { id: 'hash', label: 'Hash' }], ipMode, (v) => {
-    changes.privacy.truncate_ip = v === 'truncate';
-    changes.privacy.hash_ip = v === 'hash';
-    sb.dirty();
-  }, { label: 'IP addresses' });
+  const ip = segmented([{ id: 'keep', label: 'Keep' }, { id: 'truncate', label: 'Truncate' }, { id: 'hash', label: 'Hash' }], ipMode,
+    (v) => form.edit({ privacy: { truncate_ip: v === 'truncate', hash_ip: v === 'hash' } }), { label: 'IP addresses' });
   if (disabled) ip.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  const sw = (key, label, help) => el('div', { class: 'feature-row' }, toggle(p.privacy[key], (on) => { changes.privacy[key] = on; sb.dirty(); }, { disabled, id: 'p-' + key }),
+  const sw = (key, label, help) => el('div', { class: 'feature-row' }, toggle(p.privacy[key], (on) => form.edit({ privacy: { [key]: on } }), { disabled, id: 'p-' + key }),
     el('label', { for: 'p-' + key, class: 'feature-text' }, el('b', { text: label }), el('span', { class: 'note', text: help })));
-  const redactPaths = tagInput(p.redact_paths, { placeholder: '/reset-password/*', disabled, onChange: (v) => { changes.redact_paths = v; sb.dirty(); } });
-  const redactParams = tagInput(p.redact_params, { disabled, onChange: (v) => { changes.redact_params = v; sb.dirty(); } });
+  const redactPaths = tagInput(p.redact_paths, { placeholder: '/reset-password/*', disabled, onChange: (v) => form.edit({ redact_paths: v }) });
+  const redactParams = tagInput(p.redact_params, { disabled, onChange: (v) => form.edit({ redact_params: v }) });
   c.body.append(el('div', { class: 'form' },
     field('IP addresses', ip, 'Keep: full addresses (best geolocation and bot detection). Truncate: the last part dropped (/24, /48). Hash: a keyed hash (counts unique networks, reveals nothing).', { wide: true }),
     sw('honour_dnt', 'Honour Do Not Track', 'Browsers sending DNT: 1 are not recorded.'),
     sw('honour_gpc', 'Honour Global Privacy Control', 'Browsers sending Sec-GPC: 1 are not recorded.'),
     sw('drop_fingerprint', 'No device fingerprinting', 'Turns off every fingerprint feature.'),
     field('Paths with secrets', redactPaths, 'What * matches becomes “redacted” before leaving the browser (e.g. /reset-password/* or /invite/*/accept).', { wide: true }),
-    field('URL parameters never recorded', redactParams, 'Values of these parameters (glob, any case) are removed from every URL and referrer.', { wide: true })), sb.bar);
+    field('URL parameters never recorded', redactParams, 'Values of these parameters (glob, any case) are removed from every URL and referrer.', { wide: true })), form.bar);
   root.appendChild(c.root);
 }
 
 // ---- sharing ---------------------------------------------------------------------------------------------------------------
-function sharing(root, ctx, p, { disabled, save }) {
-  const changes = {};
-  const sb = saveBar(() => save(changes, 'Sharing updated'), disabled);
+function sharing(root, ctx, p, { disabled, form }) {
+  form.message = 'Sharing updated';
   const c = card({ title: 'Public statistics page', span: 12, info: 'A read-only page with a few charts, for anyone with the link. Rows of fewer than 3 visitors are never shown.' });
-  const pub = toggle(p.public, (on) => { changes.public = on; sb.dirty(); }, { disabled, label: 'Publish a statistics page for this property' });
+  const pub = toggle(p.public, (on) => form.edit({ public: on }), { disabled, label: 'Publish a statistics page for this property' });
   const metrics = el('div', { class: 'check-grid' });
   const chosen = new Set(p.public_metrics);
   for (const [k, label] of PUBLIC_METRICS) {
     const box = el('input', { type: 'checkbox', id: 'pm-' + k, checked: chosen.has(k) || null, disabled: disabled || null });
-    box.addEventListener('change', () => { if (box.checked) chosen.add(k); else chosen.delete(k); changes.public_metrics = [...chosen]; sb.dirty(); });
+    box.addEventListener('change', () => { if (box.checked) chosen.add(k); else chosen.delete(k); form.edit({ public_metrics: [...chosen] }); });
     metrics.appendChild(el('label', { class: 'check-row', for: 'pm-' + k }, box, el('span', { text: label })));
   }
   const base = collectorBase(ctx.me && ctx.me.public_url);
@@ -324,20 +303,20 @@ function sharing(root, ctx, p, { disabled, save }) {
   const tokenRow = el('div', { class: 'copy-field' });
   if (token) {
     const revoke = el('button', { type: 'button', class: 'btn small ghost danger', text: 'Remove the token', disabled: disabled || null });
-    revoke.addEventListener('click', () => save({ share_token: '' }, 'Anyone with the address can now open the page'));
+    revoke.addEventListener('click', () => form.save({ share_token: '' }, 'Anyone with the address can now open the page'));
     const regen = el('button', { type: 'button', class: 'btn small ghost', text: 'New token', disabled: disabled || null });
-    regen.addEventListener('click', () => save({ share_token: 'generate' }, 'New token: the old link stops working'));
+    regen.addEventListener('click', () => form.save({ share_token: 'generate' }, 'New token: the old link stops working'));
     tokenRow.append(el('code', { text: token.slice(0, 6) + '…' }), regen, revoke);
   } else {
     const gen = el('button', { type: 'button', class: 'btn small', text: 'Require a token', disabled: disabled || null });
-    gen.addEventListener('click', () => save({ share_token: 'generate' }, 'Token created: only the link with it opens the page'));
+    gen.addEventListener('click', () => form.save({ share_token: 'generate' }, 'Token created: only the link with it opens the page'));
     tokenRow.append(el('span', { class: 'note', text: 'No token: anyone who knows the address can open the page.' }), gen);
   }
   const link = el('div', { class: 'copy-field' }, el('code', { class: 'wrap', text: url }), copyButton(url, 'Copy link'),
     p.public ? el('a', { class: 'btn small ghost', href: url, target: '_blank', rel: 'noopener' }, icon('external'), el('span', { text: 'Open' })) : null);
   c.body.append(el('div', { class: 'form' }, pub, field('Shown on the page', metrics, null, { wide: true }),
     field('Access token', tokenRow, 'With a token, the link carries it (?t=…); the page and its data refuse requests without it.', { wide: true }),
-    field('Link', link, p.public ? null : 'The page is off until published.', { wide: true })), sb.bar);
+    field('Link', link, p.public ? null : 'The page is off until published.', { wide: true })), form.bar);
   root.appendChild(c.root);
 }
 

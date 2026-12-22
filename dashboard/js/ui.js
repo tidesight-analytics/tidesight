@@ -129,12 +129,12 @@ export function dialog({ title, body, actions = [], width = 560, className = '',
 }
 
 // Ask before something destructive; `confirmText` must be typed when given.
-export function confirm({ title, message, confirmLabel = 'Confirm', danger = false, confirmText, extra } = {}) {
+export function confirm({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', danger = false, confirmText, extra } = {}) {
   return new Promise((resolve) => {
     let done = false;
     const input = confirmText ? el('input', { class: 'input wide mono', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Type ' + confirmText + ' to confirm' }) : null;
     const ok = el('button', { type: 'button', class: 'btn ' + (danger ? 'danger' : 'primary'), text: confirmLabel, disabled: confirmText ? true : null });
-    const cancel = el('button', { type: 'button', class: 'btn', text: 'Cancel' });
+    const cancel = el('button', { type: 'button', class: 'btn', text: cancelLabel });
     const body = el('div', { class: 'stack' }, typeof message === 'string' ? el('p', { text: message }) : message, extra || null,
       input ? el('label', { class: 'field' }, el('span', {}, 'Type ', el('code', { text: confirmText }), ' to confirm'), input) : null);
     const d = dialog({ title, body, actions: [cancel, ok], width: 480, onClose: () => { if (!done) resolve(false); } });

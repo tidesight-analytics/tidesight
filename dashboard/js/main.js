@@ -4,11 +4,12 @@ import { api, ApiError, events, PUBLIC, send } from './api.js';
 import { openDatePicker, periodLabel } from './datepicker.js';
 import { el, hint, icon, s, tip } from './dom.js';
 import { clearReports, openExportDialog } from './export.js';
+import { forgetEdits, unsaved } from './form.js';
 import { filterChips, loadSegments, openFilterBuilder, segmentButton, trafficButton } from './filters.js';
 import * as fmt from './fmt.js';
 import { openPalette, openShortcuts, registerShortcuts } from './palette.js';
 import { context, go, hrefFor, onReplace, shiftRange, state, storage } from './state.js';
-import { closeDialogs, closePopover, dialog, menu, popover, toast } from './ui.js';
+import { closeDialogs, closePopover, confirm, dialog, menu, popover, toast } from './ui.js';
 
 export const VIEWS = [
   { id: 'property', title: 'Property settings', nav: 'Settings', icon: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H3a2 2 0 110-4h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V3a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H21a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z', bar: 'none',
@@ -190,6 +191,7 @@ function changePassword() {
 }
 
 async function signOut() {
+  if (!await mayLeave()) return;
   try { await send('POST', 'logout'); } catch (e) { /* signed out anyway */ }
   location.reload();
 }
@@ -317,14 +319,36 @@ function setTheme(next) {
 export function toggleTheme() {
   const current = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   setTheme(current === 'dark' ? 'light' : 'dark');
-  render();
+  if (!unsaved(true)) render(); // its charts take the new colours; a form being edited stays as it is
 }
 
 // ---- render -------------------------------------------------------------------------------------------------------
+let shownHash = ''; // the address of the page shown
+let asking = false;
+
+// Whether the page may be left: it asks when that would lose edits (form.js), and drops them if so.
+async function mayLeave() {
+  if (!unsaved()) return true;
+  const leave = await confirm({ title: 'Leave without saving?', message: 'The changes you made on this page are not saved.',
+    confirmLabel: 'Leave without saving', cancelLabel: 'Keep editing', danger: true });
+  if (leave) forgetEdits();
+  return leave;
+}
+// The address changed: a link, Back, or typed. Staying puts the page's own address back.
+async function navigated() {
+  if (asking || (unsaved() && location.hash === shownHash)) return; // the answer applies to the address as it is then
+  asking = true;
+  const leave = await mayLeave();
+  asking = false;
+  if (leave) render(); else if (location.hash !== shownHash) history.pushState(null, '', shownHash);
+}
+
 let renderToken = 0;
 export async function render() {
   if (shell() !== 'ready') return;
   const token = ++renderToken;
+  shownHash = location.hash;
+  forgetEdits(); // of the page that goes
   tip.hide();
   closePopover();
   closeDialogs();
@@ -397,7 +421,7 @@ function setShell(name) {
   document.body.classList.toggle('signed-out', signIn);
   document.getElementById('login').hidden = !signIn;
   document.getElementById('shell').hidden = signIn;
-  if (name !== 'ready') { tip.hide(); closePopover(); closeDialogs(); }
+  if (name !== 'ready') { tip.hide(); closePopover(); closeDialogs(); forgetEdits(); }
 }
 
 function showUnreachable(err) {
@@ -649,7 +673,8 @@ async function boot() {
     el('a', { href: 'https://github.com/sapics/ip-location-db', rel: 'noopener', text: 'ip-location-db' }),
     document.createTextNode(', where their data is used.'));
   onReplace(render);
-  window.addEventListener('hashchange', render);
+  window.addEventListener('hashchange', navigated);
+  window.addEventListener('beforeunload', (e) => { if (unsaved(true)) e.preventDefault(); });
   if (!PUBLIC) {
     registerShortcuts({ render, offered, viewForSite, toggleTheme,
       shift: (dir) => { const ctx = context(); const meta = VIEWS.find((v) => v.id === ctx.view) || {}; if (!meta.bar) shift(ctx, dir); } });

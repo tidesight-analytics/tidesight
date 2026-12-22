@@ -22,7 +22,7 @@ const ENGINES = {
 const link = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', text });
 const step = (title, ...body) => el('li', {}, el('b', { text: title }), ...body.map((b) => (typeof b === 'string' ? el('p', { text: b }) : b)));
 
-export async function searchEngines(root, ctx, p, { disabled, save }) {
+export async function searchEngines(root, ctx, p, { disabled, form }) {
   const admin = ctx.me && ctx.me.admin;
   let info = null;
   if (admin) {
@@ -39,7 +39,7 @@ export async function searchEngines(root, ctx, p, { disabled, save }) {
   for (const engine of ['google', 'bing']) {
     const c = card({ title: ENGINES[engine].title, span: 6, className: 'engine-card' });
     root.appendChild(c.root);
-    drawEngine(c.body, ctx, p, engine, info, { disabled, save, admin });
+    drawEngine(c.body, ctx, p, engine, info, { disabled, form, admin });
   }
 }
 
@@ -73,6 +73,7 @@ function drawEngine(box, ctx, p, engine, info, opts) {
     try {
       Object.assign(info, await send('DELETE', 'search_engines', {}, { engine }));
       toast(meta.title + ' disconnected', { kind: 'success' });
+      opts.form.edit({ [meta.setting]: undefined }); // a site picked and not saved goes with the account
       drawEngine(box, ctx, p, engine, info, opts);
     } catch (e) { toast(e.message, { kind: 'error', timeout: 6000 }); }
   });
@@ -153,7 +154,7 @@ function connectSteps(engine, onConnected, admin) {
 }
 
 // The engine's sites this account sees, the one this property reads preselected (else the best match).
-function sitePicker(ctx, p, engine, target, { disabled, save }) {
+function sitePicker(ctx, p, engine, target, { disabled, form }) {
   const meta = ENGINES[engine];
   const select = el('select', { class: 'input wide', disabled: true, 'aria-label': meta.product });
   const refresh = el('button', { type: 'button', class: 'btn small ghost' }, icon('undo'), el('span', { text: 'Refresh the list' }));
@@ -174,7 +175,8 @@ function sitePicker(ctx, p, engine, target, { disabled, save }) {
       note.textContent = e.message;
       return;
     }
-    const best = target || guess(p, sites, engine);
+    const picked = form.staged(meta.setting); // chosen here, not saved yet
+    const best = picked !== undefined ? picked : target || guess(p, sites, engine);
     select.replaceChildren(el('option', { value: '', text: 'None (no import)' }),
       ...sites.map((s) => el('option', { value: s.url, text: s.url + (s.permission === 'not verified' ? ' (not verified)' : ''), selected: s.url === best || null })));
     if (target && !sites.some((s) => s.url === target)) {
@@ -183,12 +185,12 @@ function sitePicker(ctx, p, engine, target, { disabled, save }) {
     select.disabled = disabled || !p.managed;
     keep.disabled = select.disabled || select.value === target;
     if (!p.managed) return;
-    note.textContent = sites.length ? (best && best !== target ? 'Suggested from the property’s domains: check it and save.' : '')
+    note.textContent = sites.length ? (picked === undefined && best && best !== target ? 'Suggested from the property’s domains: check it and save.' : '')
       : engine === 'google' ? 'This account sees no Search Console property yet: add it as a user (step above), then refresh.'
         : 'This account has no site yet: add one in Bing Webmaster Tools, then refresh.';
   };
-  select.addEventListener('change', () => { keep.disabled = select.value === target; });
-  keep.addEventListener('click', () => save({ [meta.setting]: select.value }, select.value ? meta.title.split(' ')[0] + ': the first import starts within a few minutes' : 'Import stopped'));
+  select.addEventListener('change', () => { keep.disabled = select.value === target; form.edit({ [meta.setting]: select.value === target ? undefined : select.value }); });
+  keep.addEventListener('click', () => form.save({ [meta.setting]: select.value }, select.value ? meta.title.split(' ')[0] + ': the first import starts within a few minutes' : 'Import stopped'));
   refresh.addEventListener('click', load);
   load();
   return wrap;
