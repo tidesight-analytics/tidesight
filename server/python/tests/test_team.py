@@ -99,6 +99,35 @@ def test_admins_invite_people_who_choose_their_password(team):
     assert api(app, "DELETE", "user", owner, query="name=nobody").code == 404
 
 
+def test_a_link_still_works_when_the_password_could_not_be_saved(team, monkeypatch):
+    app, data_dir, path, owner = team
+    invited = api(app, "POST", "users", owner, {"name": "alice", "role": "viewer"}).json()
+    token, before = invited["token"], WebDB(data_dir).links()["alice"]
+
+    def fail(data_dir, change):
+        raise TimeoutError("users.json is locked by another process")
+
+    with monkeypatch.context() as m:
+        m.setattr(users, "update", fail)
+        answer = link_call(app, {"token": token, "password": "alice password"})
+    assert answer.code == 503 and "could not be saved" in answer.json()["error"]
+    assert WebDB(data_dir).links()["alice"] == before
+    assert link_call(app, {"token": token, "password": "alice password"}).code == 200
+    assert link_call(app, {"token": token, "password": "another password"}).code == 401  # and once only, still
+
+    # A newer link made meanwhile stays the only one.
+    api(app, "POST", "users", owner, {"name": "bob", "role": "viewer"})
+    first = api(app, "POST", "user_link", owner, {"name": "bob"}).json()["token"]
+    spent = WebDB(data_dir).link(first, use=True)
+    second = api(app, "POST", "user_link", owner, {"name": "bob"}).json()["token"]
+    WebDB(data_dir).restore_link(first, spent)
+    assert WebDB(data_dir).link(first) is None and WebDB(data_dir).link(second)["user"] == "bob"
+
+    # A person removed meanwhile is gone, which is another answer.
+    users.update(data_dir, lambda table: table.pop("bob"))
+    assert link_call(app, {"token": second, "password": "bobs password"}).code == 410
+
+
 def test_an_invitation_can_be_renewed_and_the_old_link_dies(team):
     app, data_dir, path, owner = team
     first = api(app, "POST", "users", owner, {"name": "bob", "role": "admin"}).json()["token"]

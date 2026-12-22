@@ -382,9 +382,9 @@ class App:
             return None, "Use a password of at least %d characters." % users.MIN_PASSWORD
         return password, None
 
-    def _set_password(self, cfg: Config, name: str, encoded: str) -> Optional[Config]:
-        """Store a new password hash for a user of users.json and end their sessions; the reloaded configuration,
-        or None when the user is gone (or could not be saved)."""
+    def _set_password(self, cfg: Config, name: str, encoded: str) -> Tuple[Optional[Config], str]:
+        """Store a new password hash for a user of users.json and end their sessions: (the reloaded configuration,
+        "saved"), or (None, "gone") when the user was removed, or (None, "failed") when it could not be saved."""
         from . import users
         from .webdb import WebDB
 
@@ -396,15 +396,15 @@ class App:
 
         try:
             if not users.update(cfg.data_dir, put):
-                return None
+                return None, "gone"
         except (users.UsersError, TimeoutError, OSError) as exc:
             log.error("could not save a password: %s", exc)
-            return None
+            return None, "failed"
         web = WebDB(cfg.data_dir)
         web.delete_user_sessions(name)  # a new password ends every session (others sign in again)
         web.delete_links(name)  # and every password link made before it
         fresh = self.holder.reload()
-        return fresh if fresh.dashboard["users"].get(name) == encoded else None
+        return (fresh, "saved") if fresh.dashboard["users"].get(name) == encoded else (None, "failed")
 
     def password_link(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
         """A one-time link (an invitation, or a password reset): {token} says whose it is; {token, password} sets
@@ -440,11 +440,18 @@ class App:
         if problem:
             return _json(start_response, "400 Bad Request", {"error": problem})
         encoded = hash_password(password)
-        if web.link(token, use=True) is None:  # spent by a request a moment ago
+        spent = web.link(token, use=True)  # before the password is saved: two requests cannot both use it
+        if spent is None:  # spent by a request a moment ago
             return _json(start_response, "401 Unauthorized", gone)
-        fresh = self._set_password(cfg, name, encoded)
-        if fresh is None:
+        fresh, outcome = self._set_password(cfg, name, encoded)
+        if fresh is None and outcome == "gone":
             return _json(start_response, "410 Gone", {"error": "This user does not exist any more."})
+        if fresh is None:
+            try:
+                web.restore_link(token, spent)  # nothing was saved: the link still works
+            except Exception:
+                log.exception("a password link could not be given back")
+            return _json(start_response, "503 Service Unavailable", {"error": "The password could not be saved: try again."})
         return self._signed_in(fresh, environ, start_response, name, body.get("remember") is not False)
 
     def change_password(self, cfg: Config, environ: Dict[str, Any], start_response: StartResponse,
@@ -477,7 +484,7 @@ class App:
             return _json(start_response, "400 Bad Request", {"error": problem})
         session = WebDB(cfg.data_dir).session_user(_cookie(environ, COOKIE)) or {}
         remember = int(session.get("expires") or 0) - int(time.time() * 1000) > 86400000
-        fresh = self._set_password(cfg, user, hash_password(password))
+        fresh, _outcome = self._set_password(cfg, user, hash_password(password))
         if fresh is None:
             return _json(start_response, "503 Service Unavailable", {"error": "The password could not be saved: try again."})
         return self._signed_in(fresh, environ, start_response, user, remember)
