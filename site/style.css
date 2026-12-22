@@ -259,8 +259,3 @@ h2 em, h1 em { font-style: italic; color: var(--sea); }
   .step { padding: 22px; gap: 24px; }
   .foot-grid { grid-template-columns: 1fr 1fr; }
 }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .tides path, .tour-panels img { animation: none; }
-  .btn, .features article { transition: none; }
-}

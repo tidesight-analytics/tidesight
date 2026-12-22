@@ -17,4 +17,3 @@
 .demo-boot-note { margin: 26px auto 0; max-width: 440px; font-size: 13px; color: #8ea6bc; }
 .demo-boot.failed .demo-boot-bar i { background: #e07a5f; width: 100% !important; }
 .demo-boot.failed .demo-boot-step { color: #ffd6c9; }
-@media (prefers-reduced-motion: reduce) { .demo-boot-mark path { animation: none; } .demo-boot, .demo-boot-bar i { transition: none; } }

@@ -120,3 +120,21 @@ test('users: a change that cannot be shown yet leaves the list on screen', async
   await expect(page.locator('#view')).toContainText('late-guest');
   await api(page, 'DELETE', 'user?name=late-guest');
 });
+
+test('endless animations rest while nobody uses the page', async ({ page }) => {
+  await page.clock.install();
+  await open(page, '#/overview?site=demo');
+  const wave = () => page.locator('.brand-mark .wave').first().evaluate((n) => getComputedStyle(n).animationPlayState);
+  await page.mouse.move(200, 200);
+  expect(await wave()).toBe('running');
+  await page.clock.runFor(20000);
+  await page.mouse.move(220, 220);
+  await page.clock.runFor(20000);
+  expect(await wave()).toBe('running');
+  await page.clock.runFor(20000);
+  expect(await wave()).toBe('paused');
+  await page.mouse.move(240, 240);
+  expect(await wave()).toBe('running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await wave()).toBe('paused');
+});

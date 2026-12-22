@@ -646,7 +646,21 @@ function showUpdate() {
   }).catch(() => { /* no update information: nothing to say */ });
 }
 
+// The logo's wave and the live dots never end, and on a page left open all day the browser would draw them all day.
+// They rest when the window loses focus, and after 30 seconds without a hand on the mouse or the keyboard.
+function restWhenIdle() {
+  const page = document.documentElement;
+  let used = 0, timer = 0;
+  const rest = () => { clearTimeout(timer); timer = 0; page.classList.add('idle'); };
+  const look = () => { const left = used + 30000 - Date.now(); if (left > 0) timer = setTimeout(look, left); else rest(); };
+  const wake = () => { used = Date.now(); if (!timer) { page.classList.remove('idle'); look(); } };
+  for (const event of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focus']) window.addEventListener(event, wake, { passive: true, capture: true });
+  window.addEventListener('blur', rest);
+  wake();
+}
+
 async function boot() {
+  restWhenIdle();
   setShell('starting');
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
