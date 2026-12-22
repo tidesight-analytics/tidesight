@@ -23,7 +23,7 @@ Traffic ebbs and flows like a tide; *sight* is the insight you get from watching
 
 Tidesight is web analytics you host yourself, for any number of websites. A small tracker sends every pageview, event, click, scroll, Web Vital and error to a collector that stores them **raw**, on your server. Jobs then derive sessions, places, devices, channels, bots and identities, and a dashboard as complete as the big tools shows it all: comparisons, filters, segments, goals, funnels, retention, heatmaps, session replays and visitor timelines.
 
-- **Collect** with a small JavaScript tracker (`ts.js`, about 8 KB gzip) and plugins loaded only where they are switched on.
+- **Collect** with a small JavaScript tracker (`ts.js`, about 9 KB gzip) and plugins loaded only where they are switched on.
 - **Ingest** with a collector that needs nothing installed and appends every hit, raw, to SQLite. It runs on cheap shared hosting, in Python (FastCGI or CGI, cron, no daemons) or in PHP, inside WordPress, or in a container.
 - **Analyse** with re-runnable jobs, and a dashboard on top of a small JSON API that your scripts can use too.
 
@@ -50,7 +50,8 @@ Or do it yourself:
 | **A WordPress website** | Upload [tidesight-wordpress.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip) in Plugins → Add New → Upload Plugin, and activate it. No tag to paste, no account to create: the statistics are in wp-admin ([more](docs/wordpress.md)). |
 | **A host with PHP** (nearly every one) | Unpack [tidesight-php.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip) in the folder of a subdomain such as `stats.example.com`, and open it ([more](docs/install-php.md)). |
 | **A shared host with Python and SSH** | `curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz \| tar xz && python3 app/install.py` in the subdomain's folder ([more](INSTALL.md#c-a-shared-host-with-python)). |
-| **A server of your own** | `docker run -d -p 127.0.0.1:8080:8080 -v tidesight:/data -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight`, or `python3 app/serve.py` without Docker ([more](docs/deploy-server.md)). |
+| **A server of your own** | `docker run -d --name tidesight -p 127.0.0.1:8080:8080 -v tidesight:/data -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight`, then `docker logs tidesight` for the link that creates your account. Without Docker: one Python program ([more](INSTALL.md#d-a-server-of-your-own)). |
+| **A website where nothing can be installed** (GitHub Pages, Netlify, Shopify…) | Tidesight on any host with PHP, or a server of yours; only the tag goes on the website. |
 
 Each is the whole of Tidesight, for any number of websites. [**INSTALL.md**](INSTALL.md) has every step.
 
@@ -64,7 +65,7 @@ python tools/demo.py --out demo-data
 python server/python/devserver.py --config demo-data/tidesight.toml --no-auth --port 8790
 ```
 
-Then open <http://127.0.0.1:8790/dashboard/>. The demo sends 60 days of visits to the three made-up websites through the real collector and enrichment jobs (pages, campaigns, purchases, forms, errors, recordings, a few bots), which takes about a minute. `--no-auth` skips signing in; use it only on your computer.
+Then open <http://127.0.0.1:8790/dashboard/>. The demo sends 60 days of visits to the three made-up websites through the real collector and enrichment jobs (pages, campaigns, purchases, forms, errors, recordings, a few bots), which takes a minute or two. `--no-auth` skips signing in; use it only on your computer. (On Windows, `py` instead of `python`.) To count a page of your own, without the demo: `python serve.py`, then the link it prints.
 
 <img alt="The three demo properties in the dashboard: a surf shop, a magazine and a web app, each receiving data" src="docs/images/properties.png">
 
@@ -102,7 +103,7 @@ Every command, the page markup (error pages, masking, elements to leave out), si
 
 ### 5. Watch the tide come in
 
-Visitors appear on the Realtime page within seconds; reports fill in as the cron job runs, every couple of minutes.
+Visitors appear on the Realtime page within seconds; reports follow within a couple of minutes.
 
 <img alt="Realtime: visitors in the last five minutes, pageviews per minute, active pages and referrers" src="docs/images/realtime.png">
 

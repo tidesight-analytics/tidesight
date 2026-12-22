@@ -15,7 +15,8 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.
 | WordPress | [A. The plugin](#a-wordpress) | A zip to upload in wp-admin |
 | Any host with PHP (cPanel, Plesk, hPanel, FTP…) | [B. The PHP edition](#b-a-host-with-php) | A zip to unpack in a folder |
 | A shared host with SSH, Python 3.9+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Three commands |
-| A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command |
+| A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command, and HTTPS in front |
+| Where nothing can be installed (GitHub Pages, Netlify, Vercel, Shopify, Wix…) | B on any host with PHP, or D | Then only the tag goes on the website |
 | Only a look, on one's computer | [E. The demo](#e-a-look-first) | Three commands |
 
 All of them are the whole of Tidesight, with the same dashboard. When two fit, take the first. Tidesight counts any number of websites, wherever they are hosted: it needs one home, not one per website.
@@ -26,7 +27,15 @@ It should answer over HTTPS, on a subdomain of the website such as `stats.exampl
 
 - **Ask before** you change DNS, create a subdomain, upload to a server or edit a website that is online, unless you were told to go ahead. Never print or store passwords; the setup link of steps B, C and D is for its owner: give it to them, and do not open it yourself.
 - **Never overwrite** a folder that already serves something. Tidesight goes in an empty folder or subdomain of its own (A: in WordPress's plugins).
-- **You are done when** `<Tidesight's address>/health` answers `{"status": "ok", …}`, the website's pages carry the tag, and a visit made in a browser appears in the dashboard (or in `GET /dashboard/api/realtime`). Say which of these you checked.
+- **The first account is the owner's.** Give them the setup link (C, D), or for B the address `https://stats.example.com/dashboard/#setup=CODE`, with the code of `setup-code.txt`; they choose the password.
+- **The website is added in the dashboard**, which they are signed in to: ask them for what **Properties → Add property** shows under "Or have your AI agent add it". With C and D you can do it yourself, before there is any account:
+  ```sh
+  cd app/server/python
+  python3 -m tidesight.jobs --config …/tidesight.toml property add example.com www.example.com     # prints the tag
+  python3 -m tidesight.jobs --config …/tidesight.toml property list                                 # last_hit, and what was refused
+  docker exec -w /app/server/python tidesight python -m tidesight.jobs --config /data/tidesight.toml property list
+  ```
+- **You are done when** `<Tidesight's address>/health` answers `{"status": "ok", …}`, the website's pages carry the tag, and a visit has arrived: the dialog turned green, or `property list` gives a `last_hit`. In WordPress: `wp tidesight status` succeeds, and a signed-out visit shows in Tidesight → Realtime. Reports leave out a headless browser's visit, as a bot's; Realtime shows it. Say which of these you checked.
 - Everything the dashboard shows and changes is also a [JSON API](docs/api.md).
 
 ## A. WordPress
@@ -46,7 +55,7 @@ PHP 7.4 or later with SQLite, as nearly every host has.
    ```sh
    cd ~/stats.example.com && curl -LO https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip && unzip -q tidesight-php.zip && rm tidesight-php.zip
    ```
-3. Open the address. It asks for a setup code, which is in the file `setup-code.txt` of the folder `data-…` that has just appeared there, then for a name and a password.
+3. Open the address. It asks for a setup code, which is in the file `setup-code.txt` of the folder `data-…` that has just appeared there (`cat data-*/setup-code.txt`), then for a name and a password.
 4. [Put the tag on the website](#put-the-tag-on-the-website).
 
 No database, no cron job. nginx, updates and details: [`docs/install-php.md`](docs/install-php.md).
@@ -60,7 +69,7 @@ No database, no cron job. nginx, updates and details: [`docs/install-php.md`](do
    curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
    python3 app/install.py
    ```
-   It asks for the address and for leave to add cron lines. Asking nothing: `python3 app/install.py --url https://stats.example.com --cron --yes`. It exits with 0 once the website answers; run it again at any time, it changes nothing that is there.
+   It asks for the address and for leave to add cron lines. Asking nothing: `python3 app/install.py --url https://stats.example.com --cron --yes`. It exits with 0 when all is in place, and with 3 when only the cron lines are left to add in the host's panel; run it again at any time, it changes nothing that is there.
 3. Open the link it prints, and create the first account.
 4. [Put the tag on the website](#put-the-tag-on-the-website).
 
@@ -71,7 +80,7 @@ Each step by hand, and troubleshooting: [`docs/deploy-dreamhost.md`](docs/deploy
 ```sh
 docker run -d --name tidesight --restart unless-stopped -p 127.0.0.1:8080:8080 -v tidesight:/data \
   -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight
-docker logs tidesight          # the link that creates the first account
+sleep 5; docker logs tidesight          # the link that creates the first account
 ```
 
 or, with Python 3.9+ and without Docker:
@@ -80,6 +89,8 @@ or, with Python 3.9+ and without Docker:
 curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
 python3 app/serve.py --data ~/tidesight-data --url https://stats.example.com
 ```
+
+It prints the link that creates the first account.
 
 Then pass the subdomain to port 8080 in the HTTPS server you have; [`docs/deploy-server.md`](docs/deploy-server.md) has the lines for Caddy, nginx and Cloudflare, a Compose file and a systemd service. Then [put the tag on the website](#put-the-tag-on-the-website).
 
@@ -93,7 +104,9 @@ python tools/demo.py --out demo-data
 python server/python/devserver.py --config demo-data/tidesight.toml --no-auth --port 8790
 ```
 
-Then <http://127.0.0.1:8790/dashboard/>.
+Then <http://127.0.0.1:8790/dashboard/>. (Windows: `py` instead of `python`.)
+
+With pages of your own, before you put it online: `python serve.py`, the link it prints, then **Add property** with `localhost:3000` or wherever your pages are.
 
 ## Put the tag on the website
 

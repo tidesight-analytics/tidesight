@@ -8,7 +8,7 @@ The plugin is all of Tidesight, installed as any other plugin: the tracker, the 
 2. In WordPress: **Plugins → Add New → Upload Plugin**, choose the zip, **Install Now**, **Activate**.
 3. Open **Tidesight** in the menu. Visits appear within seconds.
 
-There is no code to paste and nothing to configure. If the host's PHP lacks something, WordPress says what when you click Activate, and nothing is left half installed. Visits of administrators and editors do not count: open the website in a private window to see one arrive.
+There is no code to paste and nothing to configure. If the host's PHP lacks something, WordPress says what when you click Activate, and nothing is left half installed. Visits of administrators and editors do not count: open the website in a private window to see one arrive. For countries and cities, allow the download of the location databases in **Tidesight → Settings** (about 180 MB on the disk).
 
 New versions appear on WordPress's **Updates** page, as for every plugin.
 
@@ -21,7 +21,7 @@ New versions appear on WordPress's **Updates** page, as for every plugin.
 | The toolbar, on the website | The current page's views, readers and reading time |
 | Lists of posts and pages | A **Views** column that sorts |
 | Next to a post's editor | The post's statistics |
-| By email | A report every Monday or on the first of the month, and a message when visits stop arriving |
+| By email | A report every Monday or on the first of the month, once you choose one in the settings, and a message when visits stop arriving |
 | On the website | The block **Popular posts**, `[tidesight_popular count="5" type="post" views="yes"]` and `[tidesight_views]` |
 | Command line | `wp tidesight stats page --days=7`, `wp tidesight status`, `wp tidesight work` |
 | AI assistants and automations | WordPress's Abilities API: `tidesight/get-overview`, `get-breakdown`, `get-realtime`, `get-goals` (reading only) |

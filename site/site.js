@@ -46,7 +46,7 @@
   try { cached = JSON.parse(localStorage.getItem(KEY)); } catch (e) { /* none */ }
   if (cached && typeof cached.n === 'number') show(cached.n);
   if (cached && Date.now() - cached.at < 3600000) return;
-  fetch('https://api.github.com/repos/mayerwin/Tidesight', { headers: { Accept: 'application/vnd.github+json' } })
+  fetch('https://api.github.com/repos/tidesight-analytics/tidesight', { headers: { Accept: 'application/vnd.github+json' } })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (repo) {
       if (!repo || typeof repo.stargazers_count !== 'number') return;

@@ -31,7 +31,7 @@ services:
 volumes: {tidesight: {}, caddy: {}}
 ```
 
-Everything Tidesight keeps is in the volume `/data`: the databases, `tidesight.toml`, 14 nightly backups. To update: `docker compose pull && docker compose up -d` (or `docker pull`, then the same `docker run`).
+Everything Tidesight keeps is in the volume `/data`: the databases, `tidesight.toml`, 14 nightly backups. To update: `docker compose pull && docker compose up -d`; without Compose, `docker pull ghcr.io/tidesight-analytics/tidesight && docker rm -f tidesight`, then the same `docker run` (the data stay in the volume).
 
 ## Without Docker
 
@@ -100,3 +100,5 @@ The jobs run by themselves. To run one by hand, or to see how things are:
 cd app/server/python && python3 -m tidesight.jobs --config ~/tidesight-data/tidesight.toml status
 docker exec -w /app/server/python tidesight python -m tidesight.jobs --config /data/tidesight.toml status
 ```
+
+`setup-link` instead of `status` prints the link that creates the first account, `property add example.com` adds a website and prints its tag, and `property list` says what arrives.
