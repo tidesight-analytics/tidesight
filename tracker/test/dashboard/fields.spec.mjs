@@ -51,3 +51,11 @@ test('a link with filters in the form of the API opens the filtered report', asy
   await open(page, '#/devices?site=demo&filters=' + filters);
   await expect(page.locator('#filters')).toContainText('Device is Mobile');
 });
+
+test('today is compared up to the same time, and its hours to come are not drawn as zero', async ({ page }) => {
+  await open(page, '#/overview?site=demo&period=today');
+  await expect(page.locator('.overview-main')).toContainText(/vs yesterday up to \d\d:\d\d/);
+  const until = (await page.locator('.overview-main .note').first().textContent()).match(/(\d\d):\d\d/)[1];
+  await page.locator('.overview-main').getByRole('button', { name: /table/i }).click();
+  await expect(page.locator('.overview-main tbody tr')).toHaveCount(Number(until) + 1);
+});

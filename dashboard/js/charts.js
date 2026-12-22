@@ -94,9 +94,8 @@ export function lineChart(container, { labels, series, format = fmt.num, height 
         }
       }
       svgEl.appendChild(s('path', { class: 'series' + (sr.dashed ? ' dashed' : ''), d, stroke: color }));
-      if (n === 1 && sr.values[0] !== null && sr.values[0] !== undefined) {
-        svgEl.appendChild(s('circle', { cx: x(0), cy: y(sr.values[0]), r: 4, fill: color }));
-      }
+      const drawn = sr.values.flatMap((v, i) => (v === null || v === undefined ? [] : [i]));
+      if (drawn.length === 1) svgEl.appendChild(s('circle', { cx: x(drawn[0]), cy: y(sr.values[drawn[0]]), r: 4, fill: color })); // no line through one point
     }
     // Annotations: small flags under the axis; the dashed rule shows on hover.
     for (const a of annotations) {
@@ -217,14 +216,15 @@ export function columnChart(container, { labels, values, format = fmt.num, heigh
 }
 
 // ---- sparkline ---------------------------------------------------------------------------------
+// A value of null: nothing yet, such as the hours to come.
 export function sparkline(values, { width = 120, height = 28, color = '--s1', compare = null } = {}) {
   const svgEl = s('svg', { viewBox: `0 0 ${width} ${height}`, width, height, 'aria-hidden': 'true', class: 'spark' });
-  const vals = values.map((v) => v || 0);
+  const vals = values.map((v) => (v === null ? null : v || 0));
   const cmp = compare ? compare.map((v) => v || 0) : null;
   const max = Math.max(1e-9, ...vals, ...(cmp || []));
   const n = vals.length;
   if (n < 2) return svgEl;
-  const line = (arr) => 'M' + arr.map((v, i) => [(i / (n - 1)) * (width - 4) + 2, height - 3 - (v / max) * (height - 6)])
+  const line = (arr) => 'M' + arr.map((v, i) => (v === null ? null : [(i / (n - 1)) * (width - 4) + 2, height - 3 - (v / max) * (height - 6)])).filter(Boolean)
     .map((p) => p.map((c) => c.toFixed(1)).join(',')).join('L');
   if (cmp && cmp.length === n) svgEl.appendChild(s('path', { d: line(cmp), fill: 'none', stroke: cssVar('--other'), 'stroke-width': 1.2, 'stroke-dasharray': '3 2' }));
   svgEl.appendChild(s('path', { d: line(vals), fill: 'none', stroke: cssVar(color), 'stroke-width': 1.5, 'stroke-linejoin': 'round' }));

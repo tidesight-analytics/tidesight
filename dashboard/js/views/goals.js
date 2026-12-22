@@ -8,7 +8,7 @@ import * as fmt from '../fmt.js';
 import { refreshSites } from '../main.js';
 import { hrefFor, state } from '../state.js';
 import { segmented } from '../ui.js';
-import { bucketFormat } from '../widgets.js';
+import { bucketFormat, toCome } from '../widgets.js';
 import { reportPage } from './report-page.js';
 
 export async function render(root, ctx) {
@@ -68,7 +68,7 @@ export async function render(root, ctx) {
   const f = bucketFormat(res.interval);
   const draw = () => {
     const m = metric(which);
-    const series = [{ name: fmt.range(ctx.from, ctx.to), values: res.series.map((p) => p[which]), color: '--s3', area: true, labels: res.series.map((p) => f.long(p.t)) }];
+    const series = [{ name: fmt.range(ctx.from, ctx.to), values: res.series.map((p) => (toCome(res, p.t) ? null : p[which])), color: '--s3', area: true, labels: res.series.map((p) => f.long(p.t)) }];
     if (res.compare && res.compare.series) {
       series.push({ name: fmt.range(res.compare.from, res.compare.to), dashed: true, color: 'prev',
         values: res.series.map((_, i) => (res.compare.series[i] || {})[which] ?? null), labels: res.series.map((_, i) => (res.compare.series[i] ? f.long(res.compare.series[i].t) : '')) });

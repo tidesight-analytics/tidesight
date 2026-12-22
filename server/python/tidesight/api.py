@@ -207,6 +207,10 @@ class Api:
             if any(("page" if d == "path_prefix" else d) not in allowed for d in asked):
                 raise ApiError(403, "this filter is not public")
         q = Query(self.cfg, params, params.get("site", ""), public)
+        if q.clock():  # today: its figures stop where the analysis did
+            at = self._enriched_at()
+            if at and at < q.now and local_day(at, q.tz) == q.today:
+                q.now = at
         if public:
             allowed = public_dims(q.site)
             # A public page must not single anyone out: only its own dimensions, exact values, one at a time.
@@ -255,16 +259,7 @@ class Api:
     def _freshness(self) -> Dict[str, Any]:
         """When enrichment last ran and when the last hit arrived: the dashboard says how fresh its data is, and
         `derived` (states.py) that the reports are being computed again."""
-        out: Dict[str, Any] = {"enriched_at": None, "last_hit": None, "derived": states.derived(self.cfg)}
-        conn = self._conn("derived.db")
-        if conn is not None:
-            try:
-                row = conn.execute("SELECT updated_at FROM job_state WHERE job = 'enrich'").fetchone()
-                out["enriched_at"] = row[0] if row else None
-            except sqlite3.Error:
-                pass
-            finally:
-                conn.close()
+        out: Dict[str, Any] = {"enriched_at": self._enriched_at(), "last_hit": None, "derived": states.derived(self.cfg)}
         ev = self._conn("events.db")
         if ev is not None:
             try:
@@ -274,6 +269,19 @@ class Api:
             finally:
                 ev.close()
         return out
+
+    def _enriched_at(self) -> Optional[int]:
+        """When the analysis last ran."""
+        conn = self._conn("derived.db")
+        if conn is None:
+            return None
+        try:
+            row = conn.execute("SELECT updated_at FROM job_state WHERE job = 'enrich'").fetchone()
+            return row[0] if row else None
+        except sqlite3.Error:
+            return None
+        finally:
+            conn.close()
 
     def ep_status(self, params: Dict[str, str], public: bool) -> Any:
         out: Dict[str, Any] = {"version": __version__, "storage_mode": self.cfg.server["storage_mode"], "files": {}}
@@ -338,10 +346,12 @@ class Api:
         prev_q = cq or q.previous()
         prev, cmp_series, _ = self._with_history(prev_q, prev, cmp_series, interval, goal)
         out["previous"] = prev
+        if q.clock():
+            out["until"] = q.clock()
         if info:
             out["imported"] = info
         if cq:
-            out["compare"] = {"from": cq.start, "to": cq.end, "totals": prev, "series": cmp_series}
+            out["compare"] = dict(cq.span(), totals=prev, series=cmp_series)
         if goal:
             out["goal"] = goal
         if public:
@@ -391,7 +401,7 @@ class Api:
                         o = found.get(r["value"])
                         r["cmp"] = {m: (o or {}).get(m) for m in result["metrics"]}
                     result["cmp_totals"] = other["totals"]
-                    result["compare"] = {"from": cq.start, "to": cq.end}
+                    result["compare"] = cq.span()
             else:
                 result = breakdown(conn, q, dim, dim2, sort=sort, desc=desc, limit=limit, offset=offset, search=search,
                                    values_in=values_in, goal=goal)
@@ -433,6 +443,8 @@ class Api:
         finally:
             conn.close()
         out["interval"] = interval
+        if q.clock():
+            out["until"] = q.clock()
         imp = self._history(q, None, dim, None)
         if imp is not None:
             if imp.active and out.get("metric") in ("visitors", "sessions", "pageviews") and interval != "hour":
@@ -518,8 +530,10 @@ class Api:
             conn.close()
         out: Dict[str, Any] = {"goals": rows, "sessions": base["sessions"], "interval": interval,
                                "selected": selected["id"] if selected else None, "series": trend}
+        if q.clock():
+            out["until"] = q.clock()
         if cq:
-            out["compare"] = {"from": cq.start, "to": cq.end, "sessions": base_cmp["sessions"], "series": trend_cmp}
+            out["compare"] = dict(cq.span(), sessions=base_cmp["sessions"], series=trend_cmp)
         return out
 
     @staticmethod

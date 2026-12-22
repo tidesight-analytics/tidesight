@@ -162,7 +162,7 @@ export async function trendChart(container, ctx, { metricKey = 'visitors', inter
       const res = await newest(container, ctx.api('breakdown_series', { dim, values: JSON.stringify(plotted.map((p) => p.value)), metric: metricKey, interval }, { compare: false }));
       const f = bucketFormat(res.interval);
       lineChart(container, { labels: res.keys, height, format: md.compact || md.format, labelFormat: f.short, titleFormat: f.long, upIsGood: md.up !== false,
-        series: res.series.map((sr, i) => ({ name: plotted[i] ? plotted[i].label : sr.value, values: sr.values, color: PLOT_COLORS[i] })) });
+        series: res.series.map((sr, i) => ({ name: plotted[i] ? plotted[i].label : sr.value, values: sr.values.map((v, k) => (toCome(res, res.keys[k]) ? null : v)), color: PLOT_COLORS[i] })) });
       return res;
     }
     const data = await newest(container, ctx.api('overview', { interval, goal: ctx.goal }));
@@ -183,11 +183,14 @@ export function seriesValue(p, key) {
   return p[key] === undefined ? null : p[key];
 }
 
+// Whether an hour of a report about today is still to come: its zero is not a figure.
+export const toCome = (res, hour) => !!res.until && res.interval === 'hour' && hour > +res.until.slice(0, 2);
+
 export function drawTrend(container, ctx, data, metricKey, { height = 260, onAnnotate } = {}) {
   const md = metric(metricKey);
   const f = bucketFormat(data.interval);
   const labels = data.series.map((p) => p.t);
-  const series = [{ name: fmt.range(ctx.from, ctx.to), values: data.series.map((p) => seriesValue(p, metricKey)), color: '--s1', area: true,
+  const series = [{ name: fmt.range(ctx.from, ctx.to), values: data.series.map((p) => (toCome(data, p.t) ? null : seriesValue(p, metricKey))), color: '--s1', area: true,
     labels: data.series.map(() => md.label) }];
   if (data.compare && data.compare.series) {
     const cs = data.compare.series;

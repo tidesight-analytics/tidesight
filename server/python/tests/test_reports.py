@@ -193,6 +193,35 @@ def test_a_page_drills_into_what_led_to_it_and_its_own_vitals(api):
     assert api.call("performance", dict(RANGE, filters=flt(("page", "is_not", ["/pricing"]))))["vitals"] == {}
 
 
+def test_today_is_compared_up_to_the_same_time(tmp_path, monkeypatch):
+    cfg = make_config(tmp_path)
+    tr = Traffic(cfg, monkeypatch)
+    day, noon = 86400000, T0 + 86400000 - T0 % 86400000 + 12 * 3600000  # 14:00 in Paris
+    for i, at in enumerate([noon - day - 3600000, noon - day - 60000, noon - day + 60000, noon - day + 7200000, noon - 60000]):
+        tr.batch(at, "visitorDAY0%d" % i, "sessD%d" % i, [pv("d%d" % i, "pD%d" % i, "https://example.com/", at)])
+    tr.h.close()
+    monkeypatch.setattr("tidesight.api.time.time", lambda: noon / 1000.0)
+    pipeline.run(cfg)
+    api = Api(cfg)
+    today = time.strftime("%Y-%m-%d", time.gmtime(noon / 1000.0))
+    yesterday = time.strftime("%Y-%m-%d", time.gmtime((noon - day) / 1000.0))
+    one = {"site": "example", "from": today, "to": today}
+    out = api.call("overview", dict(one, compare="previous"))
+    assert (out["totals"]["visitors"], out["previous"]["visitors"], out["until"]) == (1, 2, "14:00")
+    assert out["compare"]["until"] == "14:00" and sum(p["visitors"] for p in out["compare"]["series"]) == 4  # the chart: the whole day
+    assert api.call("overview", one)["previous"]["visitors"] == 2
+    rows = api.call("breakdown", dict(one, dim="page", compare="previous"))
+    assert rows["rows"][0]["cmp"]["visitors"] == 2 and rows["compare"] == {"from": yesterday, "to": yesterday, "until": "14:00"}
+    # A day that is over is compared with the whole of another, and so are several days.
+    gone = api.call("overview", {"site": "example", "from": yesterday, "to": yesterday})
+    assert gone["totals"]["visitors"] == 4 and "until" not in gone
+    week = api.call("overview", {"site": "example", "from": yesterday, "to": today})
+    assert week["totals"]["visitors"] == 5 and "until" not in week
+    # The figures of today stop at the last run of the analysis: so do those of the other day.
+    monkeypatch.setattr("tidesight.api.time.time", lambda: noon / 1000.0 + 3600)
+    assert api.call("overview", one)["until"] == "14:00"
+
+
 def test_comparisons_of_many_rows_stay_within_sqlite_limits(api):
     from tidesight.enrich.db import derived_path
     from tidesight.query import Query, compare_rows

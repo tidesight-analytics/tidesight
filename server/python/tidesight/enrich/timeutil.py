@@ -36,6 +36,12 @@ def _local(ms: int, tz_name: Optional[str]) -> datetime:
         return datetime.fromtimestamp(0, timezone.utc)
 
 
+def local_time(ms: int, tz_name: Optional[str]) -> str:
+    """HH:MM of a UTC millisecond timestamp in the given time zone."""
+    d = _local(ms, tz_name)
+    return "%02d:%02d" % (d.hour, d.minute)
+
+
 def local_day(ms: int, tz_name: Optional[str]) -> str:
     """YYYY-MM-DD of a UTC millisecond timestamp in the given time zone."""
     return _local(ms, tz_name).strftime("%Y-%m-%d")

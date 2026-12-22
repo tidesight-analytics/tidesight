@@ -254,7 +254,9 @@ class Query:
         self.site: SiteConfig = site
         self.site_id = site_id
         self.tz = site.timezone
-        today = today or local_day(int(_time.time() * 1000), self.tz)
+        self.now = int(_time.time() * 1000)  # up to when there are figures (Api.q: the last run of the analysis)
+        self.today = today = today or local_day(self.now, self.tz)
+        self.until: Optional[int] = None  # a day to compare today with: up to the same time (beside)
         end = _parse_day(params.get("to"), "to") or datetime.strptime(today, "%Y-%m-%d").date()
         start = _parse_day(params.get("from"), "from") or end - timedelta(days=29)
         if start > end:
@@ -276,10 +278,32 @@ class Query:
     def days(self) -> int:
         return (datetime.strptime(self.end, "%Y-%m-%d") - datetime.strptime(self.start, "%Y-%m-%d")).days + 1
 
+    def beside(self, start: str, end: str) -> "Query":
+        """The other period of a comparison. Today is not over: another day counts up to the same time."""
+        q = self.with_range(start, end)
+        if self.clock() and start == end:
+            q.until = self.now - (datetime.strptime(self.start, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")).days * 86400000
+        return q
+
+    def clock(self) -> Optional[str]:
+        """Up to when the figures of today go (HH:MM); None for any other period."""
+        from .enrich.timeutil import local_time
+
+        return local_time(self.now, self.tz) if self.start == self.end == self.today else None
+
+    def span(self) -> Dict[str, Any]:
+        """What an answer says of a period compared with."""
+        from .enrich.timeutil import local_time
+
+        out: Dict[str, Any] = {"from": self.start, "to": self.end}
+        if self.until is not None:
+            out["until"] = local_time(self.until, self.tz)
+        return out
+
     def previous(self) -> "Query":
         n = self.days()
         d0 = datetime.strptime(self.start, "%Y-%m-%d").date()
-        return self.with_range((d0 - timedelta(days=n)).isoformat(), (d0 - timedelta(days=1)).isoformat())
+        return self.beside((d0 - timedelta(days=n)).isoformat(), (d0 - timedelta(days=1)).isoformat())
 
     def comparison(self) -> Optional["Query"]:
         """The period to compare with: compare=previous (the same number of days before), year (a year
@@ -291,7 +315,7 @@ class Query:
             return self.previous()
         if mode == "year":
             d0, d1 = (datetime.strptime(d, "%Y-%m-%d").date() for d in (self.start, self.end))
-            return self.with_range(_minus_year(d0).isoformat(), _minus_year(d1).isoformat())
+            return self.beside(_minus_year(d0).isoformat(), _minus_year(d1).isoformat())
         if mode == "custom":
             c0 = _parse_day(self.params.get("compare_from"), "compare_from")
             c1 = _parse_day(self.params.get("compare_to"), "compare_to")
@@ -299,7 +323,7 @@ class Query:
                 raise ApiError(400, "compare=custom needs compare_from and compare_to")
             if c0 > c1:
                 c0, c1 = c1, c0
-            return self.with_range(c0.isoformat(), c1.isoformat())
+            return self.beside(c0.isoformat(), c1.isoformat())
         raise ApiError(400, "compare is previous, year or custom")
 
     def limit(self, default: int = 50, maximum: int = 1000) -> int:
@@ -339,6 +363,9 @@ class Query:
         a = alias + "."
         where = ["%ssite_id = ?" % a, "%sday BETWEEN ? AND ?" % a, "%ssite_ok = 1" % a, "%sinternal = 0" % a]
         args: List[Any] = [self.site_id, self.start, self.end]
+        if self.until is not None:
+            where.append("%sstarted_at <= ?" % a)
+            args.append(self.until)
         if self.bots == "exclude":
             where.append("%sis_bot = 0" % a)
         elif self.bots == "only":
@@ -550,7 +577,7 @@ def compare_rows(conn: Any, q: Query, cq: Query, result: Dict[str, Any], dim: st
             r["cmp"] = {m: (o or {}).get(m) for m in metrics} if o else {m: None for m in metrics}
     totals = breakdown(conn, cq, dim, dim2, limit=1, goal=goal, search=search, values_in=values_in)
     result["cmp_totals"] = totals.get("totals", {})
-    result["compare"] = {"from": cq.start, "to": cq.end}
+    result["compare"] = cq.span()
 
 
 # ---------------------------------------------------------------------------
@@ -593,7 +620,10 @@ def bucket_keys(q: Query, interval: str) -> List[Any]:
 
 
 def series(conn: Any, q: Query, interval: str, goal: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """Visitors, visits, pageviews, bounces and durations per hour of day, day, week (from its Monday) or month."""
+    """Visitors, visits, pageviews, bounces and durations per hour of day, day, week (from its Monday) or month. Of a day
+    compared with today, all hours: the chart shows what the rest of the day was like."""
+    q = q.with_range(q.start, q.end)
+    q.until = None
     bucket = bucket_sql(interval, "s.day", "s.hour")
     where, args = q.session_where("s")
     goal_args: List[Any] = []

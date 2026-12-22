@@ -8,7 +8,7 @@ import { registerReport } from '../export.js';
 import * as fmt from '../fmt.js';
 import { hrefFor } from '../state.js';
 import { dialog, field, poll, segmented, toast } from '../ui.js';
-import { breakdownCard, bucketFormat, drawTrend, importedNote, intervalsFor, placesNote, renderBreakdown, seriesValue, statTile } from '../widgets.js';
+import { breakdownCard, bucketFormat, drawTrend, importedNote, intervalsFor, placesNote, renderBreakdown, seriesValue, statTile, toCome } from '../widgets.js';
 
 const TILES = ['visitors', 'sessions', 'pageviews', 'views_per_session', 'bounce_rate', 'avg_duration'];
 
@@ -47,7 +47,9 @@ export async function render(root, ctx) {
   const totals = data.totals, prev = data.compare ? data.compare.totals : data.previous || {};
   const keys = TILES.filter((k) => totals[k] !== undefined).concat(ctx.goal ? ['conversions', 'conversion_rate'] : []);
   const selected = keys.includes(ctx.params.get('metric')) ? ctx.params.get('metric') : keys[0];
-  const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) : 'vs the previous ' + fmt.plural(fmt.daysBetween(ctx.from, ctx.to) + 1, 'day');
+  const days = fmt.daysBetween(ctx.from, ctx.to) + 1, upTo = data.until ? ' up to ' + data.until : '';
+  const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) + (data.compare.until ? upTo : '')
+    : data.until ? 'vs yesterday' + upTo : days === 1 ? 'vs the day before' : 'vs the previous ' + fmt.plural(days, 'day');
 
   if (ctx.siteInfo && !ctx.siteInfo.first_day && !ctx.public && !(HOST && HOST.tracking)) {
     if (totals.sessions) ctx.siteInfo.first_day = ctx.from; // the list of properties was read before
@@ -59,7 +61,7 @@ export async function render(root, ctx) {
   const tiles = el('div', { class: 'tiles' });
   for (const k of keys) {
     const m = metric(k);
-    const sparkVals = data.series.map((p) => seriesValue(p, k) || 0);
+    const sparkVals = data.series.map((p) => (toCome(data, p.t) ? null : seriesValue(p, k) || 0));
     const cmpVals = data.compare ? data.series.map((_, i) => seriesValue(data.compare.series[i], k) || 0) : null;
     tiles.appendChild(statTile({
       label: m.label, value: (m.compact || m.format)(totals[k]), pressed: k === selected,
@@ -73,7 +75,7 @@ export async function render(root, ctx) {
   main.body.appendChild(tiles);
   const chartHead = el('div', { class: 'chart-head' });
   if (!ctx.public) {
-    chartHead.appendChild(el('span', { class: 'note', text: data.compare ? 'Solid: ' + fmt.range(ctx.from, ctx.to) + ' · dashed: ' + fmt.range(data.compare.from, data.compare.to)
+    chartHead.appendChild(el('span', { class: 'note', text: data.compare ? 'Solid: ' + fmt.range(ctx.from, ctx.to) + ' · dashed: ' + fmt.range(data.compare.from, data.compare.to) + (data.compare.until ? '. Changes are ' + vsText + '.' : '')
       : 'Changes are ' + vsText + '. Use Compare to chart another period.' }));
     chartHead.appendChild(el('span', { class: 'spacer' }));
     const iv = segmented(intervalsFor(ctx).map((x) => ({ id: x.id, label: x.label, disabled: x.disabled })), data.interval,
@@ -97,7 +99,7 @@ export async function render(root, ctx) {
   for (const k of ['visitors', 'sessions', 'pageviews', 'bounce_rate', 'avg_duration', 'avg_engaged'].concat(ctx.goal ? ['conversions'] : [])) {
     if (data.series.length && data.series[0][k] !== undefined) cols.push({ key: k, label: metric(k).label, num: true, format: metric(k).format });
   }
-  table(main.alt, cols, data.series, { sortKey: null, exportName: ctx.site + '-trend-' + ctx.from + '_' + ctx.to });
+  table(main.alt, cols, data.series.filter((p) => !toCome(data, p.t)), { sortKey: null, exportName: ctx.site + '-trend-' + ctx.from + '_' + ctx.to });
   root.appendChild(main.root);
 
   const allowed = (ctx.siteInfo && ctx.siteInfo.public_metrics) || [];
