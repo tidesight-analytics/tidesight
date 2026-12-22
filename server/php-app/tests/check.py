@@ -192,7 +192,7 @@ class Check:
             fh.write(text.replace('data_dir = "."', 'data_dir = "mydata"'))
         assert self.ask("/dashboard/")[0] == 503 and not os.path.exists(os.path.join(self.site, "mydata"))  # beside index.php: the same
         with open(os.path.join(self.site, "tidesight.toml"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text.replace('data_dir = "."', 'data_dir = "%s"' % away.replace("\\", "/")).replace('"tidesight.log"', '"%s/tidesight.log"' % away.replace("\\", "/")))
+            fh.write(text.replace('data_dir = "."', "data_dir = '%s'" % away.replace("\\", "/")).replace('"tidesight.log"', '"%s/tidesight.log"' % away.replace("\\", "/")))
         for path in ("/config.js?site=" + self.id, "/dashboard/", "/collect?site=" + self.id):  # not there yet: nothing begins anew
             status, _, body = self.ask(path)
             assert status == 503 and b"data_dir" in body and self.top.encode() not in body, (path, status, body)

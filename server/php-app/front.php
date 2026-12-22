@@ -77,8 +77,11 @@ final class Front
             $this->config = $this->data . '/tidesight.toml';
         }
         // Where the data are, without reading the whole configuration: this runs for every hit.
-        $named = preg_match('/^\s*data_dir\s*=\s*"([^"]+)"/m', (string)@file_get_contents($this->config), $m) === 1;
-        $dir = $named ? $m[1] : ($given !== '' || is_file($this->config) ? 'data' : '.');
+        $named = preg_match('/^\s*data_dir\s*=\s*(["\'])(.+?)\1/m', (string)@file_get_contents($this->config), $m) === 1;
+        $dir = $named ? $m[2] : ($given !== '' || is_file($this->config) ? 'data' : '.');
+        if (preg_match('#^~(?=[/\\\\]|$)#', $dir)) { // the account's own folder
+            $dir = rtrim((string)(getenv('HOME') ?: getenv('USERPROFILE')), '/\\') . substr($dir, 1);
+        }
         $here = dirname($this->config);
         $this->data = preg_match('#^(/|[A-Za-z]:|\\\\)#', $dir) ? $dir : ($dir === '.' ? $here : $here . '/' . $dir);
         if ($named && !is_dir($this->data)) { // being moved, or mistyped: not a new, empty one
