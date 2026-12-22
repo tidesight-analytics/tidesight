@@ -169,7 +169,7 @@ try {
       <div class="brand"><svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15.5" fill="none" stroke="#9fd1ff" stroke-opacity=".5"/><circle cx="17" cy="17" r="4" fill="#9fd1ff"/><path d="M3 22c3.5-3 7-3 10.5 0s7 3 10.5 0 7-3 7 0" fill="none" stroke="#e9eef3" stroke-width="1.6" stroke-linecap="round"/><path d="M5 26.5c3-2.4 6-2.4 9 0s6 2.4 9 0 4.5-2 6 0" fill="none" stroke="#9fd1ff" stroke-width="1.2" stroke-linecap="round" opacity=".7"/></svg>Tidesight</div>
       <h1>Analytics that keeps <em>every wave</em>.</h1>
       <p>Open-source, self-hosted web analytics. Every hit kept raw, on hosting you already have.</p>
-      <span class="pill">Live demo · MIT · Python + SQLite</span>
+      <span class="pill">Live demo · MIT · WordPress, PHP or Python</span>
     </div>
     <div class="shot"><img src="${file(join(OUT, 'overview.png'))}"></div>`;
     const tmp = join(mkdtempSync(join(tmpdir(), 'tidesight-og-')), 'og.html');
@@ -180,6 +180,10 @@ try {
     await page.screenshot({ path: join(OUT, 'social-preview.png') });
   });
   shot('setup', async (page) => {
+    await page.route('**/api/me*', async (route) => { // where a server has the file, not the computer that takes the picture
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: { ...await r.json(), code_file: '~/tidesight-data/setup-code.txt' } });
+    });
     await page.goto('http://127.0.0.1:' + FRESH + '/dashboard/');
     await settle(page, 1000);
     await save(page, 'setup');

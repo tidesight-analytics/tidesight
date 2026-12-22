@@ -200,7 +200,7 @@ def main() -> int:
         for x, y in zip(a[1:], b[1:]):
             if x[:3] == y[:3]:
                 continue
-            p, q = (re.sub(rb'"derived.db": ?[\d.]+', b"", base64.b64decode(r[2])) for r in (x, y))  # the file's size
+            p, q = (re.sub(rb'"(derived\.db|disk_free_mb)": ?[\d.]+', rb'"\1":0', base64.b64decode(r[2])) for r in (x, y))  # these change
             if x[1] == y[1] and p == q:
                 continue
             bad += 1
