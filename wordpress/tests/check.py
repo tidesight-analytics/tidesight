@@ -315,6 +315,7 @@ class Check:
         with open(self.mail, encoding="utf-8") as fh:
             mail = json.loads(fh.readline())
         assert mail["to"] == ["someone@example.com"] and "visitors on" in mail["subject"] and "admin.php?page=tidesight" in mail["message"], mail
+        assert "Home page" in mail["message"] or "Hello world!" in mail["message"], mail  # by their titles, not their addresses
 
     def check_abilities(self) -> None:
         got = self.php("""if (!function_exists('wp_get_ability')) { return 'none'; } wp_set_current_user(1); $out = [];

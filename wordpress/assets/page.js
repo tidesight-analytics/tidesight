@@ -40,7 +40,7 @@
       const page = await fetch(access.home, { credentials: 'omit' }).then((r) => r.text(), () => null);
       if (page !== null && !page.includes('tidesightConfig')) return show(text.cached, true, [[text.again, check]]);
     }
-    show(text.waiting, false, [[text.open, access.home]]);
+    show(text.waiting, false, [[text.open, access.try]]);
     timer = setTimeout(check, 10000);
   };
   setTimeout(check, 1500);

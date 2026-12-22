@@ -54,15 +54,22 @@
     wrap.append(box, dates);
     return wrap;
   };
-  const list = (title, rows, metric, view, dim) => {
-    const box = el('div'), ol = el('ol');
-    box.append(el('h3', '', title), ol);
+  const list = (title, unit, rows, metric, view, dim) => {
+    const box = el('div'), ol = el('ol'), head = el('h3', '', title);
+    head.append(el('span', '', unit));
+    box.append(head, ol);
     for (const r of rows) {
-      const li = el('li');
-      li.append(link(r.value, view, [{ dim, op: 'is', values: [r.value] }]), el('b', '', num(r[metric])));
+      const li = el('li'), a = link(named(r.value), view, [{ dim, op: 'is', values: [r.value] }]);
+      a.title = r.value;
+      li.append(a, el('b', '', num(r[metric])));
       ol.append(li);
     }
     return box;
+  };
+  // A page by its title, where WordPress knows it (Posts::titles()).
+  const named = (value) => {
+    if (value === '(direct)') return T.direct;
+    try { return (access.titles || {})[decodeURI(value)] || value; } catch (e) { return value; }
   };
   const all = (text, view, filters) => { const p = el('p', 'tsp-more'); p.append(link(text, view, filters)); return p; };
 
@@ -70,12 +77,14 @@
     const [o, pages, sources, live] = await Promise.all([api.json('overview', { ...range, interval: 'day', compare: 'previous' }),
       api.json('breakdown', { ...range, dim: 'page', limit: 5 }), api.json('breakdown', { ...range, dim: 'source', limit: 5 }), api.json('live', { site: access.site })]);
     const t = o.totals, b = (o.compare && o.compare.totals) || o.previous || {}, tiles = el('div', 'tsp-tiles'), now = el('div', 'tsp-now' + (live.active ? '' : ' none'), num(live.active) + ' ' + T.now);
-    tiles.append(tile(num(t.visitors), T.visitors, t.visitors, b.visitors), tile(num(t.pageviews), T.views, t.pageviews, b.pageviews), tile(time(t.avg_duration), T.time), now);
-    root.append(tiles);
+    const today = el('div', 'tsp-tiles'), daily = o.series.map((x) => x.visitors);
+    today.append(tile(num(daily[daily.length - 1]), T.today), tile(num(daily[daily.length - 2]), T.yesterday), now);
+    tiles.append(tile(num(t.visitors), T.visitors, t.visitors, b.visitors), tile(num(t.pageviews), T.views, t.pageviews, b.pageviews), tile(time(t.avg_duration), T.time));
+    root.append(today, el('h3', 'tsp-period', T.days), tiles);
     if (!t.pageviews) root.append(el('p', '', T.none));
     else {
       const lists = el('div', 'tsp-lists');
-      lists.append(list(T.pages, pages.rows, 'pageviews', 'pages', 'page'), list(T.sources, sources.rows, 'visitors', 'sources', 'source'));
+      lists.append(list(T.pages, T.views, pages.rows, 'pageviews', 'pages', 'page'), list(T.sources, T.visitors, sources.rows, 'visitors', 'sources', 'source'));
       root.append(chart(o.series.map((x) => x.t || x.day || x.bucket || x.key), o.series.map((x) => x.visitors), T.visitors.toLowerCase()), lists);
     }
     root.append(all(T.all, 'overview'));
@@ -91,7 +100,7 @@
     if (label) label.textContent = num(views) + ' ' + T.viewsOf[new Intl.PluralRules(access.locale).select(views) === 'one' ? 0 : 1];
     const tiles = el('div', 'tsp-tiles');
     tiles.append(tile(num(views), T.views), tile(num(sum('visitors')), T.visitors), tile(time(mean('avg_time')), T.reading));
-    root.append(tiles);
+    root.append(el('h3', 'tsp-period', T.days), tiles);
     const series = s.series || [], keys = s.keys || [];
     if (views && keys.length) root.append(chart(keys, keys.map((k, i) => series.reduce((a, x) => a + ((x.values || x.points || x.data || [])[i] || 0), 0)), T.views.toLowerCase()));
     root.append(all(T.page, 'pages', [{ dim: 'page', op: 'is', values }]));

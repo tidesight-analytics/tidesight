@@ -20,7 +20,7 @@
     document.head.prepend(policy);
   }
   window.tidesightHost = {
-    name: 'WordPress', site: access.site, tracking: true, places: access.places, fetch: api.fetch,
+    name: 'WordPress', site: access.site, tracking: true, settings: access.settings, placeless: access.placeless, tools: 'Koko Analytics, Burst Statistics, Independent Analytics and WP Statistics', fetch: api.fetch,
     signedOut: access.text.expired, reload: () => outer.location.reload(),
     signedIn: async () => { do await new Promise((done) => setTimeout(done, 3000)); while (document.visibilityState !== 'visible' || !await api.renew()); },
     work: () => fetch(access.ajax, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ action: 'tidesight_tool', do: 'import', _ajax_nonce: access.nonce }) }), // some of an import

@@ -11,6 +11,9 @@ final class Tag
     const LEAVE = ['data-cfasync' => 'false', 'data-no-optimize' => '1', 'data-no-defer' => '1', 'data-no-minify' => '1', 'data-noptimize' => '1',
         'data-no-delay-js' => true, 'nowprocket' => true, 'data-pagespeed-no-defer' => true, 'data-jetpack-boost' => 'ignore', 'data-wpmeteor-nooptimize' => 'true'];
 
+    /** In an address of the website, opened from the statistics: this visit counts, whoever makes it. */
+    const ONCE = 'count-this-visit';
+
     public static function start(): void
     {
         if (is_admin() || !self::wanted()) {
@@ -22,13 +25,13 @@ final class Tag
 
     public static function wanted(): bool
     {
-        $wanted = Store::get('site') !== '' && !is_preview() && !is_customize_preview() && !is_feed() && !is_embed() && !is_robots() && !self::skipped()
+        $wanted = Store::get('site') !== '' && !is_preview() && !is_customize_preview() && !is_feed() && !is_embed() && !is_robots() && (isset($_GET[self::ONCE]) || !self::skipped()) // phpcs:ignore WordPress.Security
             && !(function_exists('amp_is_request') && amp_is_request());
         return (bool)apply_filters('tidesight_track', $wanted);
     }
 
     /** Whether the person signed in here is one of those whose visits do not count. */
-    private static function skipped(): bool
+    public static function skipped(): bool
     {
         $user = wp_get_current_user();
         return $user->exists() && (array_intersect((array)$user->roles, (array)Store::get('skip')) || is_super_admin($user->ID) && in_array('administrator', (array)Store::get('skip'), true));

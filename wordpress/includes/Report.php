@@ -51,15 +51,22 @@ final class Report
             return false;
         }
         $lists = [];
+        $titles = Posts::titles();
         foreach (['page' => ['pageviews', __('Pages', 'tidesight')], 'source' => ['visitors', __('Sources', 'tidesight')], 'country' => ['visitors', __('Countries', 'tidesight')]] as $dim => $l) {
             $rows = Stats::ask('GET', 'breakdown', $range + ['dim' => $dim, 'limit' => 7])['rows'] ?? [];
             $rows = array_values(array_filter($rows, function ($r) {
                 return $r['value'] !== '(none)' && $r['value'] !== null;
             }));
             if ($rows) {
-                $lists[$l[1]] = array_map(function ($r) use ($l) {
-                    return [(string)$r['value'], (int)$r[$l[0]]];
-                }, $rows);
+                $lists[$l[1]] = [$l[0] === 'pageviews' ? __('Views', 'tidesight') : __('Visitors', 'tidesight'), array_map(function ($r) use ($l, $dim, $titles) {
+                    $value = rawurldecode((string)$r['value']);
+                    if ($dim === 'page') {
+                        $value = $titles[$value] ?? $value;
+                    } elseif ($dim === 'country' && class_exists('Locale')) { // FR: France
+                        $value = \Locale::getDisplayRegion('-' . $value, get_locale()) ?: $value;
+                    }
+                    return [$value === '(direct)' ? __('Direct', 'tidesight') : $value, (int)$r[$l[0]]];
+                }, $rows)];
             }
         }
         $goals = Stats::ask('GET', 'goals', $range)['goals'] ?? [];
@@ -70,14 +77,14 @@ final class Report
             }
         }
         if ($reached) {
-            $lists[__('Goals', 'tidesight')] = $reached;
+            $lists[__('Goals', 'tidesight')] = [__('Visits', 'tidesight'), $reached];
         }
         $t = $o['totals'];
         $b = $o['compare']['totals'] ?? [];
         $dates = wp_date(get_option('date_format'), $from->getTimestamp()) . ' – ' . wp_date(get_option('date_format'), $end->getTimestamp());
         /* translators: 1: the number of visitors, 2: the website's name */
         $subject = sprintf(__('%1$s visitors on %2$s', 'tidesight'), number_format_i18n((int)$t['visitors']), self::name());
-        $html = self::html($dates, $t, $b, $lists);
+        $html = self::html($dates . ', ' . ($every === 'monthly' ? __('compared with the same number of days before', 'tidesight') : __('compared with the 7 days before', 'tidesight')), $t, $b, $lists);
         return (bool)wp_mail($to !== '' ? [$to] : self::to(), $subject, $html, ['Content-Type: text/html; charset=UTF-8']);
     }
 
@@ -98,10 +105,11 @@ final class Report
             . $tile(__('Visitors', 'tidesight'), number_format_i18n((int)$t['visitors']), $t['visitors'], $b['visitors'] ?? 0)
             . $tile(__('Views', 'tidesight'), number_format_i18n((int)$t['pageviews']), $t['pageviews'], $b['pageviews'] ?? 0)
             . $tile(__('Time per visit', 'tidesight'), intdiv($s, 60) . ':' . str_pad((string)($s % 60), 2, '0', STR_PAD_LEFT), $t['avg_duration'] ?? 0, $b['avg_duration'] ?? 0) . '</tr></table>';
-        foreach ($lists as $title => $rows) {
-            $out .= '<h2 style="font-size:14px;margin:26px 0 6px">' . esc_html($title) . '</h2><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px">';
-            foreach ($rows as $r) {
-                $out .= '<tr><td style="padding:5px 12px 5px 0;border-top:1px solid #f0f0f1;word-break:break-word">' . esc_html(rawurldecode($r[0])) . '</td><td align="right" style="padding:5px 0;border-top:1px solid #f0f0f1">'
+        foreach ($lists as $title => $list) {
+            $out .= '<table width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;margin:26px 0 0"><tr><th align="left" style="padding:0 0 6px">' . esc_html($title)
+                . '</th><th align="right" style="padding:0 0 6px;font-weight:400;' . $soft . '">' . esc_html($list[0]) . '</th></tr>';
+            foreach ($list[1] as $r) {
+                $out .= '<tr><td style="padding:5px 12px 5px 0;border-top:1px solid #f0f0f1;word-break:break-word">' . esc_html($r[0]) . '</td><td align="right" style="padding:5px 0;border-top:1px solid #f0f0f1">'
                     . esc_html(number_format_i18n($r[1])) . '</td></tr>';
             }
             $out .= '</table>';

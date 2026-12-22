@@ -117,8 +117,10 @@ export function statTile({ label, value, delta, spark, pressed, onClick, help, c
 // What a report says of the history imported from another tool (docs/history.md), or null.
 // Why there is no country: the program around the dashboard has not allowed the location databases.
 export function placesNote() {
-  return HOST && HOST.places ? el('div', { class: 'notice' }, icon('info'), el('span', {}, 'Countries and cities need the location databases, which are not downloaded yet: ',
-    el('a', { href: HOST.places, target: '_top', text: 'allow it in ' + HOST.name + '’s settings' }), '.')) : null;
+  if (!HOST || !HOST.placeless) return null;
+  return el('div', { class: 'notice' }, icon('info'), el('span', {}, ...(HOST.settings ? ['Countries and cities need the location databases, which are not downloaded yet: ',
+    el('a', { href: HOST.settings, target: '_top', text: 'allow it in Tidesight’s settings in ' + HOST.name }), '.']
+    : ['Countries and cities are not looked up on this website. Administrators can change that in ' + HOST.name + '.'])));
 }
 
 export function importedNote(info) {

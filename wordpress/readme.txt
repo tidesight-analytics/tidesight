@@ -8,7 +8,7 @@ Stable tag: 0.0.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
-Complete web analytics on your own site: visits, sources, goals, funnels, heatmaps and session replays. No cookies, no account, no other company.
+Complete web analytics on your own site: visits, sources, goals, funnels, heatmaps, session replays. No cookies needed, no account, no other company.
 
 == Description ==
 
@@ -26,7 +26,7 @@ Activate it, and it counts. There is nothing to configure and no code to paste.
 * Browsers, systems, devices, languages and screens
 * Goals and conversions, funnels, the paths people take, and how many come back
 * Heatmaps of clicks and of how far people scroll
-* Mouse movement and session replays, with everything typed masked, once you switch them on
+* Mouse movement, once you switch it on, and session replays of visitors who accept cookies, with everything typed masked
 * Web Vitals and JavaScript errors as real visitors meet them
 * Google Search Console and Bing Webmaster Tools: the words people searched for (optional)
 * Filters on anything, segments, notes on the calendar, and exports to Excel, CSV and JSON

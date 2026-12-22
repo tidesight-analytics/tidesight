@@ -39,10 +39,10 @@ final class Panels
         wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), true);
         wp_enqueue_script('tidesight-panels', plugins_url('assets/panels.js', TIDESIGHT_FILE), ['tidesight-api'], Store::version(), true);
         wp_add_inline_script('tidesight-panels', 'window.tidesightAccess=' . wp_json_encode(Page::access() + [
-            'today' => current_datetime()->format('Y-m-d'), 'locale' => str_replace('_', '-', get_user_locale()),
+            'titles' => (object)(($GLOBALS['pagenow'] ?? '') === 'index.php' && is_admin() ? Posts::titles() : []), 'today' => current_datetime()->format('Y-m-d'), 'locale' => str_replace('_', '-', get_user_locale()),
             'text' => [
                 'visitors' => __('Visitors', 'tidesight'), 'views' => __('Views', 'tidesight'), 'time' => __('Time per visit', 'tidesight'), 'pages' => __('Pages', 'tidesight'),
-                'sources' => __('Sources', 'tidesight'), 'now' => __('here now', 'tidesight'), 'all' => __('All statistics', 'tidesight'), 'days' => __('Last 30 days', 'tidesight'),
+                'sources' => __('Sources', 'tidesight'), 'now' => __('here now', 'tidesight'), 'today' => __('Visitors today', 'tidesight'), 'yesterday' => __('Yesterday', 'tidesight'), 'direct' => __('Direct', 'tidesight'), 'all' => __('All statistics', 'tidesight'), 'days' => __('Last 30 days', 'tidesight'),
                 'before' => __('than the 30 days before', 'tidesight'), 'none' => __('No visits yet.', 'tidesight'), 'viewsOf' => [__('view in 30 days', 'tidesight'), __('views in 30 days', 'tidesight')], 'title' => __('Statistics', 'tidesight'),
                 'reading' => __('Time on the page', 'tidesight'), 'scroll' => __('Read down to', 'tidesight'), 'page' => __('This page\'s statistics', 'tidesight'), 'failed' => __('The statistics did not answer.', 'tidesight'),
                 'expired' => __('You are signed out of WordPress.', 'tidesight'),

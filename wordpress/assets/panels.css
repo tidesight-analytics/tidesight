@@ -14,7 +14,9 @@
 .tsp-tip { position: absolute; top: -6px; transform: translateX(-50%); background: #1d2327; color: #fff; padding: 2px 8px; border-radius: 3px; font-size: 12px; white-space: nowrap; pointer-events: none; }
 .tsp-dates { display: flex; justify-content: space-between; color: var(--tsp-soft); font-size: 12px; margin: 2px 0 12px; }
 .tsp-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 24px; }
-.tsp-lists h3 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+.tsp h3 { font-size: 13px; margin: 0 0 4px; font-weight: 600; }
+.tsp-lists h3 { display: flex; justify-content: space-between; gap: 10px; }
+.tsp-lists h3 span { font-weight: 400; color: var(--tsp-soft); }
 .tsp-lists ol { list-style: none; margin: 0; padding: 0; }
 .tsp-lists li { display: flex; gap: 10px; margin: 0; padding: 3px 0; border-top: 1px solid #f0f0f1; }
 .tsp-lists li a, .tsp-lists li span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -25,6 +27,7 @@
 #wpadminbar .tidesight-pane .tsp { --tsp-line: #72aee6; --tsp-fill: rgba(114, 174, 230, .2); --tsp-ink: #f0f0f1; --tsp-soft: #a7aaad; width: 280px; padding: 6px 0 8px; white-space: normal; }
 #wpadminbar .tidesight-pane .tsp * { line-height: 1.5; box-sizing: border-box; }
 #wpadminbar .tidesight-pane .tsp-tiles { gap: 14px; }
+#wpadminbar .tidesight-pane .tsp-period { color: var(--tsp-soft); }
 #wpadminbar .tidesight-pane .tsp-tile b { font-size: 17px; }
 #wpadminbar .tidesight-pane .tsp svg { width: 100%; height: 54px; max-width: none; }
 #wpadminbar .tidesight-pane .tsp-tip { background: #000; }

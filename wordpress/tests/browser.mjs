@@ -85,6 +85,50 @@ const checks = {
     await drawn(page);
     await expect(frame(page).locator('#title')).toHaveText('Acquisition');
   },
+  async 'the widget says today, yesterday, the period, and pages by their titles'(page) {
+    await page.goto(ADMIN);
+    const box = page.locator('#tidesight');
+    await expect(box).toContainText('Visitors today', slow);
+    for (const text of ['Yesterday', 'here now', 'Last 30 days', 'Home page']) await expect(box).toContainText(text);
+  },
+  async 'the settings fit a phone, refuse a wrong address and send a report'(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(ADMIN + 'admin.php?page=tidesight-settings');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const to = page.locator('[name="tidesight[report_to]"]'), before = await to.inputValue();
+    await to.fill('someone@example.com, not an address');
+    await page.click('#submit');
+    await expect(page.locator('.notice-error, .error').first()).toContainText('not an address', slow);
+    expect(await to.inputValue()).toBe(before);
+    await page.click('#tidesight-send');
+    await expect(page.locator('#tidesight-sent')).toContainText(/Sent to|could not send/, slow);
+  },
+  async 'one\'s own visit does not count, unless asked from the statistics'(page) {
+    const tag = page.locator('script[data-pagespeed-no-defer]');
+    await page.goto(URL_ + '/');
+    await expect(tag).toHaveCount(0);
+    await page.goto(URL_ + '/?count-this-visit=1');
+    await expect(tag).not.toHaveCount(0);
+  },
+  async 'the block of popular posts offers the content types'(page) { // nothing is saved
+    await page.goto(ADMIN + 'post-new.php');
+    await page.waitForFunction(() => window.wp && wp.blocks && wp.blocks.getBlockType('tidesight/popular') && wp.data.select('core/editor').getCurrentPostId(), null, slow);
+    const type = () => page.evaluate(() => wp.data.select('core/block-editor').getBlocks()[0].attributes.type);
+    await page.evaluate(() => {
+      const block = wp.blocks.createBlock('tidesight/popular');
+      wp.data.dispatch('core/block-editor').resetBlocks([block]);
+      wp.data.dispatch('core/block-editor').selectBlock(block.clientId);
+      wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
+      wp.data.dispatch('core/edit-post').openGeneralSidebar('edit-post/block');
+    });
+    const box = (name) => page.getByRole('checkbox', { name, exact: true });
+    await expect(box('Posts')).toBeChecked(slow);
+    await expect(box('Posts')).toBeDisabled(); // one at least
+    await box('Pages').check();
+    expect(await type()).toBe('post,page');
+    await box('Posts').uncheck();
+    expect(await type()).toBe('page');
+  },
   async 'a link to a report leads there after signing in'(page) {
     await page.context().clearCookies();
     await signIn(page, PAGE + '#/sources?period=7d');

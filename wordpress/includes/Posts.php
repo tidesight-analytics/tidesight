@@ -36,16 +36,30 @@ final class Posts
         return (string)(wp_parse_url((string)get_permalink($post), PHP_URL_PATH) ?: '/');
     }
 
+    /** The titles of the most read posts, by their paths: people know their pages by these. */
+    public static function titles(int $count = 60): array
+    {
+        $titles = [];
+        foreach (get_posts(['post_type' => array_values(get_post_types(['public' => true])), 'numberposts' => $count, 'meta_key' => self::META, 'orderby' => 'meta_value_num', 'order' => 'DESC']) as $p) { // phpcs:ignore WordPress.DB
+            $title = trim(html_entity_decode(wp_strip_all_tags(get_the_title($p)), ENT_QUOTES, 'UTF-8'));
+            if ($title !== '') {
+                $titles[rawurldecode(self::path($p))] = $title;
+            }
+        }
+        $titles[(string)(wp_parse_url(home_url('/'), PHP_URL_PATH) ?: '/')] = __('Home page', 'tidesight');
+        return $titles;
+    }
+
     public static function column(array $columns): array
     {
         $new = [];
         foreach ($columns as $k => $v) {
             if ($k === 'date') {
-                $new['tidesight'] = '<span title="' . esc_attr__('Views in the last 30 days', 'tidesight') . '">' . esc_html__('Views', 'tidesight') . '</span>';
+                $new['tidesight'] = esc_html__('Views (30 days)', 'tidesight');
             }
             $new[$k] = $v;
         }
-        return $new + ['tidesight' => esc_html__('Views', 'tidesight')];
+        return $new + ['tidesight' => esc_html__('Views (30 days)', 'tidesight')];
     }
 
     public static function cell(string $column, int $id): void
@@ -184,7 +198,14 @@ final class Posts
     public static function editor(): void
     {
         if (is_admin()) {
+            $types = [];
+            foreach (get_post_types(['public' => true], 'objects') as $t) {
+                if ($t->name !== 'attachment') {
+                    $types[] = [$t->name, $t->labels->name];
+                }
+            }
             wp_register_script('tidesight-block', plugins_url('assets/block.js', TIDESIGHT_FILE), ['wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-server-side-render', 'wp-i18n'], Store::version(), true);
+            wp_add_inline_script('tidesight-block', 'window.tidesightTypes=' . wp_json_encode($types, JSON_HEX_TAG | JSON_HEX_AMP) . ';', 'before');
         }
     }
 
@@ -206,7 +227,7 @@ final class Posts
         foreach ($posts as $p) {
             $n = (int)get_post_meta($p->ID, self::META, true);
             $out .= '<li><a href="' . esc_url((string)get_permalink($p)) . '">' . esc_html(get_the_title($p)) . '</a>'
-                . ($a['views'] === 'yes' ? ' <span class="tidesight-views">' . esc_html(number_format_i18n($n)) . '</span>' : '') . '</li>';
+                . ($a['views'] === 'yes' ? ' <span class="tidesight-views">' . esc_html(sprintf(/* translators: %s: a number */ _n('%s view', '%s views', $n, 'tidesight'), number_format_i18n($n))) . '</span>' : '') . '</li>';
         }
         return $out === '' ? '' : '<ol class="tidesight-popular">' . $out . '</ol>';
     }
