@@ -88,4 +88,4 @@ Deleting the plugin removes its files, its settings in the posts, and its script
 
 `tidesight_view` and `tidesight_manage` are the capabilities; `user_has_cap` can grant them to anyone.
 
-The plugin is made from this repository, not written beside it: `python tools/build_wordpress.py` translates `server/python` to PHP ([`tools/py2php`](../tools/py2php/README.md)), adds the PHP collector, the dashboard and the tracker as they are, and `wordpress/`, which holds only what WordPress needs. `wordpress/tests/check.py` tries it in a real WordPress, `network.py` in a network of sites, and `import.php` with the other statistics plugins' own tables.
+The plugin is made from this repository, not written beside it: `python tools/build_wordpress.py` translates `server/python` to PHP ([`tools/py2php`](../tools/py2php/README.md)), adds the PHP collector, the dashboard and the tracker as they are, and `wordpress/`, which holds only what WordPress needs. `wordpress/tests/check.py` tries it in a real WordPress, `browser.mjs` its pages in wp-admin, `network.py` in a network of sites, and `import.php` with the other statistics plugins' own tables.

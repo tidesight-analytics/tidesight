@@ -108,7 +108,7 @@ Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker buil
 | Python tests, in PHP | `python tools/py2php/tests/run.py --php php` (`--only test_api --filter name`) |
 | Python and PHP on the same data | `python tools/py2php/tests/parity.py --php php --data demo-data` |
 | PHP edition | `python tools/build_php.py`, then `python server/php-app/tests/check.py --php php` |
-| WordPress plugin | `python tools/build_wordpress.py`, then `python wordpress/tests/check.py --url URL --path FOLDER --wp wp` (a WordPress for tests) |
+| WordPress plugin | `python tools/build_wordpress.py`, then `python wordpress/tests/check.py --url URL --path FOLDER --wp wp` (a WordPress for tests); wp-admin in a browser: `node wordpress/tests/browser.mjs --url URL --user NAME --password PASSWORD` |
 | Phase 0 hosting test | `python tools/sqlite_host_test.py --help` |
 
 ## Hard rules

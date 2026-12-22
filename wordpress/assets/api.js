@@ -26,6 +26,7 @@ window.tidesightApi = (access) => {
     return new Response(status === 204 || status === 304 ? null : res.body, { status, headers: res.headers });
   };
   return {
+    renew,
     // For links that download: the key goes in the address.
     link: (endpoint, query) => url(endpoint, query, '&_wpnonce=' + access.nonce),
     url,

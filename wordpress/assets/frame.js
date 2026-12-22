@@ -4,8 +4,15 @@
   'use strict';
   let outer = null;
   try { outer = parent !== window && parent.tidesightAccess ? parent : null; } catch (e) { /* another website */ }
-  if (!outer) { document.documentElement.hidden = true; return; }
+  const PAGE = 'ts_wp_page', kept = (() => { try { return localStorage; } catch (e) { return {}; } })();
+  if (!outer) { // a link of the dashboard opened in a tab of its own: its place is in wp-admin
+    document.documentElement.hidden = true;
+    const page = String(kept[PAGE] || '');
+    if (parent === window) location.replace((page.startsWith(location.origin + '/') ? page : '../../../../wp-admin/admin.php?page=tidesight') + location.hash);
+    return;
+  }
   const access = outer.tidesightAccess, api = window.tidesightApi(access);
+  try { kept[PAGE] = access.page; } catch (e) { /* the usual place, then */ }
   if (access.policy) { // before the dashboard loads: what recordings sent by visitors may not do
     const policy = document.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
@@ -14,6 +21,8 @@
   }
   window.tidesightHost = {
     name: 'WordPress', site: access.site, tracking: true, places: access.places, fetch: api.fetch,
+    signedOut: access.text.expired, reload: () => outer.location.reload(),
+    signedIn: async () => { do await new Promise((done) => setTimeout(done, 3000)); while (document.visibilityState !== 'visible' || !await api.renew()); },
     work: () => fetch(access.ajax, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams({ action: 'tidesight_tool', do: 'import', _ajax_nonce: access.nonce }) }), // some of an import
     url: (endpoint, query) => (/(^|&)format=|^$/.test(query) || endpoint === 'export' ? api.link(endpoint, query) : api.url(endpoint, query))
   };

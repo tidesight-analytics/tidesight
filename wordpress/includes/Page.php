@@ -65,7 +65,12 @@ final class Page
         wp_enqueue_style('tidesight-page', plugins_url('assets/page.css', TIDESIGHT_FILE), [], Store::version());
         wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), true);
         wp_enqueue_script('tidesight-page', plugins_url('assets/page.js', TIDESIGHT_FILE), ['tidesight-api'], Store::version(), true);
-        wp_add_inline_script('tidesight-page', 'window.tidesightAccess=' . wp_json_encode(self::access() + [
+    }
+
+    /** What the page and its frame need, printed before the frame: when one comes back to the page, the browser fills the frame at once. */
+    private static function around(): string
+    {
+        return 'window.tidesightAccess=' . wp_json_encode(self::access() + [
             'places' => !Store::get('geo') && current_user_can('tidesight_manage') ? admin_url('admin.php?page=tidesight-settings') : '',
             'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'), 'policy' => Stats::ready() ? Stats::policy() : '',
             'text' => [
@@ -75,9 +80,9 @@ final class Page
                 'blocked' => __('Your website does not receive visits: something in front of it refuses them (a security plugin, or your host\'s firewall). Site Health says more.', 'tidesight'),
                 'again' => __('Check again', 'tidesight'),
                 'health' => __('Site Health', 'tidesight'),
-                'expired' => __('You are signed out of WordPress. Sign in again, then reload this page.', 'tidesight'),
+                'expired' => __('You are signed out of WordPress. Once you have signed in again, this page goes on by itself.', 'tidesight'),
             ], 'health' => admin_url('site-health.php'),
-        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ';', 'before');
+        ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_SLASHES) . ';';
     }
 
     public static function dashboard(): void
@@ -92,8 +97,17 @@ final class Page
         }
         // The dashboard's own page, in a frame: its styles and WordPress's never meet. Same address, so it is one page to the browser.
         $src = Setup::local(plugins_url('dashboard/wordpress.html', TIDESIGHT_FILE)) . '?ver=' . rawurlencode(Store::version());
+        wp_print_inline_script_tag(self::around());
         echo '<h1 class="screen-reader-text">', esc_html__('Statistics', 'tidesight'), '</h1><div id="tidesight-state" hidden></div>',
             '<iframe id="tidesight" title="', esc_attr__('Statistics', 'tidesight'), '" data-src="', esc_url($src), '" allow="clipboard-write; fullscreen"></iframe>';
+    }
+
+    /** A link to a report, opened while signed out: what comes after its # never reaches the server, so the form takes it along. */
+    public static function signin(): void
+    {
+        if (strpos((string)wp_unslash($_REQUEST['redirect_to'] ?? ''), 'page=tidesight') !== false) { // phpcs:ignore WordPress.Security
+            wp_print_inline_script_tag("(() => { const to = document.querySelector('input[name=\"redirect_to\"]'); if (to && location.hash.startsWith('#/') && !to.value.includes('#')) to.value += location.hash; })();");
+        }
     }
 
     // -- the API -----------------------------------------------------------------------------------------------------

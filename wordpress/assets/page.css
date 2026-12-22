@@ -1,12 +1,14 @@
 /* The Statistics page of wp-admin: the dashboard's frame takes all of it. */
-#wpcontent { padding-left: 0; }
+#wpcontent, .auto-fold #wpcontent { padding-left: 0; }
 #wpbody-content { padding-bottom: 0; float: none; }
 #wpfooter, #screen-meta, #screen-meta-links { display: none; }
 #wpbody { display: flex; flex-direction: column; height: calc(100vh - var(--wp-admin--admin-bar--height, 32px)); }
 #wpbody-content { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-#tidesight { flex: 1; width: 100%; min-height: 420px; border: 0; display: block; background: #f3f5f7; }
+#tidesight { flex: 1; width: 100%; min-height: 300px; border: 0; display: block; background: #f3f5f7; }
 #tidesight-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 20px; background: #fff; border-bottom: 1px solid #dcdcde; border-left: 4px solid #72aee6; }
 #tidesight-state[hidden] { display: none; }
 #tidesight-state.bad { border-left-color: #d63638; }
 #tidesight-state p { margin: 0; flex: 1 1 320px; font-size: 14px; }
-@media (max-width: 782px) { #wpbody { height: calc(100vh - 46px); padding-top: 0; } }
+@media (max-width: 782px) { #wpbody { height: calc(100vh - 46px); height: calc(100dvh - 46px); } }
+/* From here down, WordPress keeps its toolbar's place with a padding of #wpbody. */
+@media (max-width: 600px) { #wpbody { box-sizing: border-box; height: 100vh; height: 100dvh; } }

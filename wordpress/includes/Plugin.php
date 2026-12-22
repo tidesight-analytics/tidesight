@@ -26,6 +26,7 @@ final class Plugin
         add_filter('wp_consent_api_registered_' . plugin_basename(TIDESIGHT_FILE), '__return_true');
         add_filter('site_status_tests', [Health::class, 'tests']);
         add_filter('debug_information', [Health::class, 'about']);
+        add_action('login_footer', [Page::class, 'signin']);
         if (is_admin()) {
             Page::start();
             Panels::start();

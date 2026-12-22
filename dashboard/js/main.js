@@ -1,6 +1,6 @@
 // Tidesight dashboard: sign-in, shell, routing and the report bar. Views live in ./views/<name>.js and export
 // render(root, ctx); their state is in the URL hash (state.js).
-import { api, ApiError, events, PUBLIC, send } from './api.js';
+import { api, ApiError, events, HOST, PUBLIC, send } from './api.js';
 import { openDatePicker, periodLabel } from './datepicker.js';
 import { el, hint, icon, s, tip } from './dom.js';
 import { clearReports, openExportDialog } from './export.js';
@@ -486,6 +486,17 @@ function showLogin(message = '') {
   setTimeout(() => user.focus(), 0);
 }
 
+// The session ended. Inside another program (HOST: WordPress), that program signs people in: this page says so, and goes
+// on by itself once it has been done, in another tab or in WordPress's own window.
+function showSignedOut(message) {
+  if (!HOST) { showLogin(message); return; }
+  if (shell() === 'signed-out') return;
+  const again = el('button', { type: 'button', class: 'btn primary wide', text: 'Reload' });
+  again.addEventListener('click', () => HOST.reload());
+  showCard('signed-out', 'Signed out', HOST.signedOut, again);
+  HOST.signedIn().then(() => location.reload());
+}
+
 // One-time codes travel after a # (browsers never send that part to the server); each is taken out of the address
 // bar and the history at once. #setup= carries the first account's setup code (jobs.py setup-link), #password= a
 // password link (an invitation, or a reset made by an admin or by jobs.py user link).
@@ -666,7 +677,7 @@ async function boot() {
   if (saved) setTheme(saved);
   document.getElementById('theme').addEventListener('click', toggleTheme);
   placeMenuButton();
-  events.addEventListener('signedout', () => { if (!PUBLIC && shell() === 'ready') showLogin('Your session ended: sign in again.'); });
+  events.addEventListener('signedout', () => { if (!PUBLIC && shell() === 'ready') showSignedOut('Your session ended: sign in again.'); });
   if (!PUBLIC) {
     const setupCode = takeFromHash(/^#setup=([0-9A-Za-z-]{4,40})$/);
     const passwordToken = takeFromHash(/^#password=([A-Za-z0-9_-]{20,200})$/);
@@ -674,7 +685,7 @@ async function boot() {
     try {
       state.me = await api('me');
     } catch (err) {
-      if (err.status === 401) { showLogin(); return; }
+      if (err.status === 401) { showSignedOut(); return; }
       if (err.status === 403 && err.body && err.body.setup) { showSetup(setupCode); return; }
       showUnreachable(err);
       return;
@@ -687,7 +698,7 @@ async function boot() {
     if (state.me && state.me.demo) showDemoBanner();
     showUpdate();
   } catch (err) {
-    if (err.status === 401 && !PUBLIC) showLogin(); else showUnreachable(err);
+    if (err.status === 401 && !PUBLIC) showSignedOut(); else showUnreachable(err);
     return;
   }
   const source = state.repository
