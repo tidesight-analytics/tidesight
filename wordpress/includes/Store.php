@@ -13,6 +13,7 @@ final class Store
         'version' => '',            // of the plugin that last prepared the site
         'place' => '',              // hash of the paths it was prepared for
         'hosts' => [],              // the addresses it was prepared for, the newest last
+        'databases' => [],          // hashes of the databases it was seen with, the newest last
         'name' => '',               // the neutral name of the file that receives the visits: site-data-3f9c
         'dir' => '',                // the private folder's name, in the uploads folder
         'at' => '',                 // where it was last, should the uploads folder change without it
@@ -84,7 +85,7 @@ final class Store
      * Whose a private folder is, as it says itself: 'this' website's; 'other', a website on this server that is still there (a
      * copy of a website, made to try things or to start a second one, begins with the paths of the original, and must keep its
      * hands off it); 'nobody' whose website is gone, or whose folder this one is a copy of; '' when it does not say.
-     * This website is the same number of the same database, wherever its files are: some hosts put every new version of a
+     * This website is the same number of a database it had, wherever its files are: some hosts put every new version of a
      * website in a new folder, and keep the last ones beside it. Or it is at the same address, in the same folder or with its
      * data where they were: the database was moved. The same folder alone does not say it: wp-config.php may choose between
      * several websites by the address they are asked for.
@@ -92,20 +93,24 @@ final class Store
     public static function owner(string $dir): string
     {
         $m = json_decode((string)@file_get_contents($dir . '/' . self::MARK), true);
-        if (!is_array($m) || !isset($m['website'], $m['folder'], $m['blog'], $m['home'], $m['database'])) {
+        if (!is_array($m) || !isset($m['website'], $m['folder'], $m['blog'], $m['home'], $m['databases'])) {
             return '';
         }
         $there = $m['folder'] === self::real($dir);
-        if ($m['blog'] === get_current_blog_id() && ($m['database'] === self::database() || $m['home'] === self::home() && ($there || $m['website'] === self::real(ABSPATH)))) {
+        if ($m['blog'] === get_current_blog_id() && (in_array(self::database(), (array)$m['databases'], true) || $m['home'] === self::home() && ($there || $m['website'] === self::real(ABSPATH)))) {
             return 'this';
         }
         return $there && is_file($m['website'] . '/wp-load.php') ? 'other' : 'nobody';
     }
 
+    /** Hosts move databases and security plugins rename tables, one day, and the address changes on another: the last few are kept. */
     public static function mark(string $dir): void
     {
+        $known = self::owner($dir) === 'this' ? (array)json_decode((string)@file_get_contents($dir . '/' . self::MARK), true)['databases'] : [];
+        $known = array_slice(array_merge(array_values(array_diff($known, [self::database()])), [self::database()]), -5);
+        self::set(['databases' => $known]);
         file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'blog' => get_current_blog_id(), 'home' => self::home(),
-            'database' => self::database(), 'network' => is_multisite(), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+            'databases' => $known, 'network' => is_multisite(), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
     }
 
     public static function database(): string

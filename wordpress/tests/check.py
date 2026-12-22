@@ -407,7 +407,7 @@ class Check:
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write("theirs")
         mark = ("file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s'), "
-                "'blog' => 1, 'network' => false, 'home' => '%s', 'database' => %s])); ")
+                "'blog' => 1, 'network' => false, 'home' => '%s', 'databases' => [%s]])); ")
         same, other = "\\Tidesight\\WP\\Store::database()", "'another'"
         here = re.sub(r"^https?://(www\.)?", "", self.url.rstrip("/").lower())
         path = theirs.replace("\\", "/")
@@ -430,6 +430,18 @@ class Check:
                 assert self.php(prepare) is True
                 now = self.option()
                 assert now["dir"] == o["dir"] and now["site"] == o["site"], (home, base, now)
+            # The tables were given another prefix one day, and the address changed on another.
+            self.php(mark % (mine, "' . ABSPATH . '", mine, here, other) + again)
+            self.php("\\Tidesight\\WP\\Store::set(['databases' => ['another'], 'version' => \\Tidesight\\WP\\Store::version()]); return 1;")
+            assert self.php(prepare) is True
+            moved = os.path.join(up, o["dir"], "website.json")
+            with open(moved, encoding="utf-8") as fh:
+                said = json.load(fh)
+            assert len(said["databases"]) == 2 and said["databases"][0] == "another", said
+            with open(moved, "w", encoding="utf-8") as fh:
+                json.dump(dict(said, home="old.example"), fh)
+            self.php("\\Tidesight\\WP\\Store::set(['version' => '']); return 1;")
+            assert self.php(prepare) is True and self.option()["dir"] == o["dir"], self.option()
             # Its uploads folder is the original's; or both are in one folder, and wp-config.php tells them apart by their address.
             for website in (original.replace("\\", "/"), "' . ABSPATH . '"):
                 self.php(mark % (mine, website, mine, "theirs.example", other) + again)

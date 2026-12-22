@@ -57,7 +57,8 @@ final class Setup
 
     public static function due(): bool
     {
-        return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts')) || self::door_gone();
+        return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts'))
+            || !in_array(Store::database(), (array)Store::get('databases'), true) || self::door_gone();
     }
 
     /** Someone tidied the website's folder, or a security plugin did: visits would be lost without a word. */
@@ -343,6 +344,7 @@ final class Setup
             . "\$r = explode('&', isset(\$_SERVER['QUERY_STRING']) ? \$_SERVER['QUERY_STRING'] : '', 2);\n"
             . 'Tidesight\\WP\\hit(' . $rel(Store::data()) . ", strncmp(\$r[0], 'r=', 2) === 0 ? rawurldecode(substr(\$r[0], 2)) : '', isset(\$r[1]) ? \$r[1] : '', "
             . "\$_SERVER['SCRIPT_NAME'] . '?r=');\n";
+        $before = Store::get('door');
         if (Store::get('refused')) {
             Store::set(['door' => 'route']);
             return;
@@ -356,6 +358,12 @@ final class Setup
             if (self::answers() !== true) { // this site cannot call itself at all: that says nothing about visitors
                 Store::set(['door' => 'file']);
             }
+        }
+        if (Store::get('door') === 'file' && !is_file($file)) { // something deletes it as soon as it is there
+            Store::set(['door' => 'route']);
+        }
+        if ($before === 'file' && Store::get('door') === 'route') { // the pages kept by a cache call a file that is gone
+            Caches::clear();
         }
     }
 
