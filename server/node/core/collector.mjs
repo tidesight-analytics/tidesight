@@ -353,6 +353,30 @@ async function readBody(env, limit, take) {
   return [body, body.length];
 }
 
+/**
+ * collect.form_body: the body inside a form field `b` (base64, `_` and `.` for `+` and `/`, no padding), or null when
+ * it is not sent that way. What the tracker does behind a web application firewall (docs/protocol.md).
+ */
+function formBody(body, contentType) {
+  if (!contentType || !contentType.toLowerCase().includes("application/x-www-form-urlencoded")) return null;
+  const n = body.length - 2;
+  if (n < 1 || body[0] !== 0x62 || body[1] !== 0x3d || n % 4 === 1) return null; // "b="
+  const out = new Uint8Array(Math.floor((n * 3) / 4));
+  let bits = 0;
+  let held = 0;
+  let at = 0;
+  for (let i = 2; i < body.length; i++) {
+    const c = body[i];
+    const v = c >= 65 && c <= 90 ? c - 65 : c >= 97 && c <= 122 ? c - 71 : c >= 48 && c <= 57 ? c + 4
+      : c === 95 ? 62 : c === 46 ? 63 : -1;
+    if (v < 0) return null;
+    held = ((held << 6) | v) & 0xffff;
+    bits += 6;
+    if (bits >= 8) { bits -= 8; out[at++] = (held >> bits) & 0xff; }
+  }
+  return out.subarray(0, at);
+}
+
 // ---------------------------------------------------------------------------
 // Envelope → hits
 // ---------------------------------------------------------------------------
@@ -760,7 +784,9 @@ export function createCollector({
       status = 413;
       storedSize = s.max_payload_kb * 1024 + 1; // what was read, not what the request claims
     } else {
-      const [parsed, error, encoding, data] = await parseEnvelope(body, env, s, contentType);
+      const inner = formBody(body, contentType);
+      if (inner !== null) body = inner;
+      const [parsed, error, encoding, data] = await parseEnvelope(body, env, s, inner === null ? contentType : null);
       envelope = parsed;
       rec.body_encoding = encoding;
       storedSize = Math.max(size, data.length);
@@ -861,6 +887,8 @@ export function createCollector({
     if (await refusedEarly(cfg, env, site, true, size + pyLen(query))) {
       return respond(429, [...baseHeaders(cfg), ...corsHeaders, ["Retry-After", "60"]]);
     }
+    const inner = formBody(body, env.header("content-type") || null);
+    if (inner !== null) body = inner;
     const k = qs.get("k");
     const kind = CHUNK_KINDS.has(k) ? k : "_invalid";
     let error = kind !== "_invalid" ? null : "unknown_kind";

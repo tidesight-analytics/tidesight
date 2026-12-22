@@ -807,7 +807,12 @@ final class Collector
             $code = 413;
             $storedSize = (int) $s['max_payload_kb'] * 1024 + 1; // what was read, not what the request claims
         } else {
-            list($envelope, $error, $encoding, $exact, $dataBytes) = $this->parseEnvelope($body, $req, $s, $contentType);
+            $inner = self::formBody($body, $contentType);
+            if ($inner !== null) {
+                $body = $inner;
+            }
+            list($envelope, $error, $encoding, $exact, $dataBytes)
+                = $this->parseEnvelope($body, $req, $s, $inner === null ? $contentType : null);
             $rec->body_encoding = $encoding;
             $storedSize = max($size, $dataBytes);
             if ($error !== null) {
@@ -899,6 +904,25 @@ final class Collector
             }
         }
         Response::send($code, $out);
+    }
+
+    /**
+     * collect.form_body: the body inside a form field "b" (base64, "_" and "." for "+" and "/", no padding), or null
+     * when it is not sent that way. What the tracker does behind a web application firewall (docs/protocol.md).
+     */
+    private static function formBody($body, $contentType)
+    {
+        if ($contentType === null || strncmp($body, 'b=', 2) !== 0
+            || strpos(Util::lowerLatin($contentType), 'application/x-www-form-urlencoded') === false) {
+            return null;
+        }
+        $value = (string) substr($body, 2);
+        $n = strlen($value);
+        if ($n === 0 || $n % 4 === 1 || strspn($value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.') !== $n) {
+            return null;
+        }
+        $data = base64_decode(strtr($value, '_.', '+/'));
+        return is_string($data) ? $data : null;
     }
 
     /**
@@ -1096,6 +1120,10 @@ final class Collector
         if ($this->refusedEarly($cfg, $req, $site, true, $size + strlen((string) $req->raw('QUERY_STRING')))) {
             Response::send(429, array_merge($this->baseHeaders($cfg), $cors, array(array('Retry-After', '60'))));
             return;
+        }
+        $inner = self::formBody($body, $req->text('CONTENT_TYPE'));
+        if ($inner !== null) {
+            $body = $inner;
         }
         $k = isset($qs['k']) ? $qs['k'] : null;
         $kind = in_array($k, self::CHUNK_KINDS, true) ? $k : '_invalid';

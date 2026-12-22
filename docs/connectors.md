@@ -16,7 +16,7 @@ Each folder has a README with deployment steps and the few documented difference
 The Python collector is the reference; when in doubt, mirror it. In short:
 
 - **Endpoints:** `POST /collect`, `POST /chunk`, `GET|HEAD /p.gif`, `GET /config.js` and `/config.json`, `GET /health`, `OPTIONS` preflight.
-- **Bodies:** bounded reads (`max_payload_kb`, `max_chunk_kb`), gzip detected by magic bytes or `Content-Encoding`, bounded decompression (`max_decompressed_kb`), `text/plain`, `application/json` and form-urlencoded `d=` bodies.
+- **Bodies:** bounded reads (`max_payload_kb`, `max_chunk_kb`), gzip detected by magic bytes or `Content-Encoding`, bounded decompression (`max_decompressed_kb`), `text/plain`, `application/json` and form-urlencoded bodies: `d=` with the JSON, or `b=` with the body in base64 (`/chunk` too; `docs/protocol.md`, "Behind a firewall").
 - **Never drop, flag instead:** malformed bodies are stored with `error` and the raw `body`; unknown sites, wrong or missing origins are stored with their `site_status`; invalid events become `_invalid` hits. The only refusals are oversize bodies (metadata stored, `413`), the allowances below (counted, `429`, also while writing to the spool fallback) and low disk space (`503`).
 - **Storage failures** answer `503` with `Retry-After: 60`, with or without a spool fallback, so the tracker keeps the batch and retries.
 - **Limits and abuse protection** exactly as in `docs/configuration.md` ("Limits and abuse protection"); `collect.py` (`client_key`, `_limits`, `_count`, `is_flagged` in `storage.py`) is the reference:

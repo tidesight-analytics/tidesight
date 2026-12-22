@@ -5,7 +5,7 @@
 // Rule: nothing in here may ever throw into the host page.
 ((w, d) => {
   'use strict';
-  const VERSION = '0.3.0';
+  const VERSION = '0.4.0';
   // Markup on the host page can shadow globals and document properties (DOM clobbering: <a id="tidesight">,
   // <img name="currentScript">…). Nothing read from them is trusted unless it has the expected type.
   const prev = w.tidesight;
@@ -353,6 +353,17 @@
         .then((b) => new Blob([b], { type: 'text/plain' }), () => s);
     } catch (e) { return Promise.resolve(s); }
   };
+  // A firewall in front of the collector (ModSecurity, on many shared hosts) can take a compressed batch, or a title with
+  // SQL-like words, for an attack, and answer with a page of its own. A batch that failed goes out again as a form
+  // field in base64, which passes (docs/protocol.md); where that worked, the next ones do so at once, for a day.
+  let form = +lsGet('ts_form') > now() ? 1 : 0;
+  const field = (a) => {
+    let s = '';
+    for (let i = 0; i < a.length; i += 8192) s += String.fromCharCode.apply(null, a.subarray(i, i + 8192));
+    return new Blob(['b=' + btoa(s).replace(/\+/g, '_').replace(/\//g, '.').replace(/=+$/, '')], { type: 'application/x-www-form-urlencoded' });
+  };
+  const asForm = (b) => (typeof b === 'string' ? field(new TextEncoder().encode(b)) : b); // at once, for a page that is leaving
+  const wrap = (b) => (b.arrayBuffer ? b.arrayBuffer().then((x) => field(new Uint8Array(x))) : asForm(b));
   // Requests that must survive the page (hidden, left): a keepalive fetch, which sends only the origin as
   // Referer, else a beacon (which sends what the page's referrer policy allows). Browsers allow ~64 KB of them in
   // flight per page; past that (counted here) the answer is false and the caller keeps the data for later.
@@ -375,15 +386,20 @@
     const body = JSON.stringify(env);
     if (nav.onLine === false) return store(env);
     if (beacon || !w.fetch) {
-      if (!unloadSend(endpoint(), body, cfg.server_cookie, () => store(env))) store(env);
+      if (!unloadSend(endpoint(), form ? asForm(body) : body, cfg.server_cookie, () => store(env))) store(env);
       return;
     }
-    gz(body)
+    const f = form ^ (env.try % 2); // sent again: the other way
+    gz(body).then((b) => (f ? wrap(b) : b))
       .then((b) => fetch(endpoint(), {
         method: 'POST', body: b, keepalive: (b.size || b.length * 3) < 6e4, credentials: cfg.server_cookie ? 'include' : 'omit',
         referrerPolicy: 'origin' // the page URL travels in the payload (redacted); never in a Referer header
       }))
-      .then((r) => { if (r.status === 429 || r.status >= 500) store(env); }, () => store(env));
+      .then((r) => {
+        const s = r.status;
+        if (r.ok && f !== form) { form = f; lsSet('ts_form', f ? now() + 864e5 : null); }
+        if ((s > 400 && s !== 413) || (s === 400 && f && env.try < 3)) store(env); // 400 to a form: a collector older than it
+      }, () => store(env));
   };
 
   // Undelivered batches wait in localStorage (bounded) and are retried with backoff.
@@ -582,8 +598,8 @@
     if (++chunkCount > MAX_CHUNKS_PER_MINUTE) return;
     const to = at('chunk') + '&k=' + kind + '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id) +
       '&pid=' + enc(pid) + '&seq=' + seq + '&ts=' + t0 + '&url=' + enc(cut(scrub(pageUrl), 1000)) + (extra || '');
-    if (beacon && unloadSend(to, body)) return;
-    if (w.fetch) fetch(to, { method: 'POST', body, credentials: 'omit', referrerPolicy: 'origin' }).catch(noop);
+    if (beacon && unloadSend(to, form ? asForm(body) : body)) return;
+    if (w.fetch) Promise.resolve(form ? wrap(body) : body).then((b) => fetch(to, { method: 'POST', body: b, credentials: 'omit', referrerPolicy: 'origin' })).catch(noop);
   };
   const api = {
     v: VERSION, site: siteId, base, on, safe, log, rid, now, hash, gz, chunk, enabled, cut, scrub, excluded,

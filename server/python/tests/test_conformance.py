@@ -10,6 +10,7 @@ connector whose code and runtime are present).
 
 from __future__ import annotations
 
+import base64
 import gzip
 import hashlib
 import hmac
@@ -334,6 +335,48 @@ def test_gzip_and_content_types(connector):
     form = ("d=" + urllib.request.quote(json.dumps(_env(vid3)))).encode()
     assert connector.post(None, raw=form, headers={"Content-Type": "application/x-www-form-urlencoded"})[0] == 204
     assert len(connector.hits_for(vid2)) == 2 and len(connector.hits_for(vid3)) == 2
+
+
+def _form(data):
+    """As the tracker sends a body behind a web application firewall: base64 in the form field `b`."""
+    return b"b=" + base64.b64encode(data).rstrip(b"=").replace(b"+", b"_").replace(b"/", b".")
+
+
+FORM = {"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"}
+
+
+@pytest.mark.parametrize("pad", range(4))
+@pytest.mark.parametrize("zipped", (False, True))
+def test_bodies_in_a_form_field(connector, zipped, pad):
+    vid = _vid()
+    env = _env(vid)
+    env["pad"] = "é>?~" * 40 + "x" * pad  # every length modulo 3, and the characters of the two special letters
+    data = json.dumps(env, ensure_ascii=False).encode("utf-8")
+    raw = _form(gzip.compress(data) if zipped else data)
+    assert connector.post(None, raw=raw, headers=FORM)[0] == 204
+    req = connector.request_for(vid)
+    assert req["body_encoding"] == ("gzip" if zipped else "identity") and req["body_bytes"] == len(raw)
+    assert req["content_type"] == FORM["Content-Type"] and json.loads(req["envelope"])["pad"] == env["pad"]
+    assert len(connector.hits_for(vid)) == 2
+
+
+@pytest.mark.parametrize("raw", (b"b=", b"b=abcde", b"b=ab%2B1", b"b=e30&c=1"))
+def test_a_form_field_that_is_not_base64_is_unreadable(connector, raw):
+    assert connector.post(None, raw=raw, headers=FORM)[0] == 400
+
+
+def test_chunks_in_a_form_field(connector):
+    sid = "s" + uuid.uuid4().hex[:15]
+    payload = json.dumps([{"type": 2, "timestamp": 1, "data": "\x00\xff~?>"}]).encode()
+    sent = {"a": payload, "b": gzip.compress(payload)}
+    for k, data in sent.items():
+        raw = _form(data)
+        assert connector.request("POST", "/chunk?site=conf&k=mouse&sid=%s&seq=0" % (sid + k), raw,
+                                 dict(FORM, Origin="https://conf.example"))[0] == 204
+        row = connector.rows("replay.db", "SELECT * FROM chunks WHERE session_id = ?", (sid + k,))[0]
+        assert gzip.decompress(row["payload"]) == payload
+        meta = json.loads(row["meta"])
+        assert meta["bytes"] == len(raw) and meta["sent_encoding"] == ("identity" if k == "a" else "gzip")
 
 
 @pytest.mark.parametrize("raw,error", [(b"{oops", "bad_json"), (b"[1]", "not_an_object"), (b"\x1f\x8bjunk", "bad_gzip"),

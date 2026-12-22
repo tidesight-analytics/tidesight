@@ -449,6 +449,30 @@ test('the single-file bundle copes with clobbering markup too', async ({ page, r
   expect(await page.evaluate(() => typeof window.tidesight === 'function' && !!window.tidesight.v)).toBe(true);
 });
 
+// ModSecurity with the OWASP rules, as many shared hosts run it, refuses compressed bodies with a page of its own (no CORS
+// headers, so the browser reports a network failure); the collector behind it must still get every batch.
+test('a firewall that refuses compressed batches gets them as a form field, from then on', async ({ page, request }) => {
+  const seen = [];
+  await page.route(/:8787\/collect\?/, async (route) => {
+    const body = route.request().postDataBuffer();
+    const kind = body && body[0] === 0x1f && body[1] === 0x8b ? 'gzip' : (await route.request().allHeaders())['content-type'].includes('form') ? 'form' : 'plain';
+    seen.push(kind);
+    if (kind === 'gzip') await route.fulfill({ status: 418, contentType: 'text/html', body: '<h1>I am a teapot</h1>' });
+    else await route.continue();
+  });
+  await page.goto('/index.html?site=core');
+  const vid = await visitorId(page);
+  await page.evaluate(() => { tidesight('track', 'long_one', { text: 'é>?~ select * from users '.repeat(20), more: 'x'.repeat(500), rest: 'y'.repeat(500) }); tidesight('flush'); });
+  const hits = await waitForHits(request, { vid }, (h) => named(h, 'long_one').length === 1, 15000);
+  expect(named(hits, 'long_one')[0].data.p.text).toBe('é>?~ select * from users '.repeat(20));
+  expect(seen).toContain('gzip');
+  expect(seen).toContain('form');
+  const before = seen.length;
+  await page.evaluate(() => { tidesight('track', 'next_one', { text: 'z'.repeat(490), more: 'x'.repeat(490), rest: 'y'.repeat(490) }); tidesight('flush'); });
+  await waitForHits(request, { vid }, (h) => named(h, 'next_one').length === 1);
+  expect(new Set(seen.slice(before))).toEqual(new Set(['form']));
+});
+
 // A collector that is one PHP file (the PHP and WordPress editions on hosts without rewriting): the endpoint's name goes
 // in the query, and the plugins load from beside the script. The route stands for that file.
 test('a collector that is one file gets the endpoint in its query, and the plugins load from beside the script', async ({ page, request }) => {

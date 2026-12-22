@@ -15,6 +15,7 @@ instead of dropping them.
 
 from __future__ import annotations
 
+import base64
 import fnmatch
 import gzip
 import ipaddress
@@ -299,6 +300,22 @@ def read_body(environ: Dict[str, Any], limit: int) -> Tuple[Optional[bytes], int
             return None, len(body)
         return body, len(body)
     return b"", 0
+
+
+_FORM_BODY = re.compile(rb"b=([A-Za-z0-9_.]+)")
+
+
+def form_body(body: bytes, content_type: Optional[str]) -> Optional[bytes]:
+    """The body inside a form field `b` (base64, `_` and `.` for `+` and `/`, no padding), or None when it is not
+    sent that way. Web application firewalls take compressed data, or text that looks like SQL, for an attack; the
+    tracker then sends its requests so (docs/protocol.md)."""
+    if not content_type or "application/x-www-form-urlencoded" not in content_type.lower():
+        return None
+    m = _FORM_BODY.fullmatch(body)
+    if not m or len(m.group(1)) % 4 == 1:
+        return None
+    data = m.group(1).replace(b"_", b"+").replace(b".", b"/")
+    return base64.b64decode(data + b"=" * (-len(data) % 4))
 
 
 def gunzip_bounded(body: bytes, max_out: int) -> bytes:
@@ -617,7 +634,10 @@ class Collector:
             status = "413 Payload Too Large"
             stored_size = s["max_payload_kb"] * 1024 + 1  # what was read, not what the request claims
         else:
-            envelope, error, encoding, data = self._parse_envelope(body, environ, s, content_type)
+            inner = form_body(body, content_type)
+            if inner is not None:
+                body = inner
+            envelope, error, encoding, data = self._parse_envelope(body, environ, s, content_type if inner is None else None)
             rec.body_encoding = encoding
             stored_size = max(size, len(data))
             if error:
@@ -757,6 +777,9 @@ class Collector:
         if self._refused_early(cfg, environ, site, chunk=True, size=size + len(query)):
             return _respond(start_response, "429 Too Many Requests", self._base_headers(cfg) + cors +
                             [("Retry-After", "60")])
+        inner = form_body(body, environ.get("CONTENT_TYPE"))
+        if inner is not None:
+            body = inner
         kind = qs.get("k") if qs.get("k") in CHUNK_KINDS else "_invalid"
         error = None if kind != "_invalid" else "unknown_kind"
         if not body:
