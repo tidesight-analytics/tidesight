@@ -24,7 +24,7 @@ Traffic ebbs and flows like a tide; *sight* is the insight you get from watching
 Tidesight is web analytics you host yourself, for any number of websites. A small tracker sends every pageview, event, click, scroll, Web Vital and error to a collector that stores them **raw**, on your server. Jobs then derive sessions, places, devices, channels, bots and identities, and a dashboard as complete as the big tools shows it all: comparisons, filters, segments, goals, funnels, retention, heatmaps, session replays and visitor timelines.
 
 - **Collect** with a small JavaScript tracker (`ts.js`, about 8 KB gzip) and plugins loaded only where they are switched on.
-- **Ingest** with a Python collector that uses only the standard library and appends every hit, raw, to SQLite. It runs on cheap shared hosting: FastCGI or CGI (or Passenger), cron, no daemons.
+- **Ingest** with a collector that needs nothing installed and appends every hit, raw, to SQLite. It runs on cheap shared hosting, in Python (FastCGI or CGI, cron, no daemons) or in PHP, inside WordPress, or in a container.
 - **Analyse** with re-runnable jobs, and a dashboard on top of a small JSON API that your scripts can use too.
 
 Data-rich by default, every family of data points has a per-site switch, and a privacy mode (IP truncation or hashing, retention windows, Do Not Track and GPC, no fingerprinting) is a configuration change plus a clean-up job.
@@ -35,12 +35,31 @@ Data-rich by default, every family of data points has a per-site switch, and a p
 
 ## Get started
 
+**Your AI agent can do it.** Paste this into Claude Code, Codex, Gemini CLI, Cursor or any agent that has a terminal:
+
+```
+Install Tidesight, a self-hosted web analytics program, for my website, and check that it counts visits.
+Follow https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/INSTALL.md
+Ask me for what you cannot find out yourself, such as how to reach my hosting.
+```
+
+Or do it yourself:
+
+| You have | Do this |
+|---|---|
+| **A WordPress website** | Upload [tidesight-wordpress.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip) in Plugins → Add New → Upload Plugin, and activate it. No tag to paste, no account to create: the statistics are in wp-admin ([more](docs/wordpress.md)). |
+| **A host with PHP** (nearly every one) | Unpack [tidesight-php.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip) in the folder of a subdomain such as `stats.example.com`, and open it ([more](docs/install-php.md)). |
+| **A shared host with Python and SSH** | `curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz \| tar xz && python3 app/install.py` in the subdomain's folder ([more](INSTALL.md#c-a-shared-host-with-python)). |
+| **A server of your own** | `docker run -d -p 127.0.0.1:8080:8080 -v tidesight:/data -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight`, or `python3 app/serve.py` without Docker ([more](docs/deploy-server.md)). |
+
+Each is the whole of Tidesight, for any number of websites. [**INSTALL.md**](INSTALL.md) has every step.
+
 ### 1. Try it on your computer
 
 Python 3.9 or later, nothing else.
 
 ```sh
-git clone https://github.com/tidesight-analytics/tidesight.git && cd tidesight-analytics.github.io
+git clone https://github.com/tidesight-analytics/tidesight.git && cd tidesight
 python tools/demo.py --out demo-data
 python server/python/devserver.py --config demo-data/tidesight.toml --no-auth --port 8790
 ```
@@ -51,21 +70,13 @@ Then open <http://127.0.0.1:8790/dashboard/>. The demo sends 60 days of visits t
 
 ### 2. Put it on your host
 
-On Dreamhost or any host with Python (FastCGI or CGI) and cron, everything lives in one folder, the website's: the code in `app/`, the data in `data/`, the configuration beside them, behind an `.htaccess` that sends every request to the app. Tidesight checks from the outside, every ten minutes, that none of its files can be downloaded.
+One of the four ways above. Everything lives in one folder: the code, the data, the configuration. Tidesight checks from the outside, every ten minutes, that none of its files can be downloaded, and the dashboard's Status page says so if one can.
 
-```sh
-cd ~/stats.example.com        # the website's folder
-curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
-cp app/server/python/tidesight.fcgi . && chmod 755 tidesight.fcgi
-cp app/server/python/web.htaccess .htaccess
-cp app/config/tidesight.example.toml tidesight.toml    # then set public_url, and add the cron lines
-```
-
-[**The step-by-step deployment guide**](docs/deploy-dreamhost.md) covers the host check (`tools/sqlite_host_test.py`), HTTPS, the configuration, the cron lines and the firewall. A host that runs PHP but not Python web apps can collect with the [PHP connector](server/php/README.md); [Node](server/node/README.md) and [Cloudflare Workers](server/worker/README.md) work too.
+Visits can also be collected apart from the dashboard, by the [PHP](server/php/README.md), [Node](server/node/README.md) or [Cloudflare Workers](server/worker/README.md) connector: [`docs/connectors.md`](docs/connectors.md).
 
 ### 3. Create the first account
 
-The first time the dashboard opens, it asks for a setup code that Tidesight wrote on the server, so that a bot finding a new installation first cannot claim it.
+The first time the dashboard opens, it asks for a setup code that Tidesight wrote on the server, so that a bot finding a new installation first cannot claim it. In WordPress there is nothing to create: people use the accounts they have.
 
 <img alt="The first-account form: the setup code read on the server, a user name and a password" src="docs/images/setup.png">
 
@@ -213,7 +224,11 @@ Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md) and [`CONTRI
 - [Database schema](docs/schema.md)
 - [Data-point catalogue](docs/datapoints.md)
 - [Configuration](docs/configuration.md)
-- [Deploying on Dreamhost](docs/deploy-dreamhost.md)
+- [Installing Tidesight: every way, for people and AI agents](INSTALL.md)
+- [WordPress](docs/wordpress.md)
+- [The PHP edition](docs/install-php.md)
+- [On a server of your own](docs/deploy-server.md)
+- [On Dreamhost and other shared hosts with Python](docs/deploy-dreamhost.md)
 - [Search engines: Google Search Console and Bing](docs/search-engines.md)
 - [Importing history from GA4, Plausible or Matomo](docs/history.md)
 - [Privacy mode and clean-up jobs](docs/privacy.md)
@@ -222,7 +237,7 @@ Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md) and [`CONTRI
 
 ## Status
 
-Every phase of the plan is built and tested: collector, tracker, enrichment, behaviour plugins, session replay, dashboard and API, people and updates, privacy mode and maintenance jobs, and the PHP, Node and Worker connectors. It runs in production on Dreamhost shared hosting (FastCGI, SQLite with WAL, everything in one folder). Still open: trying the PHP and Worker connectors on live hosts. See [`docs/roadmap.md`](docs/roadmap.md).
+Every phase of the plan is built and tested: collector, tracker, enrichment, behaviour plugins, session replay, dashboard and API, people and updates, privacy mode and maintenance jobs, the PHP, Node and Worker connectors, the PHP edition and the WordPress plugin. It runs in production on Dreamhost shared hosting (FastCGI, SQLite with WAL, everything in one folder). Still open: trying the Worker connector on a live host. See [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Licence
 

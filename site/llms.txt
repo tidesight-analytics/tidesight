@@ -1,0 +1,26 @@
+# Tidesight
+
+> Web analytics you host yourself, for any number of websites: pageviews, events, sources, search queries, Core Web Vitals, heatmaps, session replays, funnels and goals, kept raw in SQLite files on your own server. MIT licence. It runs on shared hosting, inside WordPress, in a container or as one Python program.
+
+To install it for somebody, follow [INSTALL.md](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/INSTALL.md): it helps choose the way, gives every command, and says what to check and what to ask first.
+
+## Install
+
+- [INSTALL.md](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/INSTALL.md): every way to install, for people and AI agents
+- [WordPress plugin](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/wordpress.md)
+- [PHP edition](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/install-php.md)
+- [Shared host with Python](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/deploy-dreamhost.md)
+- [Own server, Docker](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/deploy-server.md)
+- [Configuration](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/configuration.md)
+
+## Use
+
+- [Tracker](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/tracker.md): the tag, custom events, known users, consent
+- [Dashboard API](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/api.md): everything the dashboard shows and changes, as JSON
+- [Privacy](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/privacy.md)
+- [Live demo](https://tidesight-analytics.github.io/demo/)
+
+## Work on it
+
+- [AGENTS.md](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/AGENTS.md): layout, commands, rules
+- [Architecture](https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/architecture.md)

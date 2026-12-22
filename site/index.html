@@ -219,37 +219,29 @@
     <section class="start" id="start" aria-labelledby="start-title">
       <div class="wrap">
         <p class="eyebrow">Get started</p>
-        <h2 id="start-title">From zero to your first visitor, <em>in five steps</em>.</h2>
+        <h2 id="start-title">From zero to your first visitor, <em>in four steps</em>.</h2>
         <ol class="steps">
-          <li class="step">
-            <div class="step-text">
-              <h3>Try it on your computer</h3>
-              <p>Python 3.9 or later, nothing else. The demo makes 60 days of visits to three made-up websites, through the real collector and jobs.</p>
-              <div class="code"><div class="code-head"><span>Terminal</span><button class="copy" type="button" aria-label="Copy the commands">Copy</button></div><pre><code>git clone https://github.com/tidesight-analytics/tidesight.git
-cd Tidesight
-python tools/demo.py --out demo-data
-python server/python/devserver.py --no-auth --port 8790 \
-  --config demo-data/tidesight.toml</code></pre></div>
-              <p class="small">Then open <code>http://127.0.0.1:8790/dashboard/</code>.</p>
-            </div>
-            <figure class="step-shot"><img src="images/properties.png" width="1440" height="900" loading="lazy" alt="The three demo properties in the dashboard: a surf shop, a magazine and a web app"></figure>
-          </li>
           <li class="step wide">
             <div class="step-text">
-              <h3>Put it on your host</h3>
-              <p>Unpack the latest release in your website's folder, copy two files next to it, write <code>tidesight.toml</code> and add one cron line. The guide walks through it, for Dreamhost and similar hosts.</p>
-              <div class="code"><div class="code-head"><span>Terminal, on the server</span><button class="copy" type="button" aria-label="Copy the commands">Copy</button></div><pre><code>cd ~/stats.example.com    # your website's folder
-curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
-cp app/server/python/tidesight.fcgi . &amp;&amp; chmod 755 tidesight.fcgi
-cp app/server/python/web.htaccess .htaccess
-cp app/config/tidesight.example.toml tidesight.toml</code></pre></div>
-              <p class="small"><a href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/deploy-dreamhost.md">The step-by-step deployment guide →</a></p>
+              <h3>Install it, or have it installed</h3>
+              <p>Your AI agent can do it. Paste this into Claude Code, Codex, Gemini CLI, Cursor or any agent that has a terminal:</p>
+              <div class="code prompt"><div class="code-head"><span>Prompt for your agent</span><button class="copy" type="button" aria-label="Copy the prompt">Copy</button></div><pre><code>Install Tidesight, a self-hosted web analytics program, for my website, and check that it counts visits.
+Follow https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/INSTALL.md
+Ask me for what you cannot find out yourself, such as how to reach my hosting.</code></pre></div>
+              <p>Or do it yourself. Each of these is the whole of Tidesight, for any number of websites:</p>
             </div>
+            <ul class="ways">
+              <li><h4>WordPress</h4><p>Upload the plugin in wp-admin and activate it. No tag to paste, no account to create.</p><a href="https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip">tidesight-wordpress.zip</a> <a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/wordpress.md">Guide</a></li>
+              <li><h4>A host with PHP</h4><p>Unpack a zip in the folder of a subdomain and open its address. No database, no cron job.</p><a href="https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip">tidesight-php.zip</a> <a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/install-php.md">Guide</a></li>
+              <li><h4>A shared host with Python</h4><p>Over SSH: unpack the release and run <code>python3 app/install.py</code>. It sets up the rest and checks it.</p><a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/INSTALL.md#c-a-shared-host-with-python">Guide</a></li>
+              <li><h4>Your own server</h4><p>One container, or one Python program with nothing else to install.</p><a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/deploy-server.md">Guide</a></li>
+            </ul>
+            <p class="small">Only a look first? <a href="demo/#/overview?site=demo">The live demo</a>, or <a href="https://github.com/tidesight-analytics/tidesight#1-try-it-on-your-computer">the same on your computer</a>.</p>
           </li>
           <li class="step">
             <div class="step-text">
               <h3>Create the first account</h3>
-              <p>The first time the dashboard opens, it asks for a setup code that only someone with access to the server can read, so a bot that finds a new installation first cannot claim it. Invite your team afterwards with one-time links.</p>
+              <p>The first time the dashboard opens, it asks for a setup code that only someone with access to the server can read, so a bot that finds a new installation first cannot claim it. In WordPress, people use the accounts they have. Invite your team afterwards with one-time links.</p>
             </div>
             <figure class="step-shot"><img src="images/setup.png" width="1440" height="900" loading="lazy" alt="The first-account form: the setup code read on the server, a user name and a password"></figure>
           </li>

@@ -159,15 +159,21 @@ export function snippetBlock(p, publicUrl) {
   const bare = p.privacy.cookieless ? ' data-cookieless' : '';
   const tag = '<script async src="' + base + 'ts.js" data-site="' + p.id + '"' + bare + '></script>';
   const all = '<script async src="' + base + 'ts.all.js" data-site="' + p.id + '"' + bare + '></script>';
+  const host = new URL(base).origin;
+  const prompt = 'Add this web analytics tag to the <head> of every page of ' + (p.domains[0] || p.label) + ', in the layout or template its pages share:\n\n' + tag
+    + '\n\nIf the site sends a Content-Security-Policy, allow ' + host + ' in script-src and connect-src. Change nothing else, and ask me before you publish. '
+    + 'Then open a page in a browser and check that it sends a request to ' + base + 'collect.\n'
+    + 'Custom events, consent and single-page apps: https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/docs/tracker.md';
   const pixel = '<noscript><img src="' + base + 'p.gif?site=' + encodeURIComponent(p.id) + '" alt="" width="1" height="1"></noscript>';
   const block = (title, code, help) => el('div', { class: 'snippet' }, el('div', { class: 'snippet-head' }, el('b', { text: title }), el('span', { class: 'spacer' }), copyButton(code)),
     el('pre', { class: 'code', text: code }), help ? el('p', { class: 'note', text: help }) : null);
   return el('div', { class: 'snippets' },
     block('Tracking code', tag, 'Loads the core (about 8 KB) and only the plugins this property switches on.'),
+    block('Or have your AI agent add it', prompt, 'Paste this into Claude Code, Codex, Cursor… in the website’s project.'),
     el('details', { class: 'advanced' }, el('summary', { text: 'Other ways to install' }),
       block('One file with every plugin', all, 'One request instead of several; larger.'),
       block('Visitors without JavaScript', pixel, 'Counts pageviews when scripts are off (no engagement, no events).'),
-      el('p', { class: 'note', text: 'With a Content Security Policy, allow ' + base.replace(/\/$/, '') + ' in script-src and connect-src (img-src for the pixel). Custom events: tidesight("track", "signup", {plan: "pro"}). See docs/tracker.md.' })));
+      el('p', { class: 'note', text: 'With a Content Security Policy, allow ' + host + ' in script-src and connect-src (img-src for the pixel). Custom events: tidesight("track", "signup", {plan: "pro"}). See docs/tracker.md.' })));
 }
 
 const FLAG_TEXT = {
