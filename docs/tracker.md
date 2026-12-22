@@ -82,6 +82,10 @@ A page the browser prepares in the background (speculation rules, `prerender` li
 
 Route changes through the History API (`pushState`, `replaceState`, back and forward) are pageviews, and so are hash routes (`#/…`, `#!…`) by default. The site's `hash_mode` and `spa_replace` settings refine this (`docs/configuration.md`). On each route change the tracker reports the engaged time of the page being left, so time on page stays right in an SPA.
 
+## Visits
+
+A visit ends after 30 minutes without activity (`session_timeout_min`), and the next sign of activity on the page still open, even a mouse move, starts a new one: a visit can therefore begin without a pageview, and is then counted as direct.
+
 ## Reliability
 
 The tracker never lets an error reach the page. Events are batched, compressed when the browser supports it, sent with a `keepalive` request when the page is hidden or closed (`sendBeacon` in browsers without it), and kept in localStorage for a later retry when the network is down (bounded, with backoff, a few batches at a time). Every event carries a unique id, so a batch sent twice is counted once.
