@@ -1,5 +1,6 @@
-# The Python tests on Linux (POSIX permissions, the oldest and newest supported Pythons), for every push and pull
-# request. The browser tests and the other connectors' conformance run locally (AGENTS.md).
+# On Linux, for every push and pull request: the Python tests (POSIX permissions, the oldest and newest supported
+# Pythons), the same tests translated to PHP, the WordPress plugin in a real WordPress, and the container. The browser
+# tests and the other connectors' conformance run locally (AGENTS.md).
 name: Tests
 
 on:
@@ -28,3 +29,86 @@ jobs:
         run: python -m pytest -q
         env:
           TIDESIGHT_CONNECTORS: python
+
+  php:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["7.4", "8.5"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: sqlite3, pdo_sqlite, mbstring, zlib
+          coverage: none
+      - name: The Python tests, in PHP
+        run: python tools/py2php/tests/run.py --php "$(command -v php)" --jobs 4
+
+  wordpress:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["7.4", "8.5"]
+    services:
+      db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: test
+          MARIADB_DATABASE: wordpress
+        ports: ["3306:3306"]
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      SITE: /tmp/wordpress
+      URL: http://127.0.0.1:8080
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: sqlite3, pdo_sqlite, mbstring, zlib, mysqli
+          tools: wp-cli
+          coverage: none
+      - name: WordPress
+        run: |
+          wp core download --path="$SITE"
+          wp config create --path="$SITE" --dbname=wordpress --dbuser=root --dbpass=test --dbhost=127.0.0.1
+          wp core install --path="$SITE" --url="$URL" --title=Test --admin_user=admin --admin_password=admin-test \
+            --admin_email=admin@example.com --skip-email
+          PHP_CLI_SERVER_WORKERS=6 nohup wp server --path="$SITE" --host=127.0.0.1 --port=8080 > server.log 2>&1 &
+      - name: The plugin
+        run: |
+          python tools/build_wordpress.py
+          python wordpress/tests/check.py --url "$URL" --path "$SITE" --wp wp
+      - if: failure()
+        run: tail -50 server.log
+
+  container:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start
+        run: |
+          docker build -t tidesight .
+          docker run -d --name tidesight -p 8080:8080 -v tidesight:/data -e TIDESIGHT_URL=http://localhost:8080 tidesight
+      - name: It answers, before and after a restart
+        run: |
+          answers() {
+            for i in $(seq 40); do curl -fs http://localhost:8080/health && return; sleep 1; done
+            docker logs tidesight; exit 1
+          }
+          answers | grep '"ok"'
+          curl -fsI http://localhost:8080/ts.js
+          curl -fs http://localhost:8080/dashboard/ | grep -i tidesight > /dev/null
+          docker logs tidesight 2>&1 | grep -i setup
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/tidesight.toml)" = 404
+          docker restart tidesight
+          answers | grep '"ok"'
