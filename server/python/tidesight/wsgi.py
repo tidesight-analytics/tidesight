@@ -566,9 +566,9 @@ class App:
 
                 def upsert(table: Dict[str, Dict[str, Any]]) -> bool:
                     entry = dict(table.get(name) or {})
-                    if "hash" not in entry:
+                    if not entry.get("hash"):  # unknown until now, or invited and not signed in yet
                         entry["hash"] = new_hash
-                        entry["created_at"] = int(time.time() * 1000)
+                        entry["created_at"] = entry.get("created_at") or int(time.time() * 1000)
                     entry["role"] = role
                     table[name] = entry
                     return True
@@ -576,6 +576,8 @@ class App:
                 try:
                     users.update(cfg.data_dir, upsert)
                     users.remove_setup_code(cfg.data_dir)
+                    if existing is None:  # an invitation has served its purpose
+                        web.delete_links(name)
                 except (users.UsersError, TimeoutError, OSError) as exc:
                     log.error("SSO user update failed: %s", exc)
                     return _respond(start_response, "503 Service Unavailable",
