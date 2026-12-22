@@ -85,6 +85,7 @@ What Tidesight is doing has a name, computed in one place (`states.py`) and give
 
 | `state.` | Names | Kept in | What changes it |
 |---|---|---|---|
+| `access` | `open` (a read-only demo), `ready` (people sign in), `none` (no user yet: the setup code creates the first account), `unreadable` (`users.json` cannot be read: nobody can sign in) | `users.json`, `[dashboard]` of the configuration file | The first account, the Users page, `jobs.py user`; `Config.access` names it. |
 | `cron.state` | `never`, `running`, `ok`, `failed` (a job failed the last time it ran), `interrupted` (runs start and none has ended for 15 minutes) | `cron.json` | `jobs.py cron` writes when it starts, after each job, and when it ends. |
 | `cron.steps.<job>` | `state`: `ok`, `failed`, `skipped` (another run was doing it); `at`, `seconds`, `error`, and `since` when it fails (the first failure in a row) | `cron.json` | The job, each time it runs. One that is not due keeps its last outcome. |
 | `deletions` | The properties whose data waits to be deleted: `site_id`, `requested_at` | `web.db` | The dashboard adds one with **Delete property and data**; the next cron run carries it out. |

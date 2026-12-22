@@ -369,7 +369,10 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     out: Dict[str, Any] = {"version": __version__, "data_dir": cfg.data_dir, "storage_mode": cfg.server["storage_mode"],
                            "sites": sorted(cfg.sites), "dashboard_users": len(cfg.dashboard["users"]),
                            "warnings": cfg.warnings, "files": {}}
-    if not cfg.dashboard["users"]:
+    if cfg.access == "unreadable":
+        out["next_step"] = ("nobody can sign in to the dashboard: %s. Repair the file or restore it from a backup "
+                            "(jobs.py backup keeps copies)" % cfg.users_error)
+    elif cfg.access == "none":
         out["next_step"] = ("no dashboard user yet: open the dashboard and enter the setup code of %s (or run "
                             "jobs.py setup-link, or jobs.py user set NAME)" % users_mod.setup_path(cfg.data_dir))
     check = webcheck.state(cfg)
@@ -635,6 +638,9 @@ def cmd_history(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
 
 def cmd_setup_link(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """The address that opens the dashboard's first-account form with the setup code filled in."""
+    if cfg.access == "unreadable":
+        raise SystemExit("Tidesight has users, but they cannot be read: %s. Repair the file or restore it from a backup."
+                         % cfg.users_error)
     if cfg.dashboard["users"]:
         raise SystemExit("Tidesight already has users (jobs.py user list): add people on the dashboard's Users page, "
                          "or with `user set NAME`.")

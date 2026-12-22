@@ -589,7 +589,8 @@ async function boot() {
     } catch (err) {
       if (err.status === 401) { showLogin(); return; }
       if (err.status === 403 && err.body && err.body.setup) { showSetup(setupCode); return; }
-      document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, el('strong', { text: 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
+      document.getElementById('view').replaceChildren(el('div', { class: 'error-box' }, el('strong', {
+        text: err.body && err.body.access === 'unreadable' ? 'Nobody can sign in now. ' : 'The dashboard API is not reachable. ' }), el('span', { text: err.message })));
       return;
     }
     if (state.me && state.me.setup) { showSetup(setupCode, state.me.code_file); return; }

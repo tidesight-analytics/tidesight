@@ -278,7 +278,7 @@ class App:
         from .admin import read_body
         if environ.get("REQUEST_METHOD", "GET").upper() != "POST":
             return _json(start_response, "405 Method Not Allowed", {"error": "POST a user name and password"})
-        if self.require_auth and not cfg.dashboard["users"]:
+        if self.require_auth and cfg.access == "none":
             return _json(start_response, "403 Forbidden", {"error": "no dashboard users are configured", "setup": True})
         try:
             body = read_body(environ)
@@ -705,6 +705,11 @@ class App:
                 return _json(start_response, "403 Forbidden", {"error": problem})
         elif method not in ("GET", "HEAD"):
             return _json(start_response, "405 Method Not Allowed", {"error": "unsupported method"})
+        if self.require_auth and cfg.access == "unreadable" and endpoint != "logout":
+            return _json(start_response, "503 Service Unavailable", {
+                "error": "The file that lists Tidesight's users (users.json) cannot be read on the server. Repair it or "
+                         "restore it from a backup: jobs.py status says what is wrong.", "access": "unreadable"},
+                         [("Retry-After", "30")])
         if endpoint in PASSWORD_ENDPOINTS and not self._safe_for_passwords(cfg, environ):
             return _json(start_response, "403 Forbidden", {"error": "Passwords travel over HTTPS only: open the dashboard "
                                                            "with https://"})
@@ -716,7 +721,7 @@ class App:
             return self.setup(cfg, environ, start_response)
         if endpoint == "password_link":
             return self.password_link(cfg, environ, start_response)
-        if self.require_auth and not cfg.dashboard["users"]:
+        if self.require_auth and cfg.access == "none":
             # No user yet: the page offers to create the first one, with the setup code written on the server.
             from . import users
             if users.setup_code(cfg.data_dir) is None:

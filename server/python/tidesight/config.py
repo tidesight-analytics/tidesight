@@ -543,6 +543,17 @@ class Config:
             opts[fname] = merged
         return SiteConfig(site_id, settings, features, opts, privacy)
 
+    @property
+    def access(self) -> str:
+        """Who can open the dashboard: "open" (a read-only demo: anyone), "ready" (people sign in), "none" (no user yet:
+        the setup code creates the first account), or "unreadable" (users.json cannot be read and the configuration
+        file has no user: nobody can sign in, and that is no reason to offer a first account)."""
+        if self.dashboard["demo"]:
+            return "open"
+        if self.dashboard["users"]:
+            return "ready"
+        return "unreadable" if self.users_error else "none"
+
     def role(self, user: str) -> str:
         """"admin" (manages properties and users) or "viewer" (reads every report): users.role_of."""
         return users.role_of(user, self.file_users, self.dashboard.get("admins") or [], self.user_roles)
