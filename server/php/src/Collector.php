@@ -60,9 +60,16 @@ final class Request
                 }
             }
         }
+        $query = isset($s['QUERY_STRING']) ? (string) $s['QUERY_STRING'] : '';
+        // .../index.php?r=collect&site=...: for a server with neither rewriting nor path info (many nginx hosts).
+        if (($route === '' || $route === '/') && strncmp($query, 'r=', 2) === 0) {
+            $parts = explode('&', $query, 2);
+            $route = '/' . ltrim(rawurldecode((string) substr($parts[0], 2)), '/');
+            $query = isset($parts[1]) ? $parts[1] : '';
+        }
         $r->path = $route === '' ? '/' : Util::latin1($route);
         $r->fullPath = Util::latin1($decoded);
-        $r->query = Util::latin1(isset($s['QUERY_STRING']) ? (string) $s['QUERY_STRING'] : '');
+        $r->query = Util::latin1($query);
         return $r;
     }
 

@@ -32,15 +32,20 @@
   const safe = (fn) => function () { try { return fn.apply(this, arguments); } catch (e) { log(e); } };
   const listen = (t, ev, fn, o) => t.addEventListener(ev, safe(fn), o);
   const siteId = text(conf.site) || attr('site') || '';
-  // Where the collector is (and the plugins, which load from it as scripts): an http(s) URL, else nothing.
-  const base = (() => {
-    const src = script && script.src ? script.src.split(/[?#]/)[0] : '';
-    const u = text(conf.api) || attr('api') || src.slice(0, src.lastIndexOf('/') + 1);
+  // Where the collector is (and the plugins, which load from it as scripts): an http(s) URL, else nothing. A
+  // collector that is one PHP file takes the endpoint's name in its query (api "…/t.php?r="): its own address then
+  // serves no file, and the plugins load from `files`, or from beside this script.
+  const own = script && script.src ? script.src.split(/[?#]/)[0].replace(/[^/]*$/, '') : '';
+  const url = (u) => {
     try {
       const x = u ? new URL(u, loc.href) : null;
-      return x && /^https?:$/.test(x.protocol) ? (x.origin + x.pathname).replace(/\/+$/, '') : '';
-    } catch (e) { return ''; }
-  })();
+      return x && /^https?:$/.test(x.protocol) ? [(x.origin + x.pathname).replace(/\/+$/, ''), x.search] : ['', ''];
+    } catch (e) { return ['', '']; }
+  };
+  const given = text(conf.api) || attr('api');
+  const [apiUrl, apiQuery] = url(given || own);
+  const base = given && apiQuery ? url(text(conf.files) || attr('files') || own)[0] : apiUrl;
+  const at = (name) => apiUrl + (given && apiQuery ? apiQuery + name + '&' : '/' + name + '?') + 'site=' + enc(siteId);
   const auto = String(conf.auto != null ? conf.auto : attr('auto')) !== 'false';
   const addScript = (src, onload) => {
     const s = d.createElement('script');
@@ -165,7 +170,7 @@
   // ---- event queue and delivery
   let queue = [], timer = 0, due = 0, started = 0, silent = 0, dropped = 0, leaving = 0;
   let pid = rid(12), pageUrl = loc.href, lastUrl = pageUrl, pageSent = 0;
-  const endpoint = () => base + '/collect?site=' + enc(siteId); // the site in the URL too: refusals before parsing are counted for it
+  const endpoint = () => at('collect'); // the site in the URL too: refusals before parsing are counted for it
 
   // ---- URL redaction: secrets in URLs (login links, reset tokens, signed URLs…) never leave the browser.
   // The rules of server/python/tidesight/redact.py, which the collector applies to the Referer it stores, and the
@@ -575,10 +580,10 @@
     const m = Math.floor(now() / 6e4);
     if (m !== chunkMinute) { chunkMinute = m; chunkCount = 0; }
     if (++chunkCount > MAX_CHUNKS_PER_MINUTE) return;
-    const url = base + '/chunk?site=' + enc(siteId) + '&k=' + kind + '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id) +
+    const to = at('chunk') + '&k=' + kind + '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id) +
       '&pid=' + enc(pid) + '&seq=' + seq + '&ts=' + t0 + '&url=' + enc(cut(scrub(pageUrl), 1000)) + (extra || '');
-    if (beacon && unloadSend(url, body)) return;
-    if (w.fetch) fetch(url, { method: 'POST', body, credentials: 'omit', referrerPolicy: 'origin' }).catch(noop);
+    if (beacon && unloadSend(to, body)) return;
+    if (w.fetch) fetch(to, { method: 'POST', body, credentials: 'omit', referrerPolicy: 'origin' }).catch(noop);
   };
   const api = {
     v: VERSION, site: siteId, base, on, safe, log, rid, now, hash, gz, chunk, enabled, cut, scrub, excluded,
@@ -702,9 +707,9 @@
       try { cached = JSON.parse(lsGet('ts_cfg_' + siteId)); } catch (e) { /* none */ }
       if (cached && cached.c && now() - cached.at < 864e5) {
         cmds._config(cached.c);
-        if (now() - cached.at > 3e5 && base) addScript(base + '/config.js?site=' + enc(siteId));
+        if (now() - cached.at > 3e5 && apiUrl) addScript(at('config.js'));
       } else {
-        if (base) addScript(base + '/config.js?site=' + enc(siteId));
+        if (apiUrl) addScript(at('config.js'));
         cfgTimer = setTimeout(safe(start), 3000);
       }
     })();

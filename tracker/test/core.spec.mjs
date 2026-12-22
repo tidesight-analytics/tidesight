@@ -449,6 +449,30 @@ test('the single-file bundle copes with clobbering markup too', async ({ page, r
   expect(await page.evaluate(() => typeof window.tidesight === 'function' && !!window.tidesight.v)).toBe(true);
 });
 
+// A collector that is one PHP file (the PHP and WordPress editions on hosts without rewriting): the endpoint's name goes
+// in the query, and the plugins load from beside the script. The route stands for that file.
+test('a collector that is one file gets the endpoint in its query, and the plugins load from beside the script', async ({ page, request }) => {
+  const asked = [];
+  await page.route(/\/one\.php\?r=/, async (route) => {
+    const url = new URL(route.request().url());
+    const name = url.searchParams.get('r');
+    asked.push(name);
+    expect(url.search.startsWith('?r=' + name + '&site=')).toBe(true);
+    const to = API + '/' + name + '?' + url.search.slice(('?r=' + name + '&').length);
+    await route.fulfill({ response: await route.fetch({ url: to }) });
+  });
+  const files = [];
+  page.on('request', (r) => { if (/\/ts\/[a-z]+\.js/.test(r.url())) files.push(r.url()); });
+  await page.addInitScript((api) => { window.tidesightConfig = { api: api + '/one.php?r=' }; }, API);
+  await page.goto('/plugins.html?site=plugins');
+  const vid = await visitorId(page);
+  await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 1);
+  await expect.poll(() => files.length).toBeGreaterThan(0);
+  expect(files.every((u) => u.startsWith(API + '/ts/'))).toBe(true);
+  expect(asked).toContain('config.js');
+  expect(asked).toContain('collect');
+});
+
 test('requests send only the origin as Referer, even when the page allows more', async ({ page, request }) => {
   await page.goto('/referrer.html?site=core&x=PRIVATE-123');
   const vid = await visitorId(page);

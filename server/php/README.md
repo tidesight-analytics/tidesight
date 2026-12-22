@@ -66,7 +66,7 @@ Without a configuration every endpoint answers `503 configuration error` and the
 
 Notes:
 
-- **Without `mod_rewrite`**, use path info: point the tracker's `data-api` at `https://stats.example.com/index.php`; the connector routes `…/index.php/collect`, `…/index.php/p.gif`, and so on.
+- **Without `mod_rewrite`**, use path info: point the tracker's `data-api` at `https://stats.example.com/index.php`; the connector routes `…/index.php/collect`, `…/index.php/p.gif`, and so on. Where path info does not reach PHP either (many nginx hosts), use `data-api="https://stats.example.com/index.php?r="`: the endpoint's name then goes in the query (`…/index.php?r=collect&site=…`), and the tracker loads its plugins from beside `ts.js`.
 - In a sub-directory, if the rules do not match, uncomment `RewriteBase` in `.htaccess`.
 - `.htaccess` passes the `Authorization` header on to PHP so that its presence is recorded (its value is always redacted, as in Python).
 - `.htaccess` also denies, by file name and even without `mod_rewrite`, what must never be downloaded should it end up in the web root: `*.json` (except the `/config.json` endpoint), `*.toml`, `*.db`, `*.sqlite`, `-wal`/`-shm`/`-journal` files, `*.jsonl` spool files, logs (`*.log`, `error_log`), `.secret`, `.error-log`, `.sqlite-down`, `*.ini`, `*.md` and editor backups; and it turns directory listings off (`Options -Indexes`; if the host forbids `Options` in `.htaccess`, every request answers `500`: remove that line).

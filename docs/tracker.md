@@ -35,11 +35,12 @@ The core (`ts.js`, about 8 KB gzip) records pageviews, SPA route changes, custom
 | Attribute | Meaning |
 |---|---|
 | `data-site` | The site id. Required. |
-| `data-api` | The collector's base URL, when `ts.js` is served from somewhere else (for example copied onto the site itself). By default it is the folder `ts.js` was loaded from. |
+| `data-api` | The collector's base URL, when `ts.js` is served from somewhere else (for example copied onto the site itself). By default it is the folder `ts.js` was loaded from. A URL with a query (`https://example.com/stats/index.php?r=`) gets the endpoint's name after it, for a PHP collector on a server without rewriting (`server/php/README.md`). |
+| `data-files` | With such a `data-api`: the folder of the plugins (`ts/<plugin>.js` inside it). By default the folder `ts.js` was loaded from. |
 | `data-auto="false"` | No automatic pageviews and no SPA route tracking: the page calls `tidesight('page')` itself. |
 | `data-debug` | Log what the tracker does to the browser console. |
 
-The same settings can be given as `window.tidesightConfig = {site, api, auto, debug}` before the script.
+The same settings can be given as `window.tidesightConfig = {site, api, files, auto, debug}` before the script.
 
 Markup on the page is never trusted for these: an element with `id="tidesightConfig"` or `name="currentScript"` in user content (DOM clobbering) cannot point the tracker elsewhere. The configuration object counts only if it is a plain object, the tracker finds its own `<script>` through the document's accessor, and it only loads scripts (configuration, plugins, the replay recorder) from its own `http(s)` base URL.
 
