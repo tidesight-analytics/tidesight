@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Tries the PHP edition as people use it: unpack the zip, open it, make an account, add a website, get a visit, update.
+
+    python tools/build_php.py
+    python server/php-app/tests/check.py --php php [--zip _php/tidesight-php.zip] [--only update]
+
+It starts its own web server (php -S) in a temporary folder, and a stand-in for GitHub that publishes version 99.0.0.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import http.cookiejar
+import http.server
+import io
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+import zipfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+# What .htaccess does on a host: every request to index.php.
+ROUTER = """<?php
+$_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = '/index.php';
+$_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/site/index.php';
+require __DIR__ . '/site/index.php';
+"""
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Check:
+    def __init__(self, a: argparse.Namespace) -> None:
+        self.a = a
+        self.top = tempfile.mkdtemp(prefix="tidesight-php-")
+        self.site = os.path.join(self.top, "site")
+        self.url = "http://127.0.0.1:%d" % free_port()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), Stay())
+        self.csrf = ""
+
+    # -- tools ---------------------------------------------------------------------------------------------------
+    def ask(self, path: str, data: object = None, method: str | None = None, headers: dict | None = None) -> tuple:
+        body = data if data is None or isinstance(data, bytes) else json.dumps(data).encode()
+        h = {"User-Agent": CHROME, "Accept-Language": "en", **({"Content-Type": "application/json", "X-Tidesight": "1", "Origin": self.url} if data is not None else {}), **(headers or {})}
+        req = urllib.request.Request(self.url + path, data=body, method=method, headers=h)
+        try:
+            with self.opener.open(req, timeout=90) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def api(self, path: str, data: object = None, method: str | None = None) -> dict:
+        status, _, body = self.ask("/dashboard/api/" + path, data, method, {"X-CSRF-Token": self.csrf} if self.csrf else None)
+        assert status in (200, 201), (path, status, body[:400])
+        return json.loads(body)
+
+    def jobs(self, until, seconds: float = 60) -> None:
+        end = time.time() + seconds
+        while time.time() < end:
+            last = os.path.join(self.site, "data", ".jobs-last")  # as if the minute had passed
+            if os.path.exists(last):
+                os.utime(last, (1, 1))
+            self.ask("/jobs")
+            if until():
+                return
+            time.sleep(0.5)
+        raise AssertionError("still not so after %d seconds" % seconds)
+
+    def start(self) -> None:
+        with open(os.path.join(self.top, "router.php"), "w", encoding="utf-8") as fh:
+            fh.write(ROUTER)
+        self.log = open(os.path.join(self.top, "server.log"), "wb")
+        self.server = subprocess.Popen([*self.a.php.split(), "-S", self.url[7:], "-t", self.site, os.path.join(self.top, "router.php")],
+                                       stdout=self.log, stderr=self.log)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", int(self.url.rsplit(":", 1)[1])), 1).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise SystemExit("php -S does not start: see " + self.log.name)
+
+    # -- checks ---------------------------------------------------------------------------------------------------
+    def check_install(self) -> None:
+        with zipfile.ZipFile(self.a.zip) as z:
+            z.extractall(self.top)
+        os.rename(os.path.join(self.top, "tidesight-php"), self.site)
+        self.start()
+        status, headers, _ = self.ask("/")
+        assert status == 302 and headers["Location"].endswith("dashboard/"), (status, dict(headers))
+        status, _, body = self.ask("/dashboard/")
+        assert status == 200 and b"Tidesight" in body, (status, body[:200])
+        with open(os.path.join(self.site, "data", "setup-code.txt"), encoding="utf-8") as fh:
+            code = fh.read()
+        me = self.api("me")
+        assert me.get("setup"), me
+        code = re.search(r"[A-Za-z0-9]{4,}(?:-[A-Za-z0-9]{4,})+|[A-Za-z0-9_-]{16,}", code).group(0)
+        assert self.ask("/dashboard/api/setup", {"code": "wrong", "username": "ann", "password": "a-long-password-1"})[0] in (400, 401, 403)
+        self.api("setup", {"code": code, "username": "ann", "password": "a-long-password-1"})
+        me = self.api("me")
+        self.csrf = me.get("csrf") or ""
+        assert me["user"], me
+
+    def check_private(self) -> None:
+        for path in ("/tidesight.toml", "/data/events.db", "/data/setup-code.txt", "/tidesight/Engine.php", "/.htaccess", "/data/", "/tidesight/engine/core/api.php"):
+            status, _, body = self.ask(path)
+            assert status in (403, 404), (path, status, body[:100])
+
+    def check_visit(self) -> None:
+        p = self.api("properties", {"domains": ["shop.example.com"], "timezone": "UTC"})
+        self.id = p["id"]
+        status, headers, body = self.ask("/ts.js")
+        assert status == 200 and "javascript" in headers["Content-Type"] and len(body) > 9000
+        assert self.ask("/config.js?site=" + self.id)[0] == 200
+        beacon = {"v": 1, "site": self.id, "vid": "v1", "sid": "s1", "sent": int(time.time() * 1000), "page": {"url": "https://shop.example.com/", "title": "Home"},
+                  "events": [{"id": "e1", "t": "pageview", "ts": int(time.time() * 1000), "url": "https://shop.example.com/"}]}
+        body = b"b=" + base64.b64encode(json.dumps(beacon).encode()).replace(b"+", b"_").replace(b"/", b".")
+        status, _, text = self.ask("/collect?site=" + self.id, body, headers={"Content-Type": "application/x-www-form-urlencoded", "Origin": "https://shop.example.com"})
+        assert status in (200, 204), (status, text[:300])
+        self.jobs(lambda: self.api("overview?site=%s&range=today" % self.id)["totals"]["visitors"] == 1)
+
+    def check_update(self) -> None:
+        github = GitHub(self.a.zip)
+        try:
+            at = os.path.join(self.site, "tidesight", "engine", "core", "init.php")
+            with open(at, encoding="utf-8") as fh:
+                text = fh.read()
+            assert text.count("https://github.com/tidesight-analytics/tidesight") == 1
+            with open(at, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text.replace("https://github.com/tidesight-analytics/tidesight", github.url))
+            time.sleep(1.1)
+            before = self.api("updates/check", {})
+            assert before["available"] and before["latest"] == "99.0.0" and not before.get("managed_by"), before
+            self.api("updates/request", {"version": "99.0.0"})
+            self.jobs(lambda: self.api("updates")["current"] == "99.0.0", 120)
+            st = self.api("updates")
+            assert st["state"] == "installed" and not st["last_update"].get("error"), st
+            assert os.path.isdir(os.path.join(self.site, "tidesight.previous", "engine")) and not github.asked_twice, st
+            left = [n for n in os.listdir(self.site) if "update-" in n]
+            assert not left, left
+            assert self.ask("/dashboard/")[0] == 200 and self.ask("/ts.js")[0] == 200
+            assert self.api("overview?site=%s&range=today" % self.id)["totals"]["visitors"] == 1
+        finally:
+            github.close()
+
+    def run(self) -> int:
+        failed = 0
+        try:
+            for name in ("install", "private", "visit", "update"):
+                t = time.time()
+                try:
+                    getattr(self, "check_" + name)()
+                    print("ok    %-10s %.1f s" % (name, time.time() - t), flush=True)
+                except Exception:
+                    failed += 1
+                    print("FAIL  %s\n%s" % (name, traceback.format_exc()), flush=True)
+                    break
+        finally:
+            if hasattr(self, "server"):
+                self.server.terminate()
+                self.server.wait(20)
+                self.log.close()
+            if failed:
+                print("left as it is: " + self.top)
+            else:
+                shutil.rmtree(self.top, ignore_errors=True)
+        return 1 if failed else 0
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a: object) -> None:
+        return None
+
+
+class GitHub:
+    """github.com/<repository>, with one release: the same code, announcing version 99.0.0."""
+
+    def __init__(self, path: str) -> None:
+        old = zipfile.ZipFile(path)
+        buf = io.BytesIO()
+        with old, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as new:
+            for info in old.infolist():
+                data = old.read(info)
+                if info.filename.endswith("engine/core/init.php"):
+                    data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'99.0.0'", data)
+                    assert n == 1, "where is __version__ in init.php?"
+                new.writestr(info.filename, data)
+        archive, me = buf.getvalue(), self
+        self.asked, self.asked_twice = 0, False
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self) -> None:
+                self.do_GET()
+
+            def do_GET(self) -> None:
+                if self.path == "/releases/latest":
+                    self.send_response(302)
+                    self.send_header("Location", me.url + "/releases/tag/v99.0.0")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif self.path == "/releases/download/v99.0.0/tidesight-php.zip":
+                    me.asked += 1
+                    me.asked_twice = me.asked > 1
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(archive)))
+                    self.end_headers()
+                    self.wfile.write(archive)
+                else:
+                    self.send_error(404)
+
+            def log_message(self, *a: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:%d" % self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--php", default="php")
+    ap.add_argument("--zip", default=os.path.join(REPO, "_php", "tidesight-php.zip"))
+    return Check(ap.parse_args()).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

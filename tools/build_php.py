@@ -14,7 +14,9 @@ import argparse
 import os
 import re
 import shutil
+import subprocess
 import sys
+import time
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -42,6 +44,14 @@ def version() -> str:
         return re.search(r'__version__ = "([^"]+)"', fh.read()).group(1)  # type: ignore[union-attr]
 
 
+def when() -> tuple:
+    try:
+        at = int(subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=REPO, capture_output=True, text=True, check=True).stdout)
+    except (OSError, ValueError, subprocess.CalledProcessError):  # not a git checkout
+        at = int(os.path.getmtime(os.path.join(REPO, "server", "python", "tidesight", "__init__.py")))
+    return time.gmtime(at)[:6]
+
+
 def copy(src: str, dst: str, *ignore: str) -> None:
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.isdir(src):
@@ -62,7 +72,9 @@ def engine(out: str) -> None:
 
 
 def pack(folder: str, path: str) -> None:
-    """A zip with the same bytes for the same files: names in order, one date for all."""
+    """A zip with the same bytes for the same commit: names in order, one date for all, the commit's. The date must change
+    with the version: PHP's opcode cache keeps running the old file when a new one has the same date."""
+    date = when()
     if os.path.exists(path):
         os.remove(path)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -70,7 +82,7 @@ def pack(folder: str, path: str) -> None:
             dirs.sort()
             for name in sorted(files):
                 full = os.path.join(root, name)
-                info = zipfile.ZipInfo(os.path.relpath(full, os.path.dirname(folder)).replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
+                info = zipfile.ZipInfo(os.path.relpath(full, os.path.dirname(folder)).replace(os.sep, "/"), date)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 with open(full, "rb") as fh:
