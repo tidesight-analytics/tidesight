@@ -46,7 +46,7 @@ final class Abilities
                 $got = $answer((array)$in);
                 return $got ?? new \WP_Error('tidesight', Stats::$refused ?: __('Tidesight did not answer.', 'tidesight'));
             },
-            'meta' => ['annotations' => ['readonly' => true, 'destructive' => false, 'idempotent' => true], 'show_in_rest' => true, 'mcp' => ['public' => true]],
+            'meta' => ['annotations' => ['readonly' => true, 'destructive' => false, 'idempotent' => true], 'show_in_rest' => true, 'public' => true, 'mcp' => ['public' => true]],
         ]);
     }
 }

@@ -31,20 +31,33 @@ final class Setup
     public static function deactivate(): void
     {
         wp_clear_scheduled_hook('tidesight_hourly');
+        wp_clear_scheduled_hook('tidesight_prepare');
         self::remove_door();
         Store::set(['version' => '']); // activating again puts it back
         Caches::clear();
     }
 
-    /** Where the site is: paths and address. When it changes, everything that holds them is written again. */
-    public static function place(): string
+    /**
+     * Where the site's files are. When that changes, everything that holds a path is written again. The command line and the web
+     * server may write the same folder in two ways: links and, on Windows, capitals do not count.
+     */
+    private static function place(): string
     {
-        return md5(implode('|', [ABSPATH, WP_CONTENT_DIR, wp_upload_dir(null, false)['basedir'], home_url(), site_url(), dirname(TIDESIGHT_FILE)]));
+        return md5(implode('|', array_map(function (string $dir): string {
+            $dir = Store::slashes((string)(realpath($dir) ?: $dir));
+            return DIRECTORY_SEPARATOR === '\\' ? strtolower($dir) : $dir;
+        }, [ABSPATH, WP_CONTENT_DIR, Store::uploads(), dirname(TIDESIGHT_FILE)])));
+    }
+
+    /** The site's addresses, as its settings give them: plugins for several languages change home_url() from page to page. */
+    private static function hosts(): array
+    {
+        return array_values(array_unique(array_filter([self::origin((string)get_option('home')), self::origin((string)get_option('siteurl'))])));
     }
 
     public static function due(): bool
     {
-        return Store::get('version') !== Store::version() || Store::get('place') !== self::place();
+        return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts'));
     }
 
     public static function prepare(bool $wait = false): bool
@@ -91,13 +104,17 @@ final class Setup
         if (!self::property()) {
             return false;
         }
-        self::scripts();
-        self::door();
+        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place()) { // not for a new address alone
+            self::scripts();
+            self::door();
+        }
         if (!wp_next_scheduled('tidesight_hourly')) {
             wp_schedule_event(time() + 300, 'hourly', 'tidesight_hourly');
         }
-        Store::set(['version' => Store::version(), 'place' => self::place()]);
+        $known = array_diff((array)Store::get('hosts'), self::hosts());
+        Store::set(['version' => Store::version(), 'place' => self::place(), 'at' => Store::data(), 'hosts' => array_slice(array_merge($known, self::hosts()), -8)]);
         delete_transient('tidesight_error');
+        Stats::work(5); // makes the databases, so that the statistics open on "no visits yet"
         return true;
     }
 
@@ -167,7 +184,7 @@ final class Setup
     /** This website's property: made once, then kept in step with the site's address. */
     private static function property(): bool
     {
-        $hosts = array_values(array_unique(array_filter([self::origin(home_url()), self::origin(site_url())])));
+        $hosts = self::hosts();
         $id = Store::get('site');
         if ($id !== '' && ($now = Stats::ask('GET', 'property', ['site' => $id])) !== null) {
             $new = array_values(array_diff($hosts, (array)($now['origins'] ?? [])));
@@ -188,6 +205,17 @@ final class Setup
         }
         Store::set(['site' => $made['id']]);
         return true;
+    }
+
+    /** "No cookies" was switched in the dashboard: the plugin's own setting, which writes the tag, says the same. */
+    public static function follow(): void
+    {
+        $now = Stats::ask('GET', 'property', ['site' => Store::get('site')]);
+        $without = !empty($now['privacy']['cookieless']);
+        if ($now !== null && $without === (Store::get('cookies') === 'always')) {
+            Store::set(['cookies' => $without ? 'never' : 'always']);
+            Caches::clear();
+        }
     }
 
     /** https://example.com, with and without www. are the same site to people: both may send visits. */
@@ -306,7 +334,8 @@ final class Setup
     /** Where Tidesight's public pages are, and the tag for other websites: WordPress answers there (Plugin::route()). */
     public static function pages(): string
     {
-        return home_url((get_option('permalink_structure') ? '/' : '/index.php/') . Store::get('name'));
+        $links = (string)get_option('permalink_structure');
+        return home_url(($links === '' || strncmp($links, '/index.php/', 11) === 0 ? '/index.php/' : '/') . Store::get('name'));
     }
 
     /** An address of this very site without its host: a page may be read at www. or not, over https or not. */

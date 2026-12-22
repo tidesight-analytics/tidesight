@@ -1,0 +1,11 @@
+*
+!serve.py
+!LICENSE
+!config
+!dashboard
+!server/python
+!tracker/build
+dashboard/node_modules
+dashboard/package*.json
+server/python/tests
+**/__pycache__

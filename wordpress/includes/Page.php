@@ -131,6 +131,9 @@ final class Page
         if ($done === null) {
             self::reply(500, ['error' => __('Tidesight met an error: Site Health shows it.', 'tidesight')]);
         }
+        if ($method === 'PUT' && $r[0] === 'property' && strpos((string)$body, '"cookieless"') !== false) {
+            Setup::follow();
+        }
         Stats::work();
         exit;
     }
@@ -275,7 +278,9 @@ final class Page
             /* translators: %s: a link's address */
             __('What Tidesight does in WordPress. What it records, goals, search engines, imports from other tools and public pages are in <a href="%s">the property\'s settings</a>.', 'tidesight'),
             esc_url(self::url('property?site=' . rawurlencode($s['site'])))
-        )), '</p><form action="options.php" method="post">';
+        )), '</p>';
+        settings_errors(); // WordPress shows "Settings saved" by itself only under its own Settings menu
+        echo '<form action="options.php" method="post">';
         settings_fields('tidesight');
         echo '<input type="hidden" name="', esc_attr($name), '[form]" value="1"><table class="form-table" role="presentation">';
         $row(__('Cookies', 'tidesight'), function () use ($radio) {

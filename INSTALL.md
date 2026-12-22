@@ -1,0 +1,111 @@
+# Installing Tidesight
+
+For people, and for the AI agents they ask. **To let your agent do it, paste this:**
+
+```
+Install Tidesight, a self-hosted web analytics program, for my website, and check that it counts visits.
+Follow https://raw.githubusercontent.com/tidesight-analytics/tidesight/main/INSTALL.md
+Ask me for what you cannot find out yourself, such as how to reach my hosting.
+```
+
+## Choose the way
+
+| The website, or its hosting | Way | What it takes |
+|---|---|---|
+| WordPress | [A. The plugin](#a-wordpress) | A zip to upload in wp-admin |
+| Any host with PHP (cPanel, Plesk, hPanel, FTP…) | [B. The PHP edition](#b-a-host-with-php) | A zip to unpack in a folder |
+| A shared host with SSH, Python 3.9+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Three commands |
+| A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command |
+| Only a look, on one's computer | [E. The demo](#e-a-look-first) | Three commands |
+
+All of them are the whole of Tidesight, with the same dashboard. When two fit, take the first. Tidesight counts any number of websites, wherever they are hosted: it needs one home, not one per website.
+
+It should answer over HTTPS, on a subdomain of the website such as `stats.example.com` (A needs none: it uses the website's own address).
+
+## For agents
+
+- **Ask before** you change DNS, create a subdomain, upload to a server or edit a website that is online, unless you were told to go ahead. Never print or store passwords; the setup link of steps B, C and D is for its owner: give it to them, and do not open it yourself.
+- **Never overwrite** a folder that already serves something. Tidesight goes in an empty folder or subdomain of its own (A: in WordPress's plugins).
+- **You are done when** `<Tidesight's address>/health` answers `{"status": "ok", …}`, the website's pages carry the tag, and a visit made in a browser appears in the dashboard (or in `GET /dashboard/api/realtime`). Say which of these you checked.
+- Everything the dashboard shows and changes is also a [JSON API](docs/api.md).
+
+## A. WordPress
+
+1. Download <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip>.
+2. In wp-admin: Plugins → Add New → Upload Plugin → the zip → Install Now → Activate. With WP-CLI: `wp plugin install https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip --activate`
+3. Open **Tidesight** in the menu. There is no tag to paste and no account to create.
+
+Check: `wp tidesight status`, or Tools → Site Health. Visits of administrators and editors do not count: look at the website signed out. More: [`docs/wordpress.md`](docs/wordpress.md).
+
+## B. A host with PHP
+
+PHP 7.4 or later with SQLite, as nearly every host has.
+
+1. Create a subdomain (`stats.example.com`) with an empty folder and HTTPS, or an empty folder of the website (`example.com/stats`).
+2. Unpack <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip> there: the file manager's Upload and Extract, FTP, or over SSH:
+   ```sh
+   cd ~/stats.example.com && curl -LO https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip && unzip -q tidesight-php.zip && rm tidesight-php.zip
+   ```
+3. Open the address. It asks for a setup code, which is in the file `data/setup-code.txt`, then for a name and a password.
+4. [Put the tag on the website](#put-the-tag-on-the-website).
+
+No database, no cron job. nginx, updates and details: [`docs/install-php.md`](docs/install-php.md).
+
+## C. A shared host with Python
+
+1. Create a subdomain (`stats.example.com`) with an empty folder and HTTPS.
+2. Over SSH:
+   ```sh
+   cd ~/stats.example.com
+   curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
+   python3 app/install.py
+   ```
+   It asks for the address and for leave to add cron lines. Asking nothing: `python3 app/install.py --url https://stats.example.com --cron --yes`. It exits with 0 once the website answers; run it again at any time, it changes nothing that is there.
+3. Open the link it prints, and create the first account.
+4. [Put the tag on the website](#put-the-tag-on-the-website).
+
+Each step by hand, and troubleshooting: [`docs/deploy-dreamhost.md`](docs/deploy-dreamhost.md).
+
+## D. A server of your own
+
+```sh
+docker run -d --name tidesight --restart unless-stopped -p 127.0.0.1:8080:8080 -v tidesight:/data \
+  -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight
+docker logs tidesight          # the link that creates the first account
+```
+
+or, with Python 3.9+ and without Docker:
+
+```sh
+curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
+python3 app/serve.py --data ~/tidesight-data --url https://stats.example.com
+```
+
+Then pass the subdomain to port 8080 in the HTTPS server you have; [`docs/deploy-server.md`](docs/deploy-server.md) has the lines for Caddy, nginx and Cloudflare, a Compose file and a systemd service. Then [put the tag on the website](#put-the-tag-on-the-website).
+
+## E. A look first
+
+The [live demo](https://tidesight-analytics.github.io/demo/) runs in the browser. On one's computer, with Python 3.9 or later:
+
+```sh
+git clone https://github.com/tidesight-analytics/tidesight.git && cd tidesight
+python tools/demo.py --out demo-data
+python server/python/devserver.py --config demo-data/tidesight.toml --no-auth --port 8790
+```
+
+Then <http://127.0.0.1:8790/dashboard/>.
+
+## Put the tag on the website
+
+In the dashboard: **Properties → Add property**, with the website's address. It gives one line, for the `<head>` of every page:
+
+```html
+<script async src="https://stats.example.com/ts.js" data-site="example-com"></script>
+```
+
+- Put it in the template, layout or header that every page shares: `app/layout.tsx` (Next.js), `index.html` (Vite, plain sites), `nuxt.config` → `app.head.script`, `_layouts/default.html` (Jekyll), `theme.liquid` (Shopify), the "custom code" setting of site builders. Single-page apps need nothing more: changes of route are followed.
+- With a Content Security Policy, allow Tidesight's address in `script-src` and `connect-src`.
+- Events that matter, such as a sign-up or an order: `tidesight('track', 'signup', { plan: 'pro' })`, then make a goal of them in the dashboard. All commands: [`docs/tracker.md`](docs/tracker.md).
+- Your own visits: run `tidesight('ignore')` once in your browser's console.
+
+The dialog turns green when the first visit arrives.

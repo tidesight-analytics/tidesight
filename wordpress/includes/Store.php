@@ -9,9 +9,11 @@ final class Store
 
     const DEFAULTS = [
         'version' => '',            // of the plugin that last prepared the site
-        'place' => '',              // hash of the paths and address it was prepared for
+        'place' => '',              // hash of the paths it was prepared for
+        'hosts' => [],              // the addresses it was prepared for, the newest last
         'name' => '',               // the neutral name of the file that receives the visits: site-data-3f9c
         'dir' => '',                // the private folder's name, in the uploads folder
+        'at' => '',                 // where it was last, should the uploads folder change without it
         'site' => '',               // the id of this website's property
         'door' => '',               // 'file': the small file in the website's folder answers; 'route': WordPress does
         'cookies' => 'never',       // never | consent | always: when a visitor may be recognised on another day
@@ -57,7 +59,15 @@ final class Store
     /** The private folder: databases, settings, log. Nobody can guess its name, and the web server is told to refuse it. */
     public static function data(): string
     {
-        return self::slashes(wp_upload_dir(null, false)['basedir']) . '/' . self::get('dir');
+        $dir = self::uploads() . '/' . self::get('dir');
+        return self::get('at') === '' || self::get('at') === $dir || is_dir($dir) || !is_dir(self::get('at')) ? $dir : self::get('at');
+    }
+
+    /** The uploads folder, on this server even where a plugin keeps the media elsewhere (s3://…). */
+    public static function uploads(): string
+    {
+        $dir = (string)wp_upload_dir(null, false)['basedir'];
+        return self::slashes(strpos($dir, '://') === false ? $dir : WP_CONTENT_DIR . '/uploads');
     }
 
     public static function config(): string
@@ -68,7 +78,7 @@ final class Store
     /** The public folder the tracker's scripts are copied to, under a neutral name. */
     public static function scripts(): string
     {
-        return self::slashes(wp_upload_dir(null, false)['basedir']) . '/' . self::get('name');
+        return self::uploads() . '/' . self::get('name');
     }
 
     public static function slashes(string $path): string

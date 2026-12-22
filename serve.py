@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Runs Tidesight by itself, on a server of your own or in a container: the collector, the dashboard and the jobs, in one
+command and without anything to install but Python 3.9 or later.
+
+    python3 serve.py --data ~/tidesight-data --url https://stats.example.com
+
+It listens on 127.0.0.1:8080 (--host, --port): put the HTTPS server you already have in front of it (Caddy, nginx, a
+Cloudflare tunnel…), passing the visitor's address in X-Forwarded-For, as they do. The first start writes tidesight.toml in
+the data folder and prints the link that creates the first account. The jobs that cron would run (reports every two
+minutes, a backup every night, a clean-up every week) run from here. docs/deploy-server.md has the service file and the
+proxy's lines.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from socketserver import ThreadingMixIn
+from typing import Any, List, Optional
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
+
+if sys.version_info < (3, 9):
+    sys.exit("Tidesight needs Python 3.9 or later; this is %d.%d." % sys.version_info[:2])
+
+CODE = os.path.dirname(os.path.abspath(__file__))
+SERVER = os.path.join(CODE, "server", "python")
+sys.path.insert(0, SERVER)
+
+from tidesight.fcgi import CodeWatch  # noqa: E402
+from tidesight.wsgi import create_app  # noqa: E402
+
+log = logging.getLogger("tidesight.serve")
+THREADS = 64            # requests answered at the same time; the others wait their turn
+JOBS_EVERY = 120
+# Whose X-Forwarded-For is believed: a proxy on this machine or on its private network, such as a container's.
+PROXIES = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"]
+
+
+class Server(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+    request_queue_size = 128
+    places = threading.BoundedSemaphore(THREADS)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        self.places.acquire()
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], (ConnectionError, socket.timeout)):  # the browser went away: not worth a word
+            log.exception("a request failed")
+
+
+class Server6(Server):
+    address_family = socket.AF_INET6
+
+
+class Handler(WSGIRequestHandler):
+    timeout = 30  # a client that says nothing for so long does not keep a place
+
+    def get_environ(self) -> Any:
+        for name in [n for n in self.headers if "_" in n]:  # X_Real_IP would pass for X-Real-IP
+            del self.headers[name]
+        return super().get_environ()
+
+    def address_string(self) -> str:
+        return str(self.client_address[0])
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        log.debug(format, *args)
+
+
+def prepare(data: str, url: str) -> str:
+    """The configuration, written at the first start."""
+    path = os.path.join(data, "tidesight.toml")
+    if not os.path.isdir(data):
+        os.makedirs(data, 0o700)
+    if os.path.exists(path):
+        if url:
+            with open(path, encoding="utf-8") as fh:
+                old = fh.read()
+            new = re.sub(r'(?m)^public_url\s*=.*$', lambda m: 'public_url = "%s"' % url, old, count=1)
+            if new != old:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(new)
+        return path
+    lines = ["# Tidesight's configuration. People and properties are added in the dashboard.",
+             "# All the settings: https://github.com/tidesight-analytics/tidesight/blob/main/docs/configuration.md", "", "[server]",
+             'data_dir = "."', 'public_url = "%s"' % url if url else '# public_url = "https://stats.example.com/"',
+             'rate_limit_key = "x-forwarded-for"', "rate_limit_proxies = [%s]" % ", ".join('"%s"' % p for p in PROXIES), ""]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines))
+    os.chmod(path, 0o600)
+    return path
+
+
+class Jobs(threading.Thread):
+    """What cron would run, each in a process of its own."""
+
+    def __init__(self, config: str, data: str) -> None:
+        super().__init__(daemon=True)
+        self.config, self.data = config, data
+        self.stopping = threading.Event()
+        self.child: Optional[subprocess.Popen[bytes]] = None
+
+    def job(self, *args: str) -> None:
+        try:
+            self.child = subprocess.Popen([sys.executable, "-m", "tidesight.jobs", "-q", "--config", self.config, *args], cwd=SERVER, stdout=subprocess.DEVNULL)
+            code = self.child.wait()
+            if code and not self.stopping.is_set():
+                log.warning("the job %s ended with %d", args[0], code)
+        except OSError as exc:
+            log.warning("the job %s could not start: %s", args[0], exc)
+
+    def due(self, name: str, days: float) -> bool:
+        """Once every so many days, in the night, also after a restart."""
+        mark = os.path.join(self.data, ".last-" + name)
+        try:
+            age = time.time() - os.path.getmtime(mark)
+        except OSError:
+            age = 1e9
+        if age < (days - 0.5) * 86400 or (time.localtime().tm_hour != 3 and age < (days + 1) * 86400):
+            return False
+        with open(mark, "w"):
+            pass
+        return True
+
+    def run(self) -> None:
+        while not self.stopping.is_set():
+            started = time.time()
+            self.job("cron")
+            if self.due("backup", 1):
+                self.job("backup", "--keep", "14")
+            if self.due("vacuum", 7):
+                self.job("vacuum")
+            self.stopping.wait(max(5.0, JOBS_EVERY - (time.time() - started)))
+
+    def stop(self) -> None:
+        self.stopping.set()
+        if self.child and self.child.poll() is None:
+            self.child.terminate()
+        self.join(10)
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--data", default=os.environ.get("TIDESIGHT_DATA") or os.path.expanduser("~/tidesight-data"), help="the data folder (default: ~/tidesight-data)")
+    ap.add_argument("--url", default=os.environ.get("TIDESIGHT_URL", ""), help="the address people use: https://stats.example.com")
+    ap.add_argument("--host", default=os.environ.get("TIDESIGHT_HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("TIDESIGHT_PORT", "8080")))
+    a = ap.parse_args(argv)
+    talk = logging.StreamHandler()
+    talk.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    log.addHandler(talk)
+    log.setLevel(logging.INFO)
+    log.propagate = False  # Tidesight's own messages have their handler
+    if a.url and not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?(/[^\s\"\\]*)?", a.url):
+        ap.error("--url is the whole address, such as https://stats.example.com")
+    if CODE == os.path.abspath(a.data) or os.path.abspath(a.data).startswith(CODE + os.sep):
+        ap.error("the data folder must be outside Tidesight's own (updates replace that one)")
+    config = prepare(os.path.abspath(a.data), a.url.rstrip("/") + "/" if a.url else "")
+    server = make_server(a.host, a.port, create_app(config), Server6 if ":" in a.host else Server, Handler)
+    jobs = Jobs(config, os.path.abspath(a.data))
+    jobs.start()
+    log.info("Tidesight listens on http://%s:%d/dashboard/", "localhost" if a.host in ("0.0.0.0", "::", "127.0.0.1") else a.host, a.port)
+    subprocess.call([sys.executable, "-m", "tidesight.jobs", "--config", config, "setup-link"], cwd=SERVER, stderr=subprocess.DEVNULL)
+
+    again = threading.Event()
+
+    def watch() -> None:  # an update replaced the code: start again with it
+        code = CodeWatch([os.path.abspath(__file__)])
+        while not jobs.stopping.wait(5):
+            if code.changed(0):
+                again.set()
+                server.shutdown()
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown).start())
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    server.server_close()
+    jobs.stop()
+    if again.is_set():
+        log.info("new code: starting again")
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + (sys.argv[1:] if argv is None else argv))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

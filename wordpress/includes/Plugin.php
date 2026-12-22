@@ -62,8 +62,12 @@ final class Plugin
 
     public static function init(): void
     {
-        if (Setup::due() && !wp_doing_ajax() && !wp_installing() && !(defined('WP_UNINSTALL_PLUGIN'))) {
-            Setup::prepare();
+        if (Setup::due() && !wp_doing_ajax() && !wp_installing() && !defined('WP_UNINSTALL_PLUGIN')) {
+            if (is_admin() || wp_doing_cron() || defined('WP_CLI')) {
+                Setup::prepare();
+            } elseif (!wp_next_scheduled('tidesight_prepare')) { // no visitor waits for it: WordPress starts its cron right after this
+                wp_schedule_single_event(time(), 'tidesight_prepare');
+            }
         }
         load_plugin_textdomain('tidesight', false, dirname(plugin_basename(TIDESIGHT_FILE)) . '/languages');
         Posts::blocks();

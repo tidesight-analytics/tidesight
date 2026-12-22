@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""Tries the plugin in a real WordPress, from activation to deletion, the way browsers and people use it.
+
+    python tools/build_wordpress.py
+    python wordpress/tests/check.py --url http://localhost:8080 --path /srv/wordpress --wp "wp" [--only cookies] [--keep]
+
+--path is a WordPress made for tests: this activates and deletes the plugin, writes posts, and changes settings there. It
+signs in as admin / admin-test (--user, --password). The plugin is copied from _wordpress/tidesight (--plugin). --wp is how
+to run WP-CLI ("php wp-cli.phar"). --apache: the web server obeys .htaccess, so the private folder must be refused.
+.github/workflows/tests.yml runs it on the oldest and newest PHP.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import html
+import http.cookiejar
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+HELPER = """<?php
+// Written by wordpress/tests/check.py: emails go to a file.
+add_filter('pre_wp_mail', function ($no, $mail) {
+    file_put_contents(WP_CONTENT_DIR . '/tidesight-mail.json', json_encode($mail) . "\\n", FILE_APPEND);
+    return true;
+}, 10, 2);
+"""
+
+
+class Browser:
+    """Somebody with cookies."""
+
+    def __init__(self, base: str) -> None:
+        self.base = base.rstrip("/")
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+
+    def ask(self, path: str, data: object = None, headers: dict | None = None, method: str | None = None) -> tuple:
+        url = path if path.startswith("http") else self.base + path
+        body = data.encode() if isinstance(data, str) else urllib.parse.urlencode(data).encode() if isinstance(data, (dict, list)) else data
+        req = urllib.request.Request(url, data=body, method=method, headers={"User-Agent": CHROME, "Accept-Language": "en", **(headers or {})})
+        try:
+            with self.opener.open(req, timeout=90) as r:
+                return r.status, r.headers, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read().decode("utf-8", "replace")
+
+    def page(self, path: str) -> str:
+        status, _, text = self.ask(path)
+        assert status == 200, "%s answered %d" % (path, status)
+        return text
+
+    def sign_in(self, user: str, password: str) -> "Browser":
+        self.ask("/wp-login.php")
+        self.ask("/wp-login.php", {"log": user, "pwd": password, "wp-submit": "Log In", "testcookie": "1"})
+        assert any(c.name.startswith("wordpress_logged_in") for c in self.jar), "could not sign in as " + user
+        return self
+
+
+def pack(text: str) -> str:
+    """As assets/api.js."""
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+class Check:
+    def __init__(self, a: argparse.Namespace) -> None:
+        self.a = a
+        self.url = a.url.rstrip("/")
+        self.wp = shlex.split(a.wp, posix=os.name != "nt") + ["--path=" + a.path, "--url=" + self.url]
+        self.folder = os.path.join(a.path, "wp-content", "plugins", "tidesight")
+        self.mail = os.path.join(a.path, "wp-content", "tidesight-mail.json")
+        self._admin: Browser | None = None
+        self._access: dict = {}
+
+    # -- tools -------------------------------------------------------------------------------------------------------
+
+    def cli(self, *args: str, ok: bool = True) -> str:
+        r = subprocess.run(self.wp + list(args), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        assert not ok or r.returncode == 0, "wp %s: %s" % (" ".join(args)[:200], (r.stdout + r.stderr)[-1500:])
+        return r.stdout + ("" if ok else r.stderr)
+
+    def php(self, code: str) -> object:
+        """What $code (PHP, with `return`) gives, through JSON."""
+        out = self.cli("eval", "echo '@@' . json_encode((function () { %s })());" % code)
+        assert "@@" in out, out[-1500:]
+        return json.loads(out.rsplit("@@", 1)[1])
+
+    def option(self) -> dict:
+        got = self.php("return get_option('tidesight');")
+        assert isinstance(got, dict)
+        return got
+
+    @property
+    def admin(self) -> Browser:
+        if self._admin is None:
+            self._admin = Browser(self.url).sign_in(self.a.user, self.a.password)
+        return self._admin
+
+    def access(self, who: Browser | None = None) -> dict:
+        page = (who or self.admin).page("/wp-admin/admin.php?page=tidesight")
+        m = re.search(r"window\.tidesightAccess=(\{.*?\});\s*\n?//# sourceURL|window\.tidesightAccess=(\{.*\});", page)
+        assert m, "the statistics page has no access data: " + page[:300]
+        return json.loads(m.group(1) or m.group(2))
+
+    def api(self, endpoint: str, query: dict | None = None, method: str = "GET", body: object = None, who: Browser | None = None,
+            nonce: str | None = None) -> tuple:
+        if nonce is None:
+            if who is None:
+                self._access = self._access or self.access()
+            nonce = (self._access if who is None else self.access(who))["nonce"]
+        q = urllib.parse.urlencode({k: json.dumps(v) if isinstance(v, (list, dict)) else v for k, v in (query or {}).items()})
+        to = "/wp-admin/admin-ajax.php?action=tidesight&r=" + pack(endpoint + ("?" + q if q else "")) + ("&m=" + method if method != "GET" else "")
+        data = None if method == "GET" else {"b": pack(json.dumps(body))}
+        status, headers, text = (who or self.admin).ask(to, data, {"X-Tidesight-Nonce": nonce})
+        inner = int(headers.get("X-Tidesight-Status") or 0)
+        try:
+            return inner or -status, json.loads(text)
+        except ValueError:
+            return inner or -status, text
+
+    def config(self, page: str) -> dict:
+        m = re.search(r"window\.tidesightConfig=(\{.*?\});", html.unescape(page))
+        assert m, "no tag on the page"
+        return json.loads(m.group(1))
+
+    def beacon(self, path: str = "/", c: dict | None = None, ids: dict | None = None, name: str = "pageview", props: dict | None = None) -> tuple:
+        """What the tracker sends for a view of the page at $path."""
+        c = c or self.config(Browser(self.url).page("/"))
+        now = int(time.time() * 1000)
+        event = {"t": name, "id": "e%x" % time.time_ns(), "ts": now, "pid": "p%x" % time.time_ns(), "url": self.url + path, **(props or {})}
+        body = {"v": 1, "site": c["site"], "sent": now, "lib": "ts.js/check", "events": [event], **(ids or {})}
+        return Browser(self.url).ask(c["api"] + "collect&site=" + c["site"], {"b": pack(json.dumps(body)).replace("_", ".").replace("-", "_")}, {"Origin": self.url, "Referer": self.url + path})
+
+    def work(self) -> None:
+        self.cli("tidesight", "work", "--seconds=30")
+
+    def views(self) -> int:
+        status, d = self.api("overview", {"site": self.option()["site"], "period": "today"})
+        assert status == 200, (status, d)
+        return d["totals"]["pageviews"]
+
+    # -- the checks, in this order -----------------------------------------------------------------------------------
+
+    def check_activation(self) -> None:
+        os.makedirs(os.path.join(self.a.path, "wp-content", "mu-plugins"), exist_ok=True)
+        with open(os.path.join(self.a.path, "wp-content", "mu-plugins", "tidesight-test.php"), "w", encoding="utf-8") as fh:
+            fh.write(HELPER)
+        self.php("global $wp_rewrite; $wp_rewrite->set_permalink_structure('/%postname%/'); flush_rewrite_rules(false); return 1;")
+        if self.a.apache and not os.path.exists(os.path.join(self.a.path, ".htaccess")):
+            with open(os.path.join(self.a.path, ".htaccess"), "w", encoding="utf-8") as fh:
+                fh.write("RewriteEngine On\nRewriteBase /\nRewriteRule ^index\\.php$ - [L]\nRewriteCond %{REQUEST_FILENAME} !-f\n"
+                         "RewriteCond %{REQUEST_FILENAME} !-d\nRewriteRule . /index.php [L]\n")
+        out = self.cli("plugin", "activate", "tidesight")
+        assert "Warning" not in out and "Notice" not in out, out
+        o = self.option()
+        assert re.fullmatch(r"site-data-[0-9a-f]{4}", o["name"]) and re.fullmatch(r"\.ht\.[0-9a-f]{32}", o["dir"]) and o["site"], o
+        assert o["door"] == "file" and os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")), o
+        data = os.path.join(self.a.path, "wp-content", "uploads", o["dir"])
+        assert os.path.isfile(os.path.join(data, "tidesight.toml")) and os.path.isfile(os.path.join(data, "properties.json")), os.listdir(data)
+        if self.a.apache:
+            for f in ("private.txt", "tidesight.toml", "properties.json"):
+                status = Browser(self.url).ask("/wp-content/uploads/%s/%s" % (o["dir"], f))[0]
+                assert status in (403, 404), "%s can be downloaded (%d)" % (f, status)
+
+    def check_tag(self) -> None:
+        page = Browser(self.url).page("/")
+        c = self.config(page)
+        assert c["cookieless"] == 1 and c["api"].startswith("/") and "tidesight" not in (c["api"] + c["files"]), c
+        script = re.search(r'<script[^>]+src="([^"]+main\.js[^"]*)"', page)
+        assert script, "no tracker script"
+        for f in (html.unescape(script.group(1)), c["api"] + "config.js&site=" + c["site"]):
+            status, h, text = Browser(self.url).ask(f)
+            assert status == 200 and "javascript" in h["Content-Type"], (f, status, h["Content-Type"])
+        assert '"cookieless":true' in text.replace(" ", ""), text[:300]
+        assert "tidesightConfig" not in self.admin.page("/"), "an administrator's visits are counted"
+        assert "tidesight-bar" in self.admin.page("/") and "tidesight-bar" not in page
+        status, _, page = Browser(self.url).ask("/nothing-is-here/")
+        assert status == 404 and 'name="ts:status" content="404"' in page
+
+    def check_visits(self) -> None:
+        before = self.views()
+        for path in ("/", "/hello-world/", "/hello-world/"):
+            status, _, text = self.beacon(path)
+            assert status in (200, 202, 204), (status, text)
+        self.work()
+        assert self.views() == before + 3, (before, self.views())
+
+    def check_who_may(self) -> None:
+        site = self.option()["site"]
+        self.cli("user", "delete", "ts-editor", "ts-reader", "--yes", ok=False)
+        for user, role in (("ts-editor", "editor"), ("ts-reader", "subscriber")):
+            self.cli("user", "create", user, user + "@example.com", "--role=" + role, "--user_pass=pass-" + user)
+        assert self.api("overview", {"site": site}, nonce="wrong")[0] == 403
+        assert Browser(self.url).ask("/wp-admin/admin-ajax.php?action=tidesight&r=" + pack("sites"))[0] == 400
+        editor = Browser(self.url).sign_in("ts-editor", "pass-ts-editor")
+        assert self.api("overview", {"site": site}, who=editor)[0] == 200
+        assert self.api("property", {"site": site}, "PUT", {"name": "Changed by an editor"}, who=editor)[0] in (401, 403, 404)
+        assert editor.ask("/wp-admin/admin.php?page=tidesight-settings")[0] == 403
+        reader = Browser(self.url).sign_in("ts-reader", "pass-ts-reader")
+        assert reader.ask("/wp-admin/admin.php?page=tidesight")[0] == 403
+        nonce = self.php("wp_set_current_user(get_user_by('login', 'ts-reader')->ID); return wp_create_nonce('tidesight');")
+        assert self.api("overview", {"site": site}, who=reader, nonce=str(nonce))[0] == 403
+        assert "tidesight-bar" not in reader.page("/") and "tidesightConfig" in reader.page("/")
+
+    def form(self, **changes: object) -> str:
+        """Saves the settings page with some fields changed, as its button does."""
+        page = self.admin.page("/wp-admin/admin.php?page=tidesight-settings")
+        page = page[page.index('action="options.php"'):page.index('name="submit"')]
+        fields = []
+        for tag in re.findall(r"<input[^>]+>", page):
+            at = dict((k, html.unescape(v)) for k, v in re.findall(r'(\w+)=["\']([^"\']*)["\']', tag))
+            if "name" not in at or " disabled" in tag:
+                continue
+            key = at["name"].replace("tidesight[", "").rstrip("]").replace("][", "")
+            if key in changes:
+                continue
+            if at.get("type") in ("checkbox", "radio") and not re.search(r"\schecked", tag):
+                continue
+            fields.append((at["name"], at.get("value", "")))
+        for key, value in changes.items():
+            for v in value if isinstance(value, list) else [value] if value else []:
+                fields.append(("tidesight[%s]%s" % (key, "[]" if isinstance(value, list) else ""), str(v)))
+        status, _, page = self.admin.ask("/wp-admin/options.php", fields)
+        assert status == 200 and "Settings saved" in page, (status, re.sub(r"<[^>]+>", " ", page)[:500])
+        return page
+
+    def check_settings(self) -> None:
+        site = self.option()["site"]
+        self.form(cookies="always", skip=["editor"], bar=0, report="weekly", report_to="one@example.com two@example.com")
+        o = self.option()
+        assert o["cookies"] == "always" and o["skip"] == ["editor"] and o["bar"] is False and o["widget"] is True and o["report_to"] == "one@example.com, two@example.com", o
+        assert self.api("property", {"site": site})[1]["privacy"]["cookieless"] is False
+        page = self.admin.page("/")
+        assert "cookieless" not in self.config(page) and "tidesight-bar" not in page, "settings not applied"
+        # The same switch in the dashboard: the plugin follows it.
+        assert self.api("property", {"site": site}, "PUT", {"privacy": {"cookieless": True}})[0] == 200
+        assert self.option()["cookies"] == "never" and self.config(self.admin.page("/")).get("cookieless") == 1
+        self.form(cookies="consent", skip=["administrator", "editor"], bar=1, report="never", report_to="")
+        page = Browser(self.url).page("/")
+        assert "wp_has_consent" in page and self.config(page)["cookieless"] == 1
+
+    def check_posts(self) -> None:
+        self.php("delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); return 1;")
+        page = self.admin.page("/wp-admin/edit.php?orderby=tidesight&order=desc")
+        cell = re.search(r'''class=["']tidesight column-tidesight["'][^>]*>(.*?)</td>''', page)
+        assert cell and re.search(r">[2-9]\d*</a>", cell.group(1)), cell and cell.group(1)
+        out = self.php("return [do_shortcode('[tidesight_popular views=yes]'), do_blocks('<!-- wp:tidesight/popular {\"count\":3} /-->')];")
+        assert isinstance(out, list) and all("hello-world" in x for x in out), out
+
+    def check_report(self) -> None:
+        if os.path.exists(self.mail):
+            os.remove(self.mail)
+        assert self.php("return \\Tidesight\\WP\\Report::send('weekly', 'someone@example.com');") is True
+        with open(self.mail, encoding="utf-8") as fh:
+            mail = json.loads(fh.readline())
+        assert mail["to"] == ["someone@example.com"] and "visitors on" in mail["subject"] and "admin.php?page=tidesight" in mail["message"], mail
+
+    def check_abilities(self) -> None:
+        got = self.php("""if (!function_exists('wp_get_ability')) { return 'none'; } wp_set_current_user(1); $out = [];
+            foreach (['get-overview' => [], 'get-breakdown' => ['dimension' => 'page'], 'get-realtime' => [], 'get-goals' => []] as $n => $in) {
+                $r = wp_get_ability('tidesight/' . $n)->execute($in); $out[$n] = is_wp_error($r) ? $r->get_error_message() : array_keys($r); }
+            wp_set_current_user(0); $r = wp_get_ability('tidesight/get-overview')->execute([]); $out['nobody'] = is_wp_error($r); return $out;""")
+        assert got == "none" or (isinstance(got, dict) and "totals" in got["get-overview"] and "rows" in got["get-breakdown"]
+                                 and isinstance(got["get-realtime"], list) and "goals" in got["get-goals"] and got["nobody"] is True), got
+
+    def check_command(self) -> None:
+        assert "pageviews" in self.cli("tidesight", "stats")
+        assert "/hello-world/" in self.cli("tidesight", "stats", "page", "--days=7", "--format=csv")
+        out = self.cli("tidesight", "status", ok=False)
+        assert "Error" not in out and (not self.a.apache or "Warning" not in out), out
+
+    def check_health(self) -> None:
+        got = self.php("$t = \\Tidesight\\WP\\Health::tests(['direct' => []]); return array_map(function ($x) { return call_user_func($x['test'])['status']; }, $t['direct']);")
+        assert isinstance(got, dict) and got["tidesight_works"] == "good" and got["tidesight_visits"] == "good" and got["tidesight_jobs"] == "good", got
+        assert not self.a.apache or got["tidesight_private"] == "good", got
+
+    def check_public_page(self) -> None:
+        site = self.option()["site"]
+        to = "/%s/share/%s/" % (self.option()["name"], site)
+        assert Browser(self.url).ask(to)[0] == 404
+        status, d = self.api("property", {"site": site}, "PUT", {"public": True})
+        assert status == 200, (status, d)
+        status, _, page = Browser(self.url).ask(to)
+        assert status == 200 and "<script" in page, (status, page[:200])
+        files = re.findall(r'(?:src|href)="([^"#]+\.(?:js|css))"', page)
+        assert files
+        for f in files:
+            assert Browser(self.url).ask(urllib.parse.urljoin(self.url + to, f))[0] == 200, f
+        status, _, text = Browser(self.url).ask(to + "api/overview?period=7d")
+        assert status == 200 and "totals" in text, (status, text[:200])
+        assert Browser(self.url).ask(to + "api/sessions?period=7d")[0] in (403, 404)
+
+    def check_without_the_file(self) -> None:
+        """Where the website's folder cannot be written, WordPress answers visits itself."""
+        o = self.option()
+        before = self.views()
+        self.php("\\Tidesight\\WP\\Setup::remove_door(); \\Tidesight\\WP\\Store::set(['door' => 'route']); return 1;")
+        c = self.config(Browser(self.url).page("/"))
+        assert "index.php?" + o["name"] in c["api"], c
+        status, _, text = self.beacon("/", c)
+        assert status in (200, 202, 204), (status, text)
+        self.work()
+        assert self.views() == before + 1
+        self.php("\\Tidesight\\WP\\Setup::door(); return 1;")
+        assert self.option()["door"] == "file"
+
+    def check_an_update(self) -> None:
+        """A new version of the files: the next page prepares the site again and keeps everything."""
+        before = self.option()
+        self.php("\\Tidesight\\WP\\Store::set(['version' => '0.0.1']); return 1;")
+        views = self.views()
+        Browser(self.url).page("/")
+        after = self.option()
+        assert after["version"] == before["version"] and after["site"] == before["site"] and views > 0
+
+    def check_off_and_on(self) -> None:
+        before = self.option()
+        views = self.views()
+        self.cli("plugin", "deactivate", "tidesight")
+        assert not os.path.exists(os.path.join(self.a.path, before["name"] + ".php"))
+        assert "tidesightConfig" not in Browser(self.url).page("/")
+        self.cli("plugin", "activate", "tidesight")
+        after = self.option()
+        assert (after["site"], after["name"], after["dir"], after["door"]) == (before["site"], before["name"], before["dir"], "file"), after
+        assert self.views() == views
+
+    def check_deletion(self) -> None:
+        o = self.option()
+        up = os.path.join(self.a.path, "wp-content", "uploads")
+        self.cli("plugin", "deactivate", "tidesight")
+        self.cli("plugin", "uninstall", "tidesight")
+        assert os.path.isfile(os.path.join(up, o["dir"], "properties.json")), "the statistics are gone"
+        assert not os.path.exists(os.path.join(up, o["name"])) and not os.path.exists(self.folder)
+        self.copy()
+        self.cli("plugin", "activate", "tidesight")
+        assert self.option()["site"] == o["site"], "the statistics were not found again"
+        self.php("\\Tidesight\\WP\\Store::set(['erase' => true]); return 1;")
+        self.cli("plugin", "deactivate", "tidesight")
+        self.cli("plugin", "uninstall", "tidesight")
+        assert not os.path.exists(os.path.join(up, o["dir"])) and not os.path.exists(os.path.join(up, o["name"]))
+        left = self.php("global $wpdb; return $wpdb->get_col(\"SELECT option_name FROM $wpdb->options WHERE option_name LIKE '%tidesight%'\");")
+        assert left == [], left
+        assert self.php("global $wpdb; return (int)$wpdb->get_var(\"SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%tidesight%'\");") == 0
+
+    # -- the run -----------------------------------------------------------------------------------------------------
+
+    def copy(self) -> None:
+        if os.path.isdir(self.folder):
+            shutil.rmtree(self.folder)
+        shutil.copytree(self.a.plugin, self.folder)
+
+    def run(self) -> int:
+        names = [n for n in vars(Check) if n.startswith("check_")]
+        if self.a.only:
+            names = [n for n in names if any(n[6:].startswith(o) for o in self.a.only.split(","))]
+        else:
+            self.cli("plugin", "deactivate", "tidesight", ok=False)
+            self.php("delete_option('tidesight'); return 1;")
+            self.copy()
+        if self.a.keep:
+            names = [n for n in names if n != "check_deletion"]
+        log = os.path.join(self.a.path, "wp-content", "debug.log")
+        size = os.path.getsize(log) if os.path.exists(log) else 0
+        failed = 0
+        for n in names:
+            t = time.time()
+            try:
+                getattr(self, n)()
+                print("ok    %-20s %5.1f s" % (n[6:].replace("_", " "), time.time() - t), flush=True)
+            except Exception as e:  # every check is told apart; the run goes on
+                failed += 1
+                where = traceback.extract_tb(e.__traceback__)
+                line = [f for f in where if f.filename == __file__][-1]
+                ours = [f for f in where if f.name.startswith("check_")]
+                print("FAIL  %-20s line %s: %s\n      %s" % (n[6:].replace("_", " "), "/".join(str(f.lineno) for f in ours + [line]), ours[-1].line if ours else line.line, str(e)[:1500]), flush=True)
+        if os.path.exists(log):
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                fh.seek(size)
+                ours = [x.rstrip() for x in fh if "idesight" in x]
+            if ours:
+                failed += 1
+                print("FAIL  PHP's log:\n      " + "\n      ".join(ours[:20]))
+        print("%d checks, %d failed" % (len(names), failed))
+        return 1 if failed else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--url", required=True)
+    ap.add_argument("--path", required=True)
+    ap.add_argument("--wp", default="wp")
+    ap.add_argument("--plugin", default=os.path.join(os.path.dirname(os.path.dirname(HERE)), "_wordpress", "tidesight"))
+    ap.add_argument("--user", default="admin")
+    ap.add_argument("--password", default="admin-test")
+    ap.add_argument("--apache", action="store_true")
+    ap.add_argument("--only", help="only these checks (the start of their names, separated by commas), on the plugin as it is there")
+    ap.add_argument("--keep", action="store_true", help="leave the plugin active at the end")
+    return Check(ap.parse_args()).run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

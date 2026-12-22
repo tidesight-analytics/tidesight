@@ -7,7 +7,8 @@ $tidesight_clean = function () {
     global $wpdb;
     $s = get_option('tidesight');
     $name = is_array($s) ? (string)($s['name'] ?? '') : '';
-    $up = wp_upload_dir(null, false)['basedir'];
+    $up = (string)wp_upload_dir(null, false)['basedir'];
+    $up = strpos($up, '://') === false ? $up : WP_CONTENT_DIR . '/uploads';
     $remove = function (string $dir) use (&$remove) {
         foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $f) {
             $path = $dir . '/' . $f;
@@ -23,10 +24,11 @@ $tidesight_clean = function () {
             $remove($up . '/' . $name);
         }
     }
-    $dir = is_array($s) ? (string)($s['dir'] ?? '') : '';
     if (!empty($s['erase'])) {
-        if (preg_match('/^\.ht\.[0-9a-f]{32}$/', $dir) && is_dir($up . '/' . $dir)) {
-            $remove($up . '/' . $dir);
+        foreach ([$up . '/' . ($s['dir'] ?? ''), (string)($s['at'] ?? '')] as $dir) {
+            if (preg_match('/^\.ht\.[0-9a-f]{32}$/', basename($dir)) && is_dir($dir)) {
+                $remove($dir);
+            }
         }
         delete_option('tidesight');
     }
@@ -38,6 +40,7 @@ $tidesight_clean = function () {
     }
     $wpdb->delete($wpdb->postmeta, ['meta_key' => '_tidesight_views']); // phpcs:ignore WordPress.DB
     wp_clear_scheduled_hook('tidesight_hourly');
+    wp_clear_scheduled_hook('tidesight_prepare');
 };
 
 if (is_multisite()) {
