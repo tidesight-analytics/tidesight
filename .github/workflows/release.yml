@@ -10,13 +10,13 @@ on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
-permissions:
-  contents: write
-  packages: write
+permissions: {}
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -49,6 +49,9 @@ jobs:
   image:
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - name: Build and publish the image
@@ -57,7 +60,8 @@ jobs:
         run: |
           image=ghcr.io/tidesight-analytics/tidesight
           echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker run --privileged --rm tonistiigi/binfmt --install arm64
+          # Runs with every right on this machine: the one looked at (qemu-v10.2.3), not whatever has its name today.
+          docker run --privileged --rm tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 --install arm64
           docker buildx create --use
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" .
