@@ -101,7 +101,7 @@ export async function historyImports(root, ctx, p) {
     const f = file.files[0];
     if (!f) { file.focus(); return; }
     if (f.size > info.max_upload && !info.command_line) {
-      plErr.replaceChildren(icon('alert'), el('span', { text: 'This file is over ' + Math.round(info.max_upload / 2 ** 20) + ' MB' + ', the most this server’s PHP accepts. Raise post_max_size in the PHP settings of your host’s control panel, or export fewer years at a time.' }));
+      plErr.replaceChildren(icon('alert'), el('span', { text: 'This file is over ' + Math.round(info.max_upload / 2 ** 20) + ' MB' + ', the most this server’s PHP accepts. Raise upload_max_filesize and post_max_size in the PHP settings of your host’s control panel, or export fewer years at a time.' }));
       plErr.hidden = false;
       return;
     }

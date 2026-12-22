@@ -10,12 +10,16 @@ Signing in: the dashboard posts a user name and password to /dashboard/api/login
 (ts_login: HttpOnly, SameSite=Strict, limited to the dashboard's path); scripts may instead send HTTP Basic
 credentials with each request. Every request that changes something must carry an X-Tidesight header, which a
 page on another origin cannot add without a CORS permission this app never gives, and its Origin must be this
-host. The FastCGI and CGI entry points and Passenger import `application` from here; the dev server, create_app.
+host. A request that a firewall in front would take for an attack may come wrapped (unwrap(); docs/api.md, "Behind a
+firewall"): it is unwrapped before anything else, and then treated as any other. The FastCGI and CGI entry points and
+Passenger import `application` from here; the dev server, create_app.
 """
 
 from __future__ import annotations
 
+import base64
 import hmac
+import io
 import json
 import logging
 import math
@@ -133,6 +137,73 @@ def _cookie(environ: Dict[str, Any], name: str) -> Optional[str]:
     return found[0]
 
 
+_API_ROOT = re.compile(r"/(?:dashboard|share/[^/]+)/api/")
+_FORM_TEXT = re.compile(r"b=([A-Za-z0-9_-]*)")
+MAX_WRAPPED = 1 << 17  # bytes of a wrapped request's form: more than MAX_BODY in base64
+
+
+def _unpacked(text: str) -> str:
+    """The text inside base64url without padding."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]*", text) or len(text) % 4 == 1:
+        raise ApiError(400, "the wrapped request cannot be read")
+    try:
+        return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        raise ApiError(400, "the wrapped request cannot be read")
+
+
+def unwrap(environ: Dict[str, Any]) -> Dict[str, Any]:
+    """The request inside <api>/?r=<endpoint?query>[&m=<method>] with its JSON in the form field b, both in base64url, or with
+    a file as the form's only part. Web application firewalls (ModSecurity, on many shared hosts) refuse PUT and DELETE, and
+    take a filter, a note or a password for an attack. Only the method, the question and the body come from the wrapping: the
+    cookie, the header and the origin that let a request change something are those of the request that arrived."""
+    params = {k: v[0] for k, v in parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True).items()}
+    endpoint, _, query = _unpacked(params.get("r", "")).partition("?")
+    if not re.fullmatch(r"[a-z_]+", endpoint):
+        raise ApiError(404, "unknown endpoint")
+    env = dict(environ)
+    env["PATH_INFO"] = (environ.get("PATH_INFO") or "") + endpoint
+    env["QUERY_STRING"] = query
+    if environ.get("REQUEST_METHOD", "GET").upper() != "POST":
+        return env  # a question: it can only be read
+    method = params.get("m", "POST").upper()
+    if method not in WRITE_METHODS:
+        raise ApiError(405, "unsupported method")
+    env["REQUEST_METHOD"] = method
+    try:
+        length = int(environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        raise ApiError(400, "bad Content-Length")
+    kind = environ.get("CONTENT_TYPE") or ""
+    if kind.lower().startswith("multipart/form-data"):
+        found = re.search(r'boundary="?([^";,\s]{1,70})', kind)
+        if not found:
+            raise ApiError(400, "the wrapped file cannot be read")
+        mark = b"--" + found.group(1).encode("latin-1")
+        head = b""
+        while not head.endswith(b"\r\n\r\n"):  # the part's own headers; the file follows
+            c = environ["wsgi.input"].read(1)
+            if not c or len(head) > 4096:
+                raise ApiError(400, "the wrapped file cannot be read")
+            head += c
+        left = length - len(head) - len(mark) - 6  # what comes after it: CR LF, the mark, "--", CR LF
+        if not head.startswith(mark) or left < 0:
+            raise ApiError(400, "the wrapped file cannot be read")
+        env["CONTENT_LENGTH"] = str(left)
+        env["CONTENT_TYPE"] = "application/zip"
+    elif kind.lower().startswith("application/x-www-form-urlencoded"):
+        if length > MAX_WRAPPED:
+            raise ApiError(413, "request too large")
+        form = _FORM_TEXT.fullmatch(environ["wsgi.input"].read(length).decode("latin-1") if length > 0 else "b=")
+        if not form:
+            raise ApiError(400, "the wrapped request cannot be read")
+        body = _unpacked(form.group(1)).encode("utf-8")
+        env["wsgi.input"] = io.BytesIO(body)
+        env["CONTENT_LENGTH"] = str(len(body))
+        env["CONTENT_TYPE"] = "application/json"
+    return env
+
+
 class SessionsUnavailable(Exception):
     """web.db cannot be read now, so nobody can say whether a session is valid."""
 
@@ -188,6 +259,18 @@ class App:
 
     def __call__(self, environ: Dict[str, Any], start_response: StartResponse) -> Iterable[bytes]:
         path = environ.get("PATH_INFO") or "/"
+        if _API_ROOT.fullmatch(path) and "r=" in environ.get("QUERY_STRING", ""):
+            # Its answer is a plain 200 with the status in a header: some servers put a page of their own over any other.
+            answer = start_response
+
+            def plain(status: str, headers: List[Tuple[str, str]], *more: Any) -> Any:
+                return answer("200 OK", headers + [("X-Tidesight-Status", status[:3])], *more)
+            start_response = plain
+            try:
+                environ = unwrap(environ)
+            except ApiError as exc:
+                return _json(start_response, _status(exc.status), {"error": exc.message})
+            path = environ["PATH_INFO"]
         dashboard = path == "/dashboard" or path.startswith("/dashboard/")
         if dashboard or path.startswith("/share/"):
             # As the collector does: never run with the data (sessions, users, the setup code) where the web server

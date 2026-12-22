@@ -17,8 +17,7 @@ window.tidesightApi = (access) => {
     const send = { method: method === 'GET' ? 'GET' : 'POST', credentials: 'same-origin', cache: 'no-store', headers };
     if (method !== 'GET') {
       to += '&m=' + method;
-      if (typeof init.body === 'string' || init.body == null) send.body = new URLSearchParams({ b: pack(init.body || '') });
-      else { send.body = init.body; headers['Content-Type'] = 'application/zip'; }
+      send.body = init.body instanceof FormData ? init.body : new URLSearchParams({ b: pack(init.body || '') }); // a file goes as a file
     }
     const res = await fetch(to, send), status = +res.headers.get('X-Tidesight-Status');
     if (!status) { // WordPress did not let it through: signed out ("0"), or something in front of it answered

@@ -339,20 +339,20 @@
     return env;
   };
   // Batches of at most 50 events and maxBody() bytes: under the collector's limit (`max_kb` in its config)
-  // and the browsers' ~64 KB allowance for beacons and keepalive requests. An event too large to ever be
-  // accepted is dropped (and counted) instead of taking its whole batch down with it.
-  const maxBody = () => Math.min(60, +cfg.max_kb > 0 ? +cfg.max_kb : 64) * 1000 - 1000;
+  // and the browsers' ~64 KB allowance for beacons and keepalive requests, sent as a form too (a third longer: base64).
+  // An event too large to ever be accepted is dropped (and counted) instead of taking its whole batch down with it.
+  const maxBody = (perKb) => Math.min(60, +cfg.max_kb > 0 ? +cfg.max_kb : 64) * perKb - 1000;
   const flush = (beacon) => {
     if (!started || silent) return;
     clearTimeout(timer);
     timer = 0;
-    const max = maxBody();
+    const max = maxBody(740);
     let batch = [], size = 0;
     const out = () => { if (batch.length) send(envelope(batch), beacon); batch = []; size = 0; };
     queue.splice(0).forEach((ev) => {
       let n;
       try { n = bytes(JSON.stringify(ev)); } catch (e) { n = Infinity; }
-      if (n > max) { dropped++; return; }
+      if (n > maxBody(1000)) { dropped++; return; }
       if (batch.length >= 50 || size + n > max) out();
       batch.push(ev);
       size += n + 1;
@@ -370,6 +370,7 @@
   // SQL-like words, for an attack, and answer with a page of its own. A batch that failed goes out again as a form
   // field in base64, which passes (docs/protocol.md); where that worked, the next ones do so at once, for a day.
   let form = +lsGet('ts_form') > now() ? 1 : 0;
+  const learn = (f) => { if (f !== form) { form = f; keep('ts_form', f ? now() + 864e5 : null); } };
   const field = (a) => {
     let s = '';
     for (let i = 0; i < a.length; i += 8192) s += String.fromCharCode.apply(null, a.subarray(i, i + 8192));
@@ -379,20 +380,25 @@
   const wrap = (b) => (b.arrayBuffer ? b.arrayBuffer().then((x) => field(new Uint8Array(x))) : asForm(b));
   // Requests that must survive the page (hidden, left): a keepalive fetch, which sends only the origin as
   // Referer, else a beacon (which sends what the page's referrer policy allows). Browsers allow ~64 KB of them in
-  // flight per page; past that (counted here) the answer is false and the caller keeps the data for later.
+  // flight per page, and refuse what comes on top: all are counted here, and past that the answer is false and the
+  // caller keeps the data for later.
   let kaBytes = 0;
   const KEEPALIVE = !!(w.Request && 'keepalive' in w.Request.prototype);
+  const post = (url, body, creds, more) => {
+    const n = body.size || bytes(body), keepalive = KEEPALIVE && kaBytes + n <= 6e4;
+    if (more && !keepalive) return 0;
+    const p = fetch(url, Object.assign({ method: 'POST', body, keepalive, credentials: creds ? 'include' : 'omit',
+      referrerPolicy: 'origin' }, more)); // the page URL travels in the payload (redacted); never in a Referer header
+    const done = () => { if (keepalive) kaBytes -= n; };
+    if (keepalive) kaBytes += n;
+    p.then(done, done);
+    return p;
+  };
   const unloadSend = (url, body, creds, failed) => {
-    const n = body.size || bytes(body);
-    if (KEEPALIVE && kaBytes + n <= 6e4) {
-      try {
-        kaBytes += n;
-        const done = () => { kaBytes -= n; };
-        fetch(url, { method: 'POST', body, keepalive: true, mode: 'no-cors', credentials: creds ? 'include' : 'omit', referrerPolicy: 'origin' })
-          .then(done, () => { done(); if (failed) failed(); });
-        return true;
-      } catch (e) { kaBytes -= n; }
-    }
+    try {
+      const p = post(url, body, creds, { mode: 'no-cors' });
+      if (p) { p.catch(failed || noop); return true; }
+    } catch (e) { /* a beacon then */ }
     try { return !!nav.sendBeacon(url, body); } catch (e) { return false; }
   };
   const send = (env, beacon) => {
@@ -404,13 +410,10 @@
     }
     const f = form ^ (env.try % 2); // sent again: the other way
     gz(body).then((b) => (f ? wrap(b) : b))
-      .then((b) => fetch(endpoint(), {
-        method: 'POST', body: b, keepalive: (b.size || b.length * 3) < 6e4, credentials: cfg.server_cookie ? 'include' : 'omit',
-        referrerPolicy: 'origin' // the page URL travels in the payload (redacted); never in a Referer header
-      }))
+      .then((b) => post(endpoint(), b, cfg.server_cookie))
       .then((r) => {
         const s = r.status;
-        if (r.ok && f !== form) { form = f; keep('ts_form', f ? now() + 864e5 : null); }
+        if (r.ok) learn(f);
         if ((s > 400 && s !== 413) || (s === 400 && f && env.try < 3)) store(env); // 400 to a form: a collector older than it
       }, () => store(env));
   };
@@ -616,7 +619,10 @@
     const to = at('chunk') + '&k=' + kind + (bare() ? '' : '&vid=' + enc(vis.id) + '&sid=' + enc(ses.id)) +
       '&pid=' + enc(pid) + '&seq=' + seq + '&ts=' + t0 + '&url=' + enc(cut(scrub(pageUrl), 1000)) + (extra || '');
     if (beacon && unloadSend(to, form ? asForm(body) : body)) return;
-    if (w.fetch) Promise.resolve(form ? wrap(body) : body).then((b) => fetch(to, { method: 'POST', body: b, credentials: 'omit', referrerPolicy: 'origin' })).catch(noop);
+    const up = (f) => Promise.resolve(f ? wrap(body) : body)
+      .then((b) => fetch(to, { method: 'POST', body: b, credentials: 'omit', referrerPolicy: 'origin' }))
+      .then((r) => { if (!r.ok && r.status !== 413 && r.status !== 429) throw r; if (f) learn(f); });
+    if (w.fetch) up(form).catch(() => up(1)).catch(noop); // refused, by a firewall perhaps: once more, as a form
   };
   const api = {
     v: VERSION, site: siteId, base, on, safe, log, rid, now, hash, gz, chunk, enabled, cut, scrub, excluded,

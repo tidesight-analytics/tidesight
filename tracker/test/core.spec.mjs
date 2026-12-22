@@ -391,7 +391,7 @@ test('batches stay under the collector size limit', async ({ page, request }) =>
   const perRequest = {};
   for (const h of named(hits, 'big')) perRequest[h.request_id] = (perRequest[h.request_id] || 0) + 1;
   expect(Object.keys(perRequest).length).toBeGreaterThanOrEqual(3);
-  expect(Math.max(...Object.values(perRequest))).toBeLessThanOrEqual(13); // 13 × 4.6 KB < 59 KB
+  expect(Math.max(...Object.values(perRequest))).toBeLessThanOrEqual(9); // 9 × 4.6 KB < 43 KB
 });
 
 test('a page sending events in a loop is capped and the drop is reported', async ({ page, request }) => {
@@ -518,6 +518,25 @@ test('a firewall that refuses compressed batches gets them as a form field, from
   await page.evaluate(() => { tidesight('track', 'next_one', { text: 'z'.repeat(490), more: 'x'.repeat(490), rest: 'y'.repeat(490) }); tidesight('flush'); });
   await waitForHits(request, { vid }, (h) => named(h, 'next_one').length === 1);
   expect(new Set(seen.slice(before))).toEqual(new Set(['form']));
+});
+
+test('a full batch still fits as a form, in a browser that cannot compress', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    delete window.CompressionStream;
+    try { localStorage.setItem('ts_form', Date.now() + 1e7); } catch (e) { /* about:blank */ }
+    const plain = window.fetch;
+    window.sent = []; // [is it a form, bytes, does it outlive the page]
+    window.fetch = (url, o) => { if (/\/collect\?/.test(url)) window.sent.push([/form/.test(o.body.type), o.body.size, o.keepalive]); return plain(url, o); };
+  });
+  await page.goto('/index.html?site=core');
+  const vid = await visitorId(page);
+  await page.evaluate(() => { for (let i = 0; i < 30; i++) tidesight('track', 'big', { i, pad: 'x'.repeat(450), more: Array(10).fill('y'.repeat(400)) }); });
+  const hits = await waitForHits(request, { vid }, (h) => named(h, 'big').length === 30);
+  expect(new Set(named(hits, 'big').map((h) => h.data.p.i)).size).toBe(30);
+  const sent = await page.evaluate(() => window.sent);
+  expect(sent.filter(([form]) => !form)).toEqual([]); // none was refused and tried the other way: browsers bound what may outlive a page
+  expect(Math.max(...sent.map(([, n]) => n))).toBeGreaterThan(40000);
+  expect(Math.max(...sent.map(([, n]) => n))).toBeLessThan(60000); // of 65536; and what browsers let a page send as it leaves
 });
 
 // A collector that is one PHP file (the PHP and WordPress editions on hosts without rewriting): the endpoint's name goes

@@ -62,6 +62,21 @@ test.describe('mouse movement', () => {
 });
 
 test.describe('session replay', () => {
+  test('a chunk that a firewall refuses goes out again as a form', async ({ page, request }) => {
+    const seen = [];
+    await page.route(/\/chunk\?/, (r) => {
+      const form = (r.request().headers()['content-type'] || '').startsWith('application/x-www-form-urlencoded');
+      seen.push(form ? 'form' : 'refused');
+      return form ? r.continue() : r.fulfill({ status: 403, contentType: 'text/html', body: 'Forbidden' });
+    });
+    const { vid } = await open(page, request, '/replay.html?site=replay', 'replay');
+    // The first chunk holds the page itself: without it, the rest of the recording shows nothing.
+    const rows = await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'replay'));
+    expect(rows[0].seq).toBe(0);
+    expect(seen.slice(0, 2)).toEqual(['refused', 'form']);
+    expect(+(await page.evaluate(() => localStorage.getItem('ts_form')))).toBeGreaterThan(Date.now());
+  });
+
   test('rrweb chunks: one recording, ordered, compressed, masked', async ({ page, request }) => {
     const SECRET = 'hunter2-Secret';
     await captureChunks(page);
