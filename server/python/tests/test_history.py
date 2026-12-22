@@ -117,6 +117,16 @@ def test_plausible_history_fills_the_days_before_tidesight(ready):
     assert "imported" not in api.call("overview", rng)
 
 
+def test_today_against_an_imported_day_says_it_is_whole(ready, monkeypatch):
+    import_plausible(ready, small_zip("2026-05-31"))
+    monkeypatch.setattr("tidesight.api.time.time", lambda: 1780315200.0)  # 1 June, 14:00 in Paris
+    api, one = Api(ready), {"site": "example", "from": "2026-06-01", "to": "2026-06-01"}
+    out = api.call("overview", one)
+    assert out["until"] and out["whole_day"] is True and out["previous"]["sessions"] > 0
+    assert "until" not in api.call("overview", dict(one, compare="previous"))["compare"]
+    assert "until" not in api.call("breakdown", dict(one, dim="device", compare="previous"))["compare"]
+
+
 def long_zip():
     """Three months, two pages and two countries a day."""
     days = ["2026-%02d-%02d" % (m, d) for m in (3, 4, 5) for d in range(1, 29)]

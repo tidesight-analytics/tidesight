@@ -340,7 +340,8 @@ def test_public_pages_cannot_single_anyone_out(world):  # noqa: F811
     prev = api.call("overview", {"site": "example", "from": "2026-06-03", "to": "2026-06-03", "f.country": "GB"},
                     public_site="example")["previous"]
     assert prev == {"visitors": 0, "pageviews": 0}  # the previous period is thresholded as well
-    site.settings["public_metrics"] = site.settings["public_metrics"] + ["realtime"]
+    site.settings["public_metrics"] = site.settings["public_metrics"] + ["realtime", "events"]
+    assert "totals" not in api.call("breakdown", dict(RANGE, dim="event"), public_site="example")  # one or two people signed up
     rt = api.call("realtime", {"site": "example"}, public_site="example")
     assert rt["pages"] == [] and rt["referrers"] == []
 

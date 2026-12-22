@@ -50,8 +50,8 @@ export async function render(root, ctx) {
   const keys = TILES.filter((k) => totals[k] !== undefined).concat(ctx.goal ? ['conversions', 'conversion_rate'] : []);
   const selected = keys.includes(ctx.params.get('metric')) ? ctx.params.get('metric') : keys[0];
   const days = fmt.daysBetween(ctx.from, ctx.to) + 1, upTo = data.until ? ' up to ' + data.until : '';
-  const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) + (data.compare.until ? upTo : '')
-    : data.until ? 'vs yesterday' + upTo : days === 1 ? 'vs the day before' : 'vs the previous ' + fmt.plural(days, 'day');
+  const vsText = data.compare ? 'vs ' + fmt.range(data.compare.from, data.compare.to) + (data.compare.until ? upTo : data.until ? ' (the whole day)' : '')
+    : data.until ? (data.whole_day ? 'vs the whole of yesterday' : 'vs yesterday' + upTo) : days === 1 ? 'vs the day before' : 'vs the previous ' + fmt.plural(days, 'day');
 
   if (ctx.siteInfo && !ctx.siteInfo.first_day && !ctx.public && !(HOST && HOST.tracking && HOST.site === ctx.site)) {
     if (totals.sessions && ctx.bots === 'exclude') ctx.siteInfo.first_day = ctx.from; // the list of properties was read before

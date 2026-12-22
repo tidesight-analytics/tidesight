@@ -4,7 +4,8 @@
   'use strict';
   let outer = null;
   try { outer = parent !== window && parent.tidesightAccess ? parent : null; } catch (e) { /* another website */ }
-  const PAGE = 'ts_wp_page', kept = (() => { try { return localStorage; } catch (e) { return {}; } })();
+  const PAGE = 'ts_wp_page' + location.pathname, // a network's websites can share an address
+     kept = (() => { try { return localStorage; } catch (e) { return {}; } })();
   if (!outer) { // a link of the dashboard opened in a tab of its own: its place is in wp-admin
     document.documentElement.hidden = true;
     const page = String(kept[PAGE] || '');

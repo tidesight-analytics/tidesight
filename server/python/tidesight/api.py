@@ -349,6 +349,8 @@ class Api:
         out["previous"] = prev
         if q.clock():
             out["until"] = q.clock()
+            if prev_q.until is None:
+                out["whole_day"] = True  # what it is compared with
         if info:
             out["imported"] = info
         if cq:
@@ -425,7 +427,9 @@ class Api:
             for key in ("totals", "total_rows", "metrics"):
                 result.pop(key, None)
             allowed = {"visitors", "pageviews"} & set(q.site.settings["public_metrics"])
-            if not q.filters or (totals.get("visitors") or 0) >= PUBLIC_MIN_VISITORS:  # those of the overview: shares are of all visitors
+            # Shares are of all visitors, whose number the overview gives anyway; that of those behind a filter, or who did
+            # something (events), only from three on.
+            if (totals.get("visitors") or 0) >= PUBLIC_MIN_VISITORS or (not q.filters and scope_of([dim]) != "event"):
                 result["totals"] = {k: v for k, v in totals.items() if k in allowed}
         else:
             result["columns"] = ([{"key": "value", "label": DIM_LABELS.get(dim, dim)}]
@@ -485,6 +489,7 @@ class Api:
         imp = self._history(q, goal, None, None)
         info = imp.info()
         if imp.active:
+            q.until = None  # imported figures are those of whole days
             totals = history.add_totals(totals, imp.totals())
             if points is not None:
                 history.add_series(points, interval, imp.daily(""))
@@ -499,6 +504,7 @@ class Api:
         full = breakdown(conn, q, dim, None, limit=10 ** 6, offset=0, search=search, values_in=values_in)
         rows = full["rows"]
         if imp is not None and imp.active:
+            q.until = None
             rows = history.add_rows(rows, scope, imp.rows(dim, search, values_in))
         key = sort if sort in full["metrics"] or sort == "value" else DEFAULT_SORT[scope]
         rows.sort(key=lambda r: r.get("value") or "")
