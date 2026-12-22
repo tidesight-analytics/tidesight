@@ -69,7 +69,7 @@ Indexes: `(site_id, received_at)`, `request_id`.
 | `rate_limits(key, minute, hits)` | Per-minute allowances used (pruned after an hour, in batches; *migration 3* indexes `minute`): `r:<id>` requests, `kb:<id>` kilobytes, `f:<id>` and `*f` flagged requests (`docs/configuration.md`, "Limits and abuse protection"). `<id>` is a keyed hash of the client (`h:` + 16 hex digits), never its address. |
 | `counters(day, site_id, name, n)` | Operational counters per UTC day, under a configured site or `""`: `hits` (stored), `rate_limited`, `chunk_rate_limited`, `flagged_limited`, `over_quota`, `chunk_too_large`, `dropped_dnt`, `dropped_gpc`. |
 | `spool_progress(path, offset, done)` | How far each spool file has been loaded. |
-| `meta(key, value)` | Reserved. |
+| `meta(key, value)` | `cleaned_at`: when `jobs.py privacy-clean` last changed the raw data (ms): what was derived before is derived again. |
 
 ## replay.db
 

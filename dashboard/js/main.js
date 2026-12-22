@@ -212,9 +212,11 @@ function renderHead(ctx, meta) {
   const f = state.freshness;
   if (f) {
     const stale = f.enriched_at && f.last_hit && f.last_hit - f.enriched_at > 30 * 60000;
-    const pill = el('span', { class: 'fresh' + (stale ? ' stale' : '') + (!f.enriched_at ? ' never' : ''), tabindex: 0 },
-      el('i'), el('span', { text: f.enriched_at ? 'Updated ' + fmt.ago(f.enriched_at) : 'Not processed yet' }));
-    hint(pill, (f.enriched_at ? 'Reports include the data processed by the enrichment job ' + fmt.ago(f.enriched_at) + ' (it runs from cron every few minutes). '
+    const d = f.derived && f.derived.state === 'rebuilding' ? f.derived : null;
+    const pill = el('span', { class: 'fresh' + (stale || d ? ' stale' : '') + (!f.enriched_at ? ' never' : ''), tabindex: 0 },
+      el('i'), el('span', { text: d ? 'Recomputing reports: ' + fmt.num(d.total ? Math.min(99, Math.floor(100 * d.done / d.total)) : 0) + ' %'
+        : f.enriched_at ? 'Updated ' + fmt.ago(f.enriched_at) : 'Not processed yet' }));
+    hint(pill, (d ? 'A setting or an update changed how reports are computed: they are being made again from the stored hits. Until then they show the previous ones. ' : '') + (f.enriched_at ? 'Reports include the data processed by the enrichment job ' + fmt.ago(f.enriched_at) + ' (it runs from cron every few minutes). '
       : 'The enrichment job has not run yet: run `jobs.py cron`. ') + (f.last_hit ? 'Last hit received ' + fmt.ago(f.last_hit) + '. ' : '') + 'Realtime shows hits as they arrive.');
     tools.appendChild(pill);
   }
@@ -623,8 +625,10 @@ async function boot() {
   if (!PUBLIC) {
     registerShortcuts({ render, offered, viewForSite, toggleTheme,
       shift: (dir) => { const ctx = context(); const meta = VIEWS.find((v) => v.id === ctx.view) || {}; if (!meta.bar) shift(ctx, dir); } });
-    // Keep "Updated … ago" honest on a long-open page.
-    setInterval(() => { if (document.visibilityState === 'visible') refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 5 * 60000);
+    // Keep "Updated … ago" honest on a long-open page, and the progress of a rebuild moving.
+    let looks = 0;
+    const rebuilding = () => state.freshness && state.freshness.derived && state.freshness.derived.state === 'rebuilding';
+    setInterval(() => { if (document.visibilityState === 'visible' && (++looks % 20 === 0 || rebuilding())) refreshSites().then(() => { const c = context(); renderHead(c, metaOf(c.view)); }).catch(() => {}); }, 15000);
   }
   render();
 }

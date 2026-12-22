@@ -40,7 +40,7 @@ python3 -m tidesight.jobs --config ~/stats.example.com/tidesight.toml privacy-cl
 
 Every option covers the yearly archive files (`jobs.py archive`) as well as the live databases.
 
-After an `--apply`, `derived.db` is marked stale; the next `enrich` run rebuilds it from the cleaned raw data (the rebuild keeps the rollups of days whose raw data is gone). The databases are vacuumed so deleted data does not linger in free pages; backups taken before the clean-up still contain it, so rotate or delete them as needed (`data_dir/backups`).
+After an `--apply`, `derived.db` is marked stale (`cleaned_at` in the `meta` table of `events.db`, so that a rebuild under way meanwhile is made again too); the next `enrich` run rebuilds it from the cleaned raw data (the rebuild keeps the rollups of days whose raw data is gone). The databases are vacuumed so deleted data does not linger in free pages; backups taken before the clean-up still contain it, so rotate or delete them as needed (`data_dir/backups`).
 
 Run the retention step from cron to enforce a window continuously:
 

@@ -98,6 +98,24 @@ def cron(cfg: Config, errors: bool = True, now_ms: Optional[int] = None) -> Dict
 
 
 # ---------------------------------------------------------------------------
+# The derived data (derived.db): written by enrichment, rebuilt when what it depends on changes
+# ---------------------------------------------------------------------------
+
+def derived(cfg: Config) -> Dict[str, Any]:
+    """empty (no enrichment yet) | current | rebuilding (the reports show the previous one until it is done). When
+    rebuilding: `done` of `total` hits, `started_at` (this run of it) and `updated_at`, its last sign of life."""
+    from .enrich.db import REBUILD_FILE, derived_path
+    try:
+        with open(os.path.join(cfg.data_dir, REBUILD_FILE), "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return {"state": "rebuilding", "done": int(doc["done"]), "total": int(doc["total"]),
+                "started_at": doc.get("started_at"), "updated_at": doc.get("updated_at")}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {"state": "current" if os.path.exists(derived_path(cfg.data_dir)) else "empty"}
+
+
+# ---------------------------------------------------------------------------
 # Deletions the dashboard asked for (web.db), carried out by the next run
 # ---------------------------------------------------------------------------
 
@@ -123,4 +141,5 @@ def read(cfg: Config, errors: bool = True) -> Dict[str, Any]:
     """Every state. `errors`: with the texts of errors, which may hold paths of the server (admins only)."""
     from . import updates
     return {"access": cfg.access, "cron": _part("cron", cron, cfg, errors),
-            "deletions": _part("deletions", deletions, cfg), "update": _part("update", updates.phase, cfg)}
+            "derived": _part("derived", derived, cfg), "deletions": _part("deletions", deletions, cfg),
+            "update": _part("update", updates.phase, cfg)}

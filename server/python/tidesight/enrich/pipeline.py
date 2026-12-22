@@ -18,9 +18,11 @@ import time
 from typing import Any, Dict, List, Optional, Set
 
 from ..config import Config, SiteConfig
+from ..properties import write_json
 from ..storage import connect
 from . import bots, identity, rollup, sessions, sources, ua
-from .db import JobLock, derived_path, get_state, open_derived, set_state, transaction
+from .db import (NEXT_SUFFIX, REBUILD_FILE, JobLock, derived_path, drop_next, get_state, open_derived, set_state,
+                 transaction)
 from .geo import GeoLookup
 from .ip import IP_VERSION, client_ip, cookieless_hash, in_networks, networks
 from .raw import RawReader, raw_paths
@@ -66,6 +68,9 @@ class Enricher:
         ]
         if self.crawlers:
             parts.append("crawl:%d" % len(self.crawlers))
+        cleaned = cleaned_at(self.data_dir)
+        if cleaned:
+            parts.append("clean:%s" % cleaned)
         return "|".join(parts)
 
     def _config_fingerprint(self) -> str:
@@ -80,7 +85,7 @@ class Enricher:
     # -- entry points ---------------------------------------------------------
 
     def run(self, rebuild: bool = False, max_seconds: Optional[float] = None, batch_size: int = 0) -> Dict[str, Any]:
-        """Process new raw hits. Rebuilds from scratch when the version changed (or when asked)."""
+        """Process new raw hits. Rebuilds from the first one when the version changed (or when asked)."""
         batch_size = batch_size or int(self.cfg.enrich["batch_size"])
         if not raw_paths(self.data_dir):
             return {"hits": 0, "note": "no events.db yet"}
@@ -91,27 +96,59 @@ class Enricher:
         rebuilding = rebuild or (state["version"] is not None and state["version"] != version)
         if rebuilding:
             conn.close()
-            target = self.derived_file + ".next"
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                try:
-                    os.remove(target + suffix)
-                except OSError:
-                    pass
-            conn = open_derived(target)
-            log.info("rebuilding derived data (version %s)", version)
+            target = self.derived_file + NEXT_SUFFIX
+            conn = self._open_next(target, version, from_zero=rebuild)
+            log.info("rebuilding derived data from hit %d (version %s)", get_state(conn, "enrich")["last_id"], version)
             max_seconds = None  # a rebuild runs to completion before it is swapped in
-        stats = self._process(conn, version, max_seconds, batch_size)
-        stats["identity"] = identity.run(conn, self.cfg)
-        stats["rollup"] = rollup.run(conn, self.cfg)
-        conn.execute("PRAGMA optimize")
-        if rebuilding:
-            stats["rollups_carried"] = self._carry_rollups(conn)
+        else:
+            drop_next(self.derived_file)  # none is needed any more
+        try:
+            stats = self._process(conn, version, max_seconds, batch_size, rebuilding)
+            stats["identity"] = identity.run(conn, self.cfg)
+            stats["rollup"] = rollup.run(conn, self.cfg)
+            conn.execute("PRAGMA optimize")
+            if rebuilding:
+                stats["rollups_carried"] = self._carry_rollups(conn)
+        except sqlite3.DatabaseError as exc:
+            if rebuilding and not isinstance(exc, sqlite3.OperationalError):  # (busy, disk full: go on another time)
+                conn.close()
+                drop_next(self.derived_file)  # a damaged file is no place to go on from
+            raise
         conn.close()
         if rebuilding:
             self._swap(target)
+            drop_next(self.derived_file)
             stats["rebuilt"] = True
         stats["version"] = version
         return stats
+
+    def _open_next(self, path: str, version: str, from_zero: bool) -> sqlite3.Connection:
+        """The database a rebuild fills. One that was stopped (a host that limits how long a program runs, a reboot)
+        goes on where it was: each batch was committed with its watermark, and what follows the batches can be done
+        twice. Not if it was made by another version, or if the rebuild is asked for by hand."""
+        if not from_zero and os.path.exists(path):
+            conn = None
+            try:
+                conn = open_derived(path)
+                if get_state(conn, "enrich")["version"] == version:
+                    return conn
+            except sqlite3.DatabaseError as exc:
+                log.warning("the rebuild that was stopped cannot be gone on with: %s", exc)
+            if conn is not None:
+                conn.close()
+        drop_next(self.derived_file)
+        return open_derived(path)
+
+    def _say_progress(self, progress: Dict[str, Any], last: bool = False) -> None:
+        """How far a rebuild is (states.py reads it), at most once a second."""
+        now = int(time.time() * 1000)
+        if not last and now - progress["updated_at"] < 1000:
+            return
+        progress["updated_at"] = now
+        try:
+            write_json(os.path.join(os.path.dirname(self.derived_file), REBUILD_FILE), progress)
+        except OSError as exc:
+            log.warning("%s could not be written: %s", REBUILD_FILE, exc)
 
     def _carry_rollups(self, conn: sqlite3.Connection) -> int:
         """Keep the old daily aggregates of days that no longer have raw data (retention)."""
@@ -153,12 +190,19 @@ class Enricher:
     # -- batch processing -----------------------------------------------------
 
     def _process(self, conn: sqlite3.Connection, version: str, max_seconds: Optional[float],
-                 batch_size: int) -> Dict[str, Any]:
+                 batch_size: int, rebuilding: bool = False) -> Dict[str, Any]:
         reader = RawReader(self.data_dir)
         rconn = connect(self.replay_path, readonly=True) if os.path.exists(self.replay_path) else None
         started = time.monotonic()
         stats = {"hits": 0, "batches": 0, "sessions": 0, "duplicates": 0}
+        info: Dict[str, Any] = {}  # of a rebuild: the hits it has processed, over the runs it took
         try:
+            if rebuilding:
+                state = get_state(conn, "enrich")
+                info["done"] = int(state["info"].get("done") or 0)
+                progress = {"started_at": int(time.time() * 1000), "updated_at": 0, "done": info["done"],
+                            "total": info["done"] + reader.count_after(state["last_id"])}
+                self._say_progress(progress)
             while True:
                 state = get_state(conn, "enrich")
                 rows = reader.hits_after(state["last_id"], batch_size)
@@ -167,7 +211,13 @@ class Enricher:
                 with transaction(conn):
                     affected = self._batch(conn, rows, stats)
                     stats["sessions"] += sessions.rebuild(conn, self.cfg, affected, reader, rconn, self, stats)
-                    set_state(conn, "enrich", version, rows[-1]["hit_id"])
+                    if rebuilding:
+                        info["done"] += len(rows)
+                    set_state(conn, "enrich", version, rows[-1]["hit_id"], info)
+                if rebuilding:
+                    progress["done"] = info["done"]
+                    progress["total"] = max(progress["total"], info["done"])  # hits go on arriving
+                    self._say_progress(progress)
                 stats["hits"] += len(rows)
                 stats["batches"] += 1
                 if max_seconds is not None and time.monotonic() - started > max_seconds:
@@ -521,6 +571,22 @@ def bot_signals(b: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(b.get("au"), list):
         out["au"] = [to_str(a, 64) for a in b["au"][:20] if to_str(a, 64)]
     return out
+
+
+def cleaned_at(data_dir: str) -> Optional[str]:
+    """When `jobs.py privacy-clean` last changed the raw data (events.db, meta): what was derived before, or by a
+    rebuild that was under way, must be derived again."""
+    path = os.path.join(data_dir, "events.db")
+    if not os.path.exists(path):
+        return None
+    conn = connect(path, readonly=True)
+    try:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone():
+            return None
+        row = conn.execute("SELECT value FROM meta WHERE key = 'cleaned_at'").fetchone()
+        return str(row[0]) if row else None
+    finally:
+        conn.close()
 
 
 def run(cfg: Config, rebuild: bool = False, max_seconds: Optional[float] = None) -> Dict[str, Any]:

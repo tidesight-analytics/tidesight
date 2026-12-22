@@ -18,6 +18,10 @@ export async function render(root, ctx) {
     ['Last processed hit', e.last_id], ['Last hit received', st.last_hit ? fmt.when(st.last_hit) : '—'], ['Version', e.version]]) {
     dl.append(el('dt', { text: k }), el('dd', { class: k === 'Version' ? 'mono' : '', text: v === undefined || v === null ? '—' : String(v) }));
   }
+  const d = (st.state && st.state.derived) || {};
+  if (d.state === 'rebuilding') {
+    dl.append(el('dt', { text: 'Recomputing' }), el('dd', { text: fmt.num(d.done) + ' of ' + fmt.num(d.total) + ' hits' + (d.updated_at ? ' (' + fmt.ago(d.updated_at) + ')' : '') }));
+  }
   enrich.body.appendChild(dl);
   if (st.disk_free_mb !== null && st.disk_free_mb !== undefined) {
     const low = st.min_free_disk_mb > 0 && st.disk_free_mb < st.min_free_disk_mb;

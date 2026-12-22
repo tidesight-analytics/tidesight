@@ -245,8 +245,9 @@ class Api:
         return {"sites": sites, "version": __version__, "repository": __repository__, "freshness": self._freshness()}
 
     def _freshness(self) -> Dict[str, Any]:
-        """When enrichment last ran and when the last hit arrived: the dashboard says how fresh its data is."""
-        out: Dict[str, Any] = {"enriched_at": None, "last_hit": None}
+        """When enrichment last ran and when the last hit arrived: the dashboard says how fresh its data is, and
+        `derived` (states.py) that the reports are being computed again."""
+        out: Dict[str, Any] = {"enriched_at": None, "last_hit": None, "derived": states.derived(self.cfg)}
         conn = self._conn("derived.db")
         if conn is not None:
             try:
