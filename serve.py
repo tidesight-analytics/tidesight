@@ -158,8 +158,10 @@ class Jobs(threading.Thread):
                     log.exception("the jobs met an error")
             self.stopping.wait(max(5.0, JOBS_EVERY - (time.time() - started)))
 
-    def stop(self) -> None:
+    def stop(self, update: bool = False) -> None:
         self.stopping.set()
+        if update:  # the job may be the one that installed the new code: it looks whether this server answers with it
+            return
         if self.child and self.child.poll() is None:
             self.child.terminate()
         self.join(10)
@@ -186,7 +188,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.exit("Tidesight needs Python %s or later; this is %s." % (runtime.said(runtime.MIN), runtime.said(runtime.now())))
         log.warning(runtime.warning())
     config = prepare(os.path.abspath(a.data), a.url.rstrip("/") + "/" if a.url else "")
-    os.environ["TIDESIGHT_SERVES_ITSELF"] = "1"  # for the jobs (webcheck.py)
+    host = "127.0.0.1" if a.host in ("0.0.0.0", "") else "::1" if a.host == "::" else a.host
+    os.environ["TIDESIGHT_SERVES_ITSELF"] = "http://%s:%d" % ("[%s]" % host if ":" in host else host, a.port)  # for the jobs (webcheck.py)
     try:
         server = make_server(a.host, a.port, create_app(config), Server6 if ":" in a.host else Server, Handler)
     except OSError as exc:
@@ -216,7 +219,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except KeyboardInterrupt:
         pass
     server.server_close()
-    jobs.stop()
+    jobs.stop(again.is_set())
     if again.is_set():
         log.info("new code: starting again")
         os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + (sys.argv[1:] if argv is None else argv))

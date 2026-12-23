@@ -1,14 +1,20 @@
-"""New versions of Tidesight: looked for once a day, installed in place when an admin asks.
+"""New versions of Tidesight: looked for once a day, installed in place by themselves or when an admin asks.
 
 `jobs.py cron` asks GitHub, once a day, which release of the repository (__repository__) is the latest: the
 address github.com/<repository>/releases/latest redirects to that release, so no API key is needed and no API
 allowance is shared with the other accounts of a shared server. The answer is kept in data_dir/update.json, and
 the dashboard shows admins when a newer version exists.
 
-An update an admin asks for (the Status page, or `jobs.py update --install`) is carried out by the next cron run,
-never inside a web request: the release's archive is downloaded from GitHub over HTTPS, unpacked beside the code,
-checked (it must announce the version asked for, and every Python file must compile), then swapped in. The previous
-code stays beside it (<code folder>.previous) for `jobs.py update --rollback`. Files of the old folder that the
+A newer release installs itself (plan() says when, and why not) unless [server] auto_update or the switch of the Status
+page says no: once it has been the latest for AUTO_AFTER_MS, so that one withdrawn meanwhile never gets here, and if its
+first number is the one that runs. A new first number is for what people have to know or do before, and waits for
+an admin, like a version that failed here or that somebody went back from.
+
+An update that is due, or that an admin asks for (the Status page, or `jobs.py update --install`), is carried out by the
+next cron run, never inside a web request: the release's archive is downloaded from GitHub over HTTPS, unpacked beside
+the code, checked (it must announce the version asked for, take the Python that runs here, compile, and start), then
+swapped in. The previous code stays beside it (<code folder>.previous) for `jobs.py update --rollback`, and comes back by
+itself when the website, which answered before, does not answer any more. Files of the old folder that the
 release does not have (a configuration file kept there by the layout of earlier versions) are carried over, and
 the copies of tidesight.fcgi and of the .htaccess in the website's folder are refreshed when nobody edited them.
 Running FastCGI processes pick the new code up by themselves; database migrations run as usual. A git checkout is
@@ -37,7 +43,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from . import __repository__, __version__
+from . import __repository__, __version__, runtime, webcheck
 
 log = logging.getLogger("tidesight.updates")
 
@@ -45,6 +51,9 @@ STATE_FILE = "update.json"
 REQUEST_FILE = "update-request.json"
 CHECK_EVERY_MS = 24 * 3600 * 1000
 RECHECK_MIN_MS = 30 * 1000  # the dashboard's "Check now": GitHub is not asked twice in this time
+AUTO_AFTER_MS = 2 * 24 * 3600 * 1000  # how long a release has been the latest when it installs itself
+AUTO_TRIES = 3  # a day apart; then it is left to an admin
+ANSWER_TRIES = 7  # times the website is asked whether it still answers after an update, 3 seconds apart
 MAX_ARCHIVE = 50 * 1024 * 1024    # bytes downloaded
 MAX_UNPACKED = 300 * 1024 * 1024  # bytes unpacked
 MAX_MEMBERS = 20000
@@ -60,6 +69,10 @@ Download = Callable[[str, str, int], None]
 
 class UpdateError(Exception):
     """An update could not be made; nothing was changed."""
+
+
+class Refused(UpdateError):
+    """This release does not run here: trying again on the same server would not change that."""
 
 
 def parse_version(text: Any) -> Optional[Tuple[int, int, int]]:
@@ -97,11 +110,60 @@ def state(cfg: Any) -> Dict[str, Any]:
     """What the dashboard shows: the running version, the latest release, a pending request, the last update."""
     doc = _read(_path(cfg, STATE_FILE))
     latest = doc.get("latest")
-    available = bool(parse_version(latest) and parse_version(latest) > parse_version(__version__))
-    return {"current": __version__, "repository": __repository__, "latest": latest, "available": available,
+    return {"current": __version__, "repository": __repository__, "latest": latest, "available": _newer(latest), "automatic": plan(cfg),
             "release_url": doc.get("release_url"), "checked_at": doc.get("checked_at"), "error": doc.get("error"),
             "request": _read(_path(cfg, REQUEST_FILE)) or None, "last_update": doc.get("last_update"),
             "git": is_checkout(CODE_DIR), "managed_by": MANAGED_BY, "rollback": ROLLBACK, "state": phase(cfg)}
+
+
+def _newer(latest: Any) -> bool:
+    version = parse_version(latest)
+    return version is not None and version > parse_version(__version__)
+
+
+def plan(cfg: Any) -> Dict[str, Any]:
+    """Whether new releases install themselves here (`on`), and what becomes of the newer one there is: `at`, when it
+    is due, or `why` it waits for an admin: "off", "major" (its first number is new), "failed" (as many times as it is tried,
+    or in a way that trying again does not change), "rolled_back" (somebody went back from it). `fixed`: the
+    configuration file or the way it was installed says no, and the switch cannot say otherwise."""
+    doc = _read(_path(cfg, STATE_FILE))
+    fixed = bool(MANAGED_BY) or is_checkout(CODE_DIR) or not cfg.server["auto_update"]
+    on = not fixed and doc.get("automatic") is not False
+    out: Dict[str, Any] = {"on": on, "fixed": fixed, "at": None, "why": None}
+    latest = doc.get("latest")
+    if not _newer(latest):
+        return out
+    last = doc.get("last_update") if isinstance(doc.get("last_update"), dict) else {}
+    failed = bool(last.get("error")) and last.get("to") == latest
+    if last.get("rollback"):
+        left = last.get("from") == latest
+    else:  # it was put in place, and does not run: somebody went back by hand
+        left = last.get("to") == latest and not failed
+    if not on:
+        out["why"] = "off"
+    elif parse_version(latest)[0] != parse_version(__version__)[0]:  # type: ignore[index]
+        out["why"] = "major"
+    elif left:
+        out["why"] = "rolled_back"
+    elif failed and last.get("on") == runtime.state()["version"] and (last.get("refused") or last.get("tries", 1) >= AUTO_TRIES):
+        out["why"] = "failed"
+    else:
+        found = doc.get("found_at")
+        out["at"] = (found if isinstance(found, int) else int(time.time() * 1000)) + AUTO_AFTER_MS
+        if failed:
+            out["at"] = max(out["at"], last["at"] + CHECK_EVERY_MS)
+    return out
+
+
+def set_automatic(cfg: Any, on: bool) -> None:
+    """The switch of the Status page."""
+    if on and plan(cfg)["fixed"]:
+        raise UpdateError("Tidesight is updated by %s here" % MANAGED_BY if MANAGED_BY else
+                          "this installation is a git checkout: update it with git pull" if is_checkout(CODE_DIR) else
+                          "the configuration file says no ([server] auto_update)")
+    doc = _read(_path(cfg, STATE_FILE))
+    doc["automatic"] = on
+    _write(_path(cfg, STATE_FILE), doc)
 
 
 def phase(cfg: Any) -> str:
@@ -120,10 +182,10 @@ def phase(cfg: Any) -> str:
     doc = _read(_path(cfg, STATE_FILE))
     latest = parse_version(doc.get("latest"))
     last = doc.get("last_update") if isinstance(doc.get("last_update"), dict) else {}
-    newer = latest is not None and latest > parse_version(__version__)
+    newer = _newer(doc.get("latest"))
     if last.get("error") or last.get("rollback"):  # said until something newer than what it was about comes out
         about = parse_version(last.get("to") if last.get("error") else last.get("from"))
-        passed = about is None or parse_version(__version__) >= about or (newer and latest > about)
+        passed = about is None or parse_version(__version__) >= about or (newer and latest > about)  # type: ignore[operator]
         if not passed:
             return "failed" if last.get("error") else "rolled_back"
     if newer:
@@ -162,17 +224,20 @@ def check(cfg: Any, head: Optional[Head] = None) -> Dict[str, Any]:
     """Ask GitHub for the latest release and remember it."""
     if not ASKS_GITHUB:
         return state(cfg)
-    head = head or _head
-    doc = _read(_path(cfg, STATE_FILE))
-    doc["checked_at"] = int(time.time() * 1000)
+    now = int(time.time() * 1000)
     try:
-        status, location = head(__repository__ + "/releases/latest")
+        status, location = (head or _head)(__repository__ + "/releases/latest")
     except Exception as exc:  # offline, DNS, TLS: try again tomorrow
-        doc["error"] = "the latest release could not be asked for: %s" % exc
+        doc = _read(_path(cfg, STATE_FILE))  # read after the answer came: the switch may have been used meanwhile
+        doc.update({"checked_at": now, "error": "the latest release could not be asked for: %s" % exc})
         _write(_path(cfg, STATE_FILE), doc)
         return state(cfg)
+    doc = _read(_path(cfg, STATE_FILE))
+    doc["checked_at"] = now
     tag = location.rsplit("/releases/tag/", 1)[1] if location and "/releases/tag/" in location else ""
     if status in (301, 302, 303, 307, 308) and parse_version(tag):
+        if doc.get("latest") != tag.lstrip("v") or not doc.get("found_at"):
+            doc["found_at"] = now
         doc.update({"latest": tag.lstrip("v"), "release_url": location, "error": None})
     else:
         doc.update({"latest": None, "release_url": None,
@@ -273,6 +338,39 @@ def _announced_version(code: str) -> Optional[str]:
         return None
 
 
+def _runs_here(code: str) -> None:
+    """The new code takes the Python that runs here."""
+    try:
+        with open(os.path.join(code, "server", "python", "tidesight", "runtime.py"), encoding="utf-8") as fh:
+            m = re.search(r"^MIN = \((\d+), (\d+)\)", fh.read(), re.M)
+    except OSError:
+        return
+    if m and sys.version_info[:2] < (int(m.group(1)), int(m.group(2))):
+        raise Refused("it needs Python %s.%s or later, and this server runs Tidesight with Python %d.%d"
+                      % (m.group(1), m.group(2), sys.version_info[0], sys.version_info[1]))
+
+
+def _starts(code: str, config: Optional[str]) -> None:
+    """The new code starts: a process of its own loads it and reads the configuration. It touches no data."""
+    exe = sys.executable or ""
+    if "python" not in os.path.basename(exe).lower():
+        return
+    folder = os.path.join(code, "server", "python")
+    names = [n for n in ("config", "wsgi", "jobs", "fcgi") if os.path.exists(os.path.join(folder, "tidesight", n + ".py"))]
+    text = "import sys; sys.path.insert(0, sys.argv[1]); " + "".join("import tidesight.%s; " % n for n in names)
+    if "config" in names and config and os.path.exists(config):
+        text += "tidesight.config.load(sys.argv[2])"
+    try:
+        run = subprocess.run([exe, "-B", "-c", text, folder, config or ""], cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:  # this host lets no process start, or is very slow: not the code's fault
+        log.warning("the new code could not be tried before it is put in place: %s", exc)
+        return
+    if run.returncode:
+        said = run.stdout.decode("utf-8", "replace").strip().splitlines()
+        raise Refused("the new code does not start here: %s" % (said[-1][:300] if said else "exit code %d" % run.returncode))
+
+
 def _compile_all(code: str) -> None:
     """Every Python file of the new code parses (nothing is written: the check leaves no .pyc behind)."""
     for root, dirs, files in os.walk(os.path.join(code, "server", "python", "tidesight")):
@@ -284,7 +382,7 @@ def _compile_all(code: str) -> None:
                     with open(path, "rb") as fh:
                         compile(fh.read(), path, "exec", dont_inherit=True)
                 except (SyntaxError, ValueError) as exc:
-                    raise UpdateError("the new code does not compile: %s" % exc)
+                    raise Refused("the new code does not compile: %s" % exc)
 
 
 def _same_file(a: str, b: str) -> bool:
@@ -324,7 +422,9 @@ def install(cfg: Any, version: str, code_dir: Optional[str] = None, download: Op
         announced = _announced_version(fresh)
         if announced != version:
             raise UpdateError("the archive announces version %s, not %s" % (announced, version))
+        _runs_here(fresh)
         _compile_all(fresh)
+        _starts(fresh, cfg.path)
         for name in os.listdir(code_dir):  # what the release does not have stays (a configuration file kept here)
             src, dst = os.path.join(code_dir, name), os.path.join(fresh, name)
             if not os.path.exists(dst):
@@ -436,51 +536,90 @@ def _remember(cfg: Any, result: Dict[str, Any]) -> None:
     _write(_path(cfg, STATE_FILE), doc)
 
 
-def _carry_out(cfg: Any, version: str, user: Optional[str], code_dir: str, download: Optional[Download],
+def _still_answers(cfg: Any, version: str) -> bool:
+    """Whether the website, which answered before the update, still does. For some seconds the previous code may go on
+    answering, or the new one start, or meet an error that passes: only what lasts counts."""
+    status: Optional[int] = None
+    for n in range(ANSWER_TRIES):
+        if n:
+            time.sleep(3)
+        status, runs = webcheck.health(cfg)
+        if runs == version:
+            return True
+    return status is not None and status < 500
+
+
+def _carry_out(cfg: Any, version: str, about: Dict[str, Any], code_dir: str, download: Optional[Download],
                web_dirs: Optional[List[str]]) -> Dict[str, Any]:
-    """Install `version` (the update lock held), and remember how it went: an error leaves the code as it was."""
+    """Install `version` (the update lock held), and remember how it went: an error leaves the code as it was.
+    `about`: who asked for it (`requested_by`), or `automatic`."""
+    last = _read(_path(cfg, STATE_FILE)).get("last_update")
     try:
+        answered = webcheck.health(cfg)[1] is not None  # else there is nothing to compare with
         result = install(cfg, version, code_dir=code_dir, download=download, web_dirs=web_dirs)
-        result["requested_by"] = user
+        if answered and not _still_answers(cfg, version):
+            _swap_back(code_dir, web_dirs)
+            raise Refused("the website did not answer once it was in place, so %s was put back" % result["from"])
+        result.update(about)
         log.info("updated Tidesight from %s to %s", result["from"], result["to"])
     except Exception as exc:  # nothing changed: say why on the Status page
-        result = {"error": str(exc), "to": version, "at": int(time.time() * 1000), "requested_by": user}
+        result = dict(about, error=str(exc), to=version, at=int(time.time() * 1000), on=runtime.state()["version"], tries=1)
+        if isinstance(exc, Refused):
+            result["refused"] = True
+        if isinstance(last, dict) and last.get("error") and last.get("to") == version and last.get("on") == result["on"]:
+            result["tries"] += last.get("tries", 1)
         log.error("the update to %s failed: %s", version, exc)
     _remember(cfg, result)
     return result
 
 
+def _due(cfg: Any) -> bool:
+    """Asks for the release that is due to install itself, as an admin would."""
+    at = plan(cfg)["at"]
+    now = int(time.time() * 1000)
+    if at is None or now < at:
+        return False
+    version = _read(_path(cfg, STATE_FILE)).get("latest")
+    _write(_path(cfg, REQUEST_FILE), {"version": version, "requested_by": None, "automatic": True, "requested_at": now})
+    return True
+
+
 def run_requested(cfg: Any, web_dirs: Optional[List[str]] = None, download: Optional[Download] = None,
                   code_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """The update an admin asked for, if any (jobs.py cron): marked as started (the Status page says so), carried out,
-    then spent whatever happened. One found already started was interrupted (the process was stopped): it is not
-    tried again."""
+    """The update an admin asked for, or the one that is due (jobs.py cron): marked as started (the Status page says so),
+    carried out, then spent whatever happened. One found already started was interrupted (the process was stopped): an
+    admin may ask for it again, and one that installs itself tries again the day after."""
     code_dir = code_dir or CODE_DIR
-    if not os.path.exists(_path(cfg, REQUEST_FILE)):
+    asked = os.path.exists(_path(cfg, REQUEST_FILE))
+    if not asked and plan(cfg)["at"] is None:
         return None
     lock = _lock(cfg)
     if not lock.acquire():  # another run is updating
         return None
     try:
+        if not asked and not _due(cfg):
+            return None
         req = _read(_path(cfg, REQUEST_FILE))
         if not req:
             return None
-        version, user = str(req.get("version")), req.get("requested_by")
+        version, about = str(req.get("version")), {"requested_by": req.get("requested_by"), "automatic": bool(req.get("automatic"))}
         if req.get("started_at"):
             now, previous = int(time.time() * 1000), code_dir + ".previous"
             if _announced_version(code_dir) == version:  # stopped after the new code was put in place: finish
                 result = _follow_web_copies({"from": _announced_version(previous), "to": version, "at": now,
                                              "previous": previous, "notes": []}, code_dir, web_dirs)
-                result["requested_by"] = user
+                result.update(about)
             else:
-                result = {"error": "its installation was interrupted (see the log); ask for it again", "to": version,
-                          "at": now, "requested_by": user}
+                last = _read(_path(cfg, STATE_FILE)).get("last_update")
+                tries = last.get("tries", 1) if isinstance(last, dict) and last.get("error") and last.get("to") == version else 0
+                result = dict(about, error="its installation was interrupted (see the log); ask for it again", to=version,
+                              at=now, on=runtime.state()["version"], tries=tries + 1)
             _remember(cfg, result)
             cancel(cfg)
             return result
         _write(_path(cfg, REQUEST_FILE), dict(req, started_at=int(time.time() * 1000)))
         try:
-            return _carry_out(cfg, version, user, code_dir, download, web_dirs)
+            return _carry_out(cfg, version, about, code_dir, download, web_dirs)
         finally:
             cancel(cfg)
     finally:
@@ -520,31 +659,36 @@ def install_now(cfg: Any, version: str, web_dirs: Optional[List[str]] = None, do
         raise UpdateError("another update is running")
     try:
         cancel(cfg)
-        return _carry_out(cfg, version, None, code_dir, download, web_dirs)
+        return _carry_out(cfg, version, {"requested_by": None}, code_dir, download, web_dirs)
     finally:
         lock.release()
 
 
-def rollback(cfg: Any, code_dir: Optional[str] = None) -> Dict[str, Any]:
-    """Back to the code the last update replaced (the two folders swap places)."""
+def _swap_back(code_dir: str, web_dirs: Optional[List[str]]) -> Dict[str, Any]:
+    """The code and the one before it swap places, and the copies in the website's folder follow."""
+    previous = code_dir + ".previous"
+    if not os.path.isdir(previous) or not _announced_version(previous):
+        raise UpdateError("there is no previous version to go back to (%s)" % previous)
+    swap = code_dir + ".rollback-%s" % secrets.token_hex(4)
+    os.rename(code_dir, swap)
+    try:
+        os.rename(previous, code_dir)
+    except OSError:
+        os.rename(swap, code_dir)
+        raise
+    os.rename(swap, previous)
+    return _follow_web_copies({"from": _announced_version(previous), "to": _announced_version(code_dir), "rollback": True,
+                               "at": int(time.time() * 1000), "previous": previous, "notes": []}, code_dir, web_dirs)
+
+
+def rollback(cfg: Any, code_dir: Optional[str] = None, web_dirs: Optional[List[str]] = None) -> Dict[str, Any]:
+    """Back to the code the last update replaced. It does not install itself again: plan()."""
     code_dir = code_dir or CODE_DIR
     lock = _lock(cfg)
     if not lock.acquire():
         raise UpdateError("an update is running")
     try:
-        previous = code_dir + ".previous"
-        if not os.path.isdir(previous) or not _announced_version(previous):
-            raise UpdateError("there is no previous version to go back to (%s)" % previous)
-        swap = code_dir + ".rollback-%s" % secrets.token_hex(4)
-        os.rename(code_dir, swap)
-        try:
-            os.rename(previous, code_dir)
-        except OSError:
-            os.rename(swap, code_dir)
-            raise
-        os.rename(swap, previous)
-        result = {"from": _announced_version(previous), "to": _announced_version(code_dir), "rollback": True,
-                  "at": int(time.time() * 1000), "previous": previous}
+        result = _swap_back(code_dir, web_dirs)
         _remember(cfg, result)
         return result
     finally:

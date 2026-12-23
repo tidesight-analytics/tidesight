@@ -28,6 +28,7 @@ rate_limit_key = "remote_addr"           # behind a proxy or Cloudflare: the hea
 rate_limit_proxies = []                  # and the proxies it is believed from, e.g. ["cloudflare"] or ["10.0.0.0/8"]
 rate_limit_ipv6_prefix = 64              # IPv6 clients are grouped by this prefix
 min_free_disk_mb = 512                   # below this free space in data_dir, writes answer 503
+auto_update = true                       # new versions install themselves two days after they come out
 cors = "reflect"                         # "reflect" any Origin on ingest endpoints, or "allowed" origins only
 accept_ch = true                         # send Accept-CH so browsers supply Client Hints
 public_url = ""                          # e.g. "https://stats.example.com/": the tracking code the dashboard shows uses it

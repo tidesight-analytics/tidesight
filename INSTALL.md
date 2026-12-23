@@ -36,6 +36,7 @@ It should answer over HTTPS, on a subdomain of the website such as `stats.exampl
   docker exec -w /app/server/python tidesight python -m tidesight.jobs --config /data/tidesight.toml property list
   ```
 - **You are done when** `<Tidesight's address>/health` answers `{"status": "ok", …}`, the website's pages carry the tag, and a visit has arrived: the dialog turned green, or `property list` gives a `last_hit`. In WordPress: `wp tidesight status` succeeds, and a signed-out visit shows in Tidesight → Realtime. Reports leave out a headless browser's visit, as a bot's; Realtime shows it. Say which of these you checked.
+- **New versions install themselves** (B, C, and D without Docker), when the server's PHP or Python takes them. The owner has the switch on the Status page; from the command line, `python3 -m tidesight.jobs --config …/tidesight.toml update --automatic off`. In WordPress, the plugin follows WordPress's own auto-updates.
 - Everything the dashboard shows and changes is also a [JSON API](docs/api.md).
 
 ## A. WordPress

@@ -11,7 +11,7 @@ import pytest
 
 from test_team import api, cookie_of, link_call, team  # noqa: F401  (fixtures)
 from test_users import fresh  # noqa: F401
-from tidesight import __repository__, __version__, updates
+from tidesight import __repository__, __version__, runtime, updates, webcheck
 from tidesight.config import loads
 from tidesight.enrich.db import JobLock
 
@@ -422,6 +422,181 @@ def test_trouble_with_the_website_copies_is_a_note_not_a_failure(cfg, tmp_path, 
     assert "error" not in done and updates._announced_version(app) == "9.9.9"
     assert len(done["to_do"]) == 2 and "tidesight.fcgi could not be refreshed (Permission denied)" in done["to_do"][0]
     assert ".htaccess was edited by hand" in done["to_do"][1] and set(done["to_do"]) <= set(done["notes"])
+
+
+DAY = 24 * 3600 * 1000
+NOW = 1_800_000_000_000
+SERIES = "%s.9999.0" % __version__.split(".")[0]  # a later version whose first number is the same
+
+
+@pytest.fixture
+def alone(cfg, tmp_path, monkeypatch):
+    """An installation, not a git checkout, at a time that the test sets: alone.now."""
+    class Alone:
+        now = NOW
+        app = str(tmp_path / "site" / "app")
+
+        def found(self, version):
+            updates.check(cfg, head=lambda url: (302, __repository__ + "/releases/tag/v" + version))
+
+        def cron(self, version, **kw):
+            return updates.run_requested(cfg, download=release(tmp_path, version, **kw), code_dir=self.app)
+
+    a = Alone()
+    code_tree(a.app, __version__)
+    monkeypatch.setattr(updates, "CODE_DIR", a.app)
+    monkeypatch.setattr(updates.time, "time", lambda: a.now / 1000)
+    return a
+
+
+def test_a_new_version_installs_itself_after_two_days(cfg, tmp_path, alone):
+    assert updates.plan(cfg) == {"on": True, "fixed": False, "at": None, "why": None} and alone.cron(SERIES) is None
+    alone.found(SERIES)
+    due = updates.state(cfg)["automatic"]["at"]
+    assert due == NOW + 2 * DAY and updates.phase(cfg) == "available" and alone.cron(SERIES) is None
+    alone.now += DAY
+    alone.found(SERIES)  # the daily look: the two days count from the first
+    assert updates.plan(cfg)["at"] == due
+    later = SERIES[:-1] + "1"
+    alone.found(later)  # another release took its place: its own two days
+    assert updates.plan(cfg)["at"] == NOW + 3 * DAY
+    alone.now += 2 * DAY
+    done = alone.cron(later)
+    assert done["to"] == later and done["automatic"] is True and done["requested_by"] is None and "error" not in done
+    assert updates._announced_version(alone.app) == later and updates.state(cfg)["request"] is None
+
+
+def test_what_does_not_install_itself(cfg, tmp_path, alone):
+    major = "%d.0.0" % (int(__version__.split(".")[0]) + 1)
+    alone.found(major)
+    alone.now += 9 * DAY
+    assert updates.plan(cfg)["why"] == "major" and alone.cron(major) is None
+    alone.found(SERIES)
+    updates.set_automatic(cfg, False)
+    assert updates.plan(cfg) == {"on": False, "fixed": False, "at": None, "why": "off"}
+    alone.now += 9 * DAY
+    assert alone.cron(SERIES) is None and updates._announced_version(alone.app) == __version__
+    updates.set_automatic(cfg, True)
+    assert updates.plan(cfg)["at"] < alone.now
+    cfg.server["auto_update"] = False  # the configuration file wins
+    assert updates.plan(cfg) == {"on": False, "fixed": True, "at": None, "why": "off"} and alone.cron(SERIES) is None
+    with pytest.raises(updates.UpdateError, match="auto_update"):
+        updates.set_automatic(cfg, True)
+    cfg.server["auto_update"] = True
+    os.makedirs(os.path.join(alone.app, ".git"))
+    assert updates.plan(cfg)["fixed"] and alone.cron(SERIES) is None
+
+
+def test_the_switch_is_not_lost_while_github_is_asked(cfg, alone):
+    def slow(url):
+        updates.set_automatic(cfg, False)  # an admin, meanwhile
+        return 302, __repository__ + "/releases/tag/v" + SERIES
+    updates.check(cfg, head=slow)
+    assert updates.plan(cfg)["why"] == "off"
+
+
+def test_going_back_is_respected(cfg, alone):
+    alone.found(SERIES)
+    alone.now += 2 * DAY
+    assert alone.cron(SERIES)["to"] == SERIES
+    updates.rollback(cfg, code_dir=alone.app)
+    alone.now += 9 * DAY
+    # The version in the file is what a rollback left; the running code is __version__ again.
+    assert updates.plan(cfg)["why"] == "rolled_back" and alone.cron(SERIES) is None and updates.phase(cfg) == "rolled_back"
+    doc = updates._read(updates._path(cfg, updates.STATE_FILE))
+    doc["last_update"] = {"from": __version__, "to": SERIES, "at": 1}  # the folders swapped by hand: nothing said so
+    updates._write(updates._path(cfg, updates.STATE_FILE), doc)
+    assert updates.plan(cfg)["why"] == "rolled_back"
+    alone.found(SERIES[:-1] + "1")
+    assert updates.plan(cfg)["at"] == alone.now + 2 * DAY
+
+
+def test_a_failure_is_tried_again_the_day_after_three_times(cfg, alone, monkeypatch):
+    alone.found(SERIES)
+    alone.now += 2 * DAY
+    for n in (1, 2, 3):
+        failed = alone.cron("%s.9998.0" % SERIES[0])  # the archive announces another version
+        assert "announces" in failed["error"] and failed["tries"] == n and updates.phase(cfg) == "failed"
+        if n < 3:
+            assert updates.plan(cfg)["at"] == alone.now + DAY and alone.cron(SERIES) is None
+            alone.now += DAY
+    assert updates.plan(cfg)["why"] == "failed"
+    alone.now += 9 * DAY
+    assert alone.cron(SERIES) is None
+    monkeypatch.setattr(runtime, "now", lambda: (9, 9, 9))  # the server's Python changed: worth trying
+    assert alone.cron(SERIES)["to"] == SERIES
+
+
+def test_a_version_for_a_newer_python_waits_for_it(cfg, alone, monkeypatch):
+    needs = {"server/python/tidesight/runtime.py": "RUNS = (3, 9)\nMIN = (98, 0)\n"}
+    alone.found(SERIES)
+    alone.now += 2 * DAY
+    failed = alone.cron(SERIES, extra=needs)
+    assert "needs Python 98.0 or later" in failed["error"] and failed["refused"] is True
+    assert updates._announced_version(alone.app) == __version__ and not os.path.exists(alone.app + ".previous")
+    assert updates.plan(cfg)["why"] == "failed"  # once is enough: the same server would say the same
+    monkeypatch.setattr(runtime, "now", lambda: (98, 0, 0))
+    assert updates.plan(cfg)["at"] == alone.now + DAY
+
+
+def test_a_version_that_does_not_start_is_not_put_in_place(cfg, tmp_path, alone):
+    broken = {"server/python/tidesight/wsgi.py": "import a_module_this_python_lacks\n"}
+    with pytest.raises(updates.Refused, match="does not start here.*a_module_this_python_lacks"):
+        updates.install(cfg, "9.9.9", code_dir=alone.app, download=release(tmp_path, "9.9.9", extra=broken))
+    assert updates._announced_version(alone.app) == __version__
+
+
+@pytest.mark.parametrize("answers,stays", [
+    ([(200, __version__), (200, __version__), (500, None), (200, "9.9.9")], True),    # the previous code, a hiccup, the new one
+    ([(200, __version__), (200, __version__)], True),                                 # still the previous code: nothing wrong
+    ([(None, None), (500, None)], True),                                              # it did not answer before either
+    ([(200, __version__), (500, None)], False),
+    ([(200, __version__), (None, None)], False),
+])
+def test_the_version_before_comes_back_when_the_website_stops_answering(cfg, tmp_path, alone, monkeypatch, answers, stays):
+    web = str(tmp_path / "site")
+    write(os.path.join(web, "tidesight.fcgi"), "#!/usr/bin/env python3\n# entry, old\n")
+    monkeypatch.setattr(webcheck, "health", lambda cfg: answers.pop(0) if len(answers) > 1 else answers[0])
+    monkeypatch.setattr(updates.time, "sleep", lambda seconds: None)
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app, web_dirs=[web])
+    with open(os.path.join(web, "tidesight.fcgi"), encoding="utf-8") as fh:
+        entry = fh.read()
+    if stays:
+        assert "error" not in done and updates._announced_version(alone.app) == "9.9.9" and "entry, new" in entry
+    else:
+        assert "did not answer" in done["error"] and "%s was put back" % __version__ in done["error"] and done["refused"]
+        assert updates._announced_version(alone.app) == __version__ and "entry, old" in entry
+
+
+def test_what_the_website_answers(cfg):
+    asked = []
+
+    def fetch(url, timeout):
+        asked.append(url)
+        nonce = url.rsplit("=", 1)[1]
+        return 200, json.dumps({"version": "1.2.3", "check": webcheck.check_digest(cfg, nonce)}).encode()
+
+    assert webcheck.health(cfg, fetch) == (None, None) and not asked  # no address
+    cfg.server["public_url"] = "https://stats.example.com/"
+    assert webcheck.health(cfg, fetch) == (200, "1.2.3") and asked[0].startswith("https://stats.example.com/health?check=")
+    assert webcheck.health(cfg, lambda url, timeout: (200, b'{"version": "1.2.3", "check": "another"}')) == (200, None)
+    assert webcheck.health(cfg, lambda url, timeout: (503, b"")) == (503, None)
+    assert webcheck.health(cfg, lambda url, timeout: (_ for _ in ()).throw(OSError("refused"))) == (None, None)
+
+
+def test_the_switch_of_the_status_page(team, tmp_path, monkeypatch):
+    app, data_dir, path, owner = team
+    monkeypatch.setattr(updates, "CODE_DIR", str(tmp_path / "app"))
+    assert api(app, "GET", "update", owner).json()["automatic"]["on"] is True
+    off = api(app, "PUT", "update", owner, {"automatic": False})
+    assert off.code == 200 and off.json()["automatic"]["on"] is False
+    assert api(app, "GET", "update", owner).json()["automatic"]["on"] is False
+    assert api(app, "PUT", "update", owner, {"automatic": "no"}).code == 400
+    from tidesight import jobs
+    assert jobs.main(["-q", "--config", path, "update", "--automatic", "on"]) == 0
+    assert api(app, "GET", "update", owner).json()["automatic"]["on"] is True
+    monkeypatch.setattr(updates, "MANAGED_BY", "Docker")
+    assert api(app, "PUT", "update", owner, {"automatic": True}).code == 409
 
 
 @pytest.mark.parametrize("latest,last,expected", [

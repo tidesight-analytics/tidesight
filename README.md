@@ -119,7 +119,7 @@ Coming from Google Analytics 4, Plausible or Matomo (or, in WordPress, from Koko
 
 ### 8. Invite your team, stay up to date
 
-Admins invite people from the **Users** page with one-time links (no email involved) and choose their role: admin or viewer. Once a day Tidesight looks for a new release; an admin clicks **Update**, and Tidesight downloads it at once, checks it, puts it in place and keeps the previous version for a rollback. The tracking code on your sites never changes: `ts.js` is served by Tidesight, so it follows.
+Admins invite people from the **Users** page with one-time links (no email involved) and choose their role: admin or viewer. New versions install themselves two days after they come out, or at once when an admin clicks **Update**: Tidesight checks that the server's PHP or Python takes them, puts them in place, and goes back to the version before if the website stops answering. A new first number (2.0 after 1.9) always waits for an admin, and a switch on the Status page leaves every update to them. The tracking code on your sites never changes: `ts.js` is served by Tidesight, so it follows.
 
 <img alt="The Users page: people with their roles, an invitation waiting, and their last sign-in" src="docs/images/users.png">
 

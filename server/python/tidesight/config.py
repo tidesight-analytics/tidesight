@@ -55,6 +55,7 @@ SERVER_DEFAULTS: Dict[str, Any] = {
     "rate_limit_ipv6_prefix": 64,      # an IPv6 client is its /64: one host can use a whole /64
     "firewall": False,                 # one that inspects bodies is in front: the tracker sends forms from the start
     "min_free_disk_mb": 512,           # below this much free space, writes answer 503
+    "auto_update": True,               # new versions install themselves (updates.py)
     "cors": "reflect",                 # reflect | allowed
     "accept_ch": True,
     "public_url": "",

@@ -23,7 +23,17 @@ class UpdateError extends P\Exception_
 function state($cfg)
 {
     return P\d(['current' => \Tidesight\init\_G::$__version__, 'repository' => \Tidesight\init\_G::$__repository__, 'latest' => null, 'available' => false, 'release_url' => null,
-        'checked_at' => null, 'error' => null, 'request' => null, 'last_update' => null, 'git' => false, 'managed_by' => _G::$MANAGED_BY, 'rollback' => '', 'state' => phase($cfg)]);
+        'checked_at' => null, 'error' => null, 'request' => null, 'last_update' => null, 'git' => false, 'managed_by' => _G::$MANAGED_BY, 'rollback' => '', 'automatic' => plan($cfg), 'state' => phase($cfg)]);
+}
+
+function plan($cfg)
+{
+    return P\d(['on' => false, 'fixed' => true, 'at' => null, 'why' => null]);
+}
+
+function set_automatic($cfg, $on)
+{
+    return request($cfg, '', null);
 }
 
 function phase($cfg)
@@ -70,7 +80,7 @@ function install_now($cfg, $version, $web_dirs = null, $download = null, $code_d
     return request($cfg, $version, null);
 }
 
-function rollback($cfg, $code_dir = null)
+function rollback($cfg, $code_dir = null, $web_dirs = null)
 {
     return request($cfg, '', null);
 }

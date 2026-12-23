@@ -661,7 +661,7 @@ function showWarning() {
 function showUpdate() {
   if (PUBLIC || !(state.me && state.me.admin && state.me.auth !== 'none')) return;
   api('update').then((up) => {
-    if (!up || !up.available) return;
+    if (!up || !up.available || (up.automatic && up.automatic.at)) return;
     const box = document.getElementById('version');
     const link = el('a', { class: 'update-badge', href: hrefFor('status') }, el('span', { text: 'Update' }));
     hint(link, 'Tidesight ' + up.latest + ' is available: see the Status page');

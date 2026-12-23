@@ -32,8 +32,8 @@ EXCLUDED = {"tidesight.fcgi"}
 ABSENT = {"tomllib", "tomli", "ua_parser", "maxminddb", "geoip2"}
 NATIVE = {"tidesight.rs256": os.path.join(HERE, "native", "rs256.php")}
 # Modules translated except for these functions, which native/<module>.php has (it is loaded after the module's own code).
-NATIVE_PARTS = {"tidesight.updates": {"_archive_url", "_head", "_unpack", "_announced_version", "_compile_all", "start_requested",
-                                      "_follow_web_copies"},
+NATIVE_PARTS = {"tidesight.updates": {"_archive_url", "_head", "_unpack", "_announced_version", "_runs_here", "_compile_all", "_starts",
+                                      "start_requested", "_follow_web_copies"},
                 "tidesight.runtime": {"now", "warning"}}
 
 RESERVED = set("""abstract and array as break callable case catch class clone const continue declare default die do echo else

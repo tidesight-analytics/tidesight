@@ -10,7 +10,7 @@ The plugin is all of Tidesight, installed as any other plugin: the tracker, the 
 
 There is no code to paste and nothing to configure. If the host's PHP lacks something, WordPress says what when you click Activate, and nothing is left half installed. Visits of administrators and editors do not count: open the website in a private window to see one arrive. For countries and cities, allow the download of the location databases in **Tidesight → Settings** (about 60 MB).
 
-New versions appear on WordPress's **Updates** page, as for every plugin.
+New versions appear on WordPress's **Updates** page, as for every plugin. To have them installed by themselves, choose **Enable auto-updates** next to Tidesight on the Plugins page: WordPress has that switch, and the plugin leaves it to you.
 
 ## Where the statistics are
 

@@ -134,6 +134,7 @@ class Admin:
             ("POST", "user_link"): self.create_user_link,
             ("GET", "update"): self.get_update, ("POST", "update"): self.request_update,
             ("DELETE", "update"): self.cancel_update, ("POST", "update_check"): self.check_update,
+            ("PUT", "update"): self.set_update,
             ("GET", "search_engines"): self.get_search_engines, ("PUT", "search_engines"): self.connect_search_engine,
             ("DELETE", "search_engines"): self.disconnect_search_engine,
             ("GET", "search_engine_sites"): self.search_engine_sites,
@@ -303,8 +304,8 @@ class Admin:
         return {"name": name, "kind": kind, "token": token, "expires_at": expires}
 
     # -- updates ----------------------------------------------------------------------------
-    # The latest release is looked for once a day by jobs.py cron; an admin's request to install it is carried out by
-    # the next cron run (updates.py), never in a web request.
+    # The latest release is looked for once a day by jobs.py cron, and installs itself after a while; an admin's request to
+    # install it now is carried out by the next cron run (updates.py), never in a web request.
 
     def _require_update_admin(self) -> None:
         if not self.is_admin:
@@ -323,6 +324,18 @@ class Admin:
         except updates.UpdateError as exc:
             raise ApiError(409, str(exc))
         updates.start_requested(self.cfg)  # at once; else the next cron run
+        return updates.state(self.cfg)
+
+    def set_update(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
+        """Whether new versions install themselves: {"automatic": true or false}."""
+        from . import updates
+        self._require_update_admin()
+        if not isinstance(body.get("automatic"), bool):
+            raise ApiError(400, "automatic is true or false")
+        try:
+            updates.set_automatic(self.cfg, body["automatic"])
+        except updates.UpdateError as exc:
+            raise ApiError(409, str(exc))
         return updates.state(self.cfg)
 
     def check_update(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:

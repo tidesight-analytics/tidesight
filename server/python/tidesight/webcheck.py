@@ -172,6 +172,22 @@ def check_digest(cfg: Any, nonce: str) -> str:
     return hmac.new(key, nonce.encode("ascii", "replace"), hashlib.sha256).hexdigest()[:32]
 
 
+def health(cfg: Any, fetch: Optional[Fetch] = None) -> Tuple[Optional[int], Optional[str]]:
+    """What /health answers at public_url (or at serve.py's own address): its status, and the version that runs there if it
+    is this installation. (None, None) when it cannot be asked."""
+    public = os.environ.get("TIDESIGHT_SERVES_ITSELF") or cfg.server.get("public_url") or ""
+    if urlsplit(public).scheme not in ("http", "https"):
+        return None, None
+    nonce = secrets.token_hex(16)
+    try:
+        status, body = (fetch or _fetch)(public.rstrip("/") + "/health?check=" + nonce, 10.0)
+        doc = json.loads(body.decode("utf-8")) if status == 200 else {}
+    except Exception as exc:
+        log.info("%s could not be asked whether it answers: %s", public, exc)
+        return None, None
+    return status, doc.get("version") if doc.get("check") == check_digest(cfg, nonce) else None
+
+
 def _fetch(url: str, timeout: float) -> Tuple[Optional[int], bytes]:
     import urllib.error
     import urllib.request

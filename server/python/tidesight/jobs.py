@@ -15,7 +15,7 @@
     python -m tidesight.jobs --config … user set NAME [--role viewer] | user link NAME | user remove NAME | user list
     python -m tidesight.jobs --config … property add ADDRESS… [--name NAME] [--timezone ZONE] | property list
     python -m tidesight.jobs --config … setup-link        # the dashboard's first-account form, code filled in
-    python -m tidesight.jobs --config … update [--check | --install [VERSION] | --requested | --rollback]
+    python -m tidesight.jobs --config … update [--check | --install [VERSION] | --requested | --rollback | --automatic on|off]
     python -m tidesight.jobs --config … search [status | import | connect google FILE | connect bing KEY | sites ENGINE |
                                                disconnect ENGINE]
     python -m tidesight.jobs --config … history [list | plausible FILE.zip | ga4 PROPERTY_ID | matomo URL SITE_ID TOKEN |
@@ -615,7 +615,10 @@ def cmd_update(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     from . import updates
     try:
         if args.rollback:
-            return updates.rollback(cfg)
+            return updates.rollback(cfg, web_dirs=webcheck.web_folders(cfg))
+        if args.automatic:
+            updates.set_automatic(cfg, args.automatic == "on")
+            return updates.state(cfg)
         if args.requested:  # what the dashboard starts when an admin asks for an update (else cron does it)
             return {"update": updates.run_requested(cfg, web_dirs=webcheck.web_folders(cfg))}
         found = updates.check(cfg) if args.check or args.install else updates.state(cfg)
@@ -876,10 +879,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "admins is empty)")
     p.set_defaults(func=cmd_user)
 
-    p = sub.add_parser("update", help="newer releases of Tidesight: show, --check, --install [VERSION], --rollback")
+    p = sub.add_parser("update", help="newer releases of Tidesight: show, --check, --install [VERSION], --rollback, --automatic on|off")
     p.add_argument("--check", action="store_true", help="ask GitHub for the latest release now")
     p.add_argument("--install", nargs="?", const="latest", default=None, help="install a release now (default: the latest)")
     p.add_argument("--rollback", action="store_true", help="go back to the code the last update replaced")
+    p.add_argument("--automatic", choices=["on", "off"], default=None, help="whether new versions install themselves (as the Status page's switch)")
     p.add_argument("--requested", action="store_true", help="install the update an admin asked for in the dashboard")
     p.set_defaults(func=cmd_update)
 

@@ -156,8 +156,65 @@ class Check:
         assert status in (200, 204), (status, text[:300])
         self.jobs(lambda: self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1)
 
+    def said(self) -> dict:
+        with open(os.path.join(self.data, "update.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def due(self) -> None:
+        """As if the release had been there for two days."""
+        doc = dict(self.said(), found_at=1)
+        with open(os.path.join(self.data, "update.json"), "w", encoding="utf-8") as fh:
+            json.dump(doc, fh)
+
+    def check_back(self) -> None:
+        """A version that installs itself and whose pages fail: the one before comes back. The website is a second server,
+        because php -S answers one request at a time, and the jobs run in the first."""
+        port = free_port()
+        website = subprocess.Popen([*self.a.php.split(), "-d", "opcache.enable_cli=0", "-S", "127.0.0.1:%d" % port, "-t", self.site, os.path.join(self.top, "router.php")],
+                                   stdout=self.log, stderr=self.log)
+        toml = os.path.join(self.data, "tidesight.toml")
+        with open(toml, encoding="utf-8") as fh:
+            text = fh.read()
+        old = self.api("update")["current"]
+        self.github.version = old.split(".")[0] + ".99.0"  # the same first number
+        self.github.archive = self.github.made(broken=True)
+        try:
+            with open(toml, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(re.sub(r"(?m)^public_url.*\n", "", text).replace("[server]\n", "[server]\npublic_url = \"http://127.0.0.1:%d/\"\n" % port, 1))
+            self.api("update_check", {})
+            plan = self.api("update")["automatic"]
+            assert plan["on"] and plan["at"] > time.time() * 1000 + 47 * 3600 * 1000, plan
+            self.ask("/jobs")
+            assert "last_update" not in self.said()  # not yet
+            self.api("update", {"automatic": False}, "PUT")
+            self.due()
+            assert self.api("update")["automatic"]["why"] == "off"
+            self.api("update", {"automatic": True}, "PUT")
+            self.jobs(lambda: "last_update" in self.said(), 120)
+            st = self.api("update")
+            assert "did not answer" in st["last_update"]["error"] and st["last_update"]["automatic"] and st["state"] == "failed", st
+            assert st["current"] == old and st["automatic"]["why"] == "failed" and self.github.asked == 1, st
+            assert urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=60).status == 200
+            self.github.version = old.split(".")[0] + ".99.1"
+            self.github.archive = self.github.made()  # mended, under a later number
+            os.remove(os.path.join(self.data, "update.json"))
+            self.api("update_check", {})
+            self.due()
+            self.jobs(lambda: "last_update" in self.said(), 120)
+            st = self.api("update")
+            assert st["current"] == self.github.version and st["state"] == "installed" and st["last_update"]["automatic"], st
+        finally:
+            website.terminate()
+            website.wait(20)
+            with open(toml, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        self.github.version, self.github.asked = "99.0.0", 0
+        self.github.archive = self.github.made()
+        os.remove(os.path.join(self.data, "update.json"))  # else GitHub is not asked twice in 30 seconds
+        assert self.api("update_check", {})["automatic"]["why"] == "major"
+
     def check_update(self) -> None:
-        before = self.api("update_check", {})
+        before = self.api("update")
         assert before["available"] and before["latest"] == "99.0.0" and not before["managed_by"], before
         with open(os.path.join(self.site, "index.php"), "a", encoding="utf-8") as fh:
             fh.write("// edited by hand\n")
@@ -173,21 +230,44 @@ class Check:
         assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
 
     def check_old_php(self) -> None:
-        """This PHP, taken for one that is too old: nothing runs, the reason is said, and an update that needs a newer one waits."""
+        """This PHP, taken for one that is too old. For a new installation: nothing runs, and the reason is said. For the one
+        that is there: everything goes on, and the dashboard says what to do; unless PHP cannot even read the files."""
         at = os.path.join(self.site, "tidesight", "collector", "requires.php")
         with open(at, encoding="utf-8") as fh:
             text = fh.read()
-        least = re.search(r"PHP_MIN = '([\d.]+)'", text).group(1)
-        with open(at, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text.replace("PHP_MIN = '%s'" % least, "PHP_MIN = '98.0'"))
-        time.sleep(3)  # PHP may look at a file again only after two seconds
-        for path in ("/", "/dashboard/", "/dashboard/api/me", "/config.js?site=" + self.id, "/collect?site=" + self.id, "/jobs"):
-            status, _, body = self.ask(path)
-            assert status == 503 and body.startswith(b"Tidesight needs PHP 98.0 or later"), (path, status, body[:300])
-        with open(at, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
-        time.sleep(3)
-        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1
+
+        def older(*names: str) -> None:
+            new = text
+            for name in names:
+                new, n = re.subn("%s = '[^']+'" % name, "%s = '98.0'" % name, new)
+                assert n == 1, name
+            with open(at, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(new)
+            time.sleep(3)  # PHP may look at a file again only after two seconds
+
+        paths = ("/", "/dashboard/", "/dashboard/api/me", "/config.js?site=" + self.id, "/collect?site=" + self.id, "/jobs")
+        try:
+            older("PHP_MIN")
+            assert "choose PHP 98.0 or later" in self.api("sites")["warning"] and self.api("status")["state"]["runtime"]["state"] == "old"
+            assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1 and self.ask("/config.js?site=" + self.id)[0] == 200
+            away = os.path.join(self.top, "away")
+            self.stop()  # Windows moves no folder with an open database in it
+            os.rename(self.data, away)
+            self.start()
+            for path in paths:
+                status, _, body = self.ask(path)
+                assert status == 503 and b"needs PHP 98.0 or later" in body, (path, status, body[:900])
+            assert not [n for n in os.listdir(self.site) if n.startswith("data")]
+            self.stop()
+            os.rename(away, self.data)
+            self.start()
+            older("PHP_MIN", "PHP_RUNS")
+            for path in paths:
+                status, _, body = self.ask(path)
+                assert status == 503 and body.startswith(b"Tidesight needs PHP 98.0 or later") and b"What was recorded stays" in body, (path, status, body[:300])
+        finally:
+            older()
+        assert self.api("overview?site=%s&period=today" % self.id)["totals"]["visitors"] == 1 and self.api("sites")["warning"] is None
 
         self.github.archive = self.github.made("98.0")
         self.api("update_check", {})
@@ -195,6 +275,7 @@ class Check:
         self.jobs(lambda: self.api("update")["state"] not in ("requested", "installing"), 120)
         st = self.api("update")
         assert st["current"] != "99.0.0" and "needs PHP 98.0 or later" in json.dumps(st), st
+        os.remove(os.path.join(self.data, "update.json"))
         self.github.archive, self.github.asked = self.github.made(), 0
 
     def check_two(self) -> None:
@@ -232,7 +313,7 @@ class Check:
     def run(self) -> int:
         failed = 0
         try:
-            for name in ("install", "private", "visit", "old_php", "update", "two", "moved"):
+            for name in ("install", "private", "visit", "old_php", "back", "update", "two", "moved"):
                 t = time.time()
                 try:
                     getattr(self, "check_" + name)()
@@ -259,10 +340,12 @@ class Stay(urllib.request.HTTPRedirectHandler):
 
 
 class GitHub:
-    """github.com/<repository>, with one release: the same code, announcing version 99.0.0."""
+    """github.com/<repository>, with one release: the same code, announcing version 99.0.0 (or self.version)."""
+
+    version = "99.0.0"
 
     def __init__(self, path: str) -> None:
-        def made(php: str = "") -> bytes:
+        def made(php: str = "", broken: bool = False) -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(path) as old, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as new:
                 for info in old.infolist():
@@ -270,14 +353,15 @@ class GitHub:
                     if php and info.filename.endswith("collector/requires.php"):
                         data = re.sub(rb"PHP_MIN = '[^']+'", b"PHP_MIN = '%s'" % php.encode(), data)
                     if info.filename.endswith("engine/core/init.php"):
-                        data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'99.0.0'", data)
+                        data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'%s'" % self.version.encode(), data)
                         assert n == 1, "where is __version__ in init.php?"
+                        data = data.replace(b"https://github.com/tidesight-analytics/tidesight", self.url.encode())  # it goes on asking here
+                    if broken and info.filename.endswith("engine/core/wsgi.php"):  # it can be read, and does not run
+                        data = data.replace(b"\nuse ", b"\nno_such_function();\nuse ", 1)
                     new.writestr(info.filename, data)
             return buf.getvalue()
 
         me = self
-        self.made, self.archive, self.asked = made, made(), 0
-
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_HEAD(self) -> None:
                 self.do_GET()
@@ -285,10 +369,10 @@ class GitHub:
             def do_GET(self) -> None:
                 if self.path == "/releases/latest":
                     self.send_response(302)
-                    self.send_header("Location", me.url + "/releases/tag/v99.0.0")
+                    self.send_header("Location", me.url + "/releases/tag/v" + me.version)
                     self.send_header("Content-Length", "0")
                     self.end_headers()
-                elif self.path == "/releases/download/v99.0.0/tidesight-php.zip":
+                elif self.path == "/releases/download/v%s/tidesight-php.zip" % me.version:
                     me.asked += 1
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(me.archive)))
@@ -302,6 +386,7 @@ class GitHub:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = "http://127.0.0.1:%d" % self.server.server_port
+        self.made, self.archive, self.asked = made, made(), 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def close(self) -> None:

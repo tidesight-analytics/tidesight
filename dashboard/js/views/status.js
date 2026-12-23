@@ -3,7 +3,7 @@ import { HOST, send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { state } from '../state.js';
-import { confirm, poll, redraw, redrawAfter, toast } from '../ui.js';
+import { confirm, poll, redraw, redrawAfter, toast, toggle } from '../ui.js';
 
 export async function render(root, ctx) {
   let again = false; // the page is shown: from now on a failure must not take a card away
@@ -138,9 +138,9 @@ function checkNow(refresh) {
   return b;
 }
 
-// Updates: the latest release (looked for once a day by jobs.py cron), and installing it in place. The install runs in
-// a process of its own, started when an admin asks (else by the next scheduled job run), never in the web request; the
-// previous code is kept for a rollback.
+// Updates: the latest release (looked for once a day by jobs.py cron), and installing it in place: by itself after a
+// while (`automatic`: updates.py, plan()), or when an admin asks. The install runs in a process of its own, started when an
+// admin asks (else by a scheduled job run), never in the web request; the previous code is kept for a rollback.
 function updateCard(up, refresh, retry, fetchState) {
   const c = card({ title: 'Updates', span: 12 });
   // A notice: its text, then its buttons, apart on the right.
@@ -165,7 +165,7 @@ function updateCard(up, refresh, retry, fetchState) {
   if (up.state === 'failed') say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
   else if (up.state === 'rolled_back') say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
   else if (!req && last && last.to === up.current && !last.error && !last.rollback) {
-    say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : '') + '.');
+    say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : last.automatic ? ' (by itself)' : '') + '.');
     for (const text of last.to_do || []) say(' warn', 'alert', 'To do by hand: ' + text + '.');
   }
   if (up.state === 'interrupted') {
@@ -183,6 +183,7 @@ function updateCard(up, refresh, retry, fetchState) {
     // The server may be switching to the new code: a call that fails is made again.
     poll(c.root, 4000, async () => { if (settled(await fetchState(), up)) await retry(); });
   } else if (up.available) {
+    const auto = up.automatic || {};
     const notes = up.release_url ? el('a', { href: up.release_url, rel: 'noopener', text: 'What is new' }) : null;
     const go = up.managed_by ? null : el('button', { type: 'button', class: 'btn primary small', text: 'Update to ' + up.latest, disabled: up.git || null });
     if (go) go.addEventListener('click', async () => {
@@ -192,18 +193,32 @@ function updateCard(up, refresh, retry, fetchState) {
       if (!ok) return;
       try { await send('POST', 'update', { version: up.latest }); refresh(); } catch (e) { toast(e.message, { kind: 'error' }); }
     });
-    say(' warn', 'info', 'Tidesight ' + up.latest + ' is available: you run ' + up.current + '. ', notes, notes ? '.' : '',
+    const waits = { major: 'Its first number is new: read what changes, then install it.', failed: 'It is not tried again by itself.', rolled_back: 'It does not install itself again: a later one will.' }[auto.why];
+    say(auto.at ? '' : ' warn', 'info', 'Tidesight ' + up.latest + ' is available: you run ' + up.current + '. ', notes, notes ? '. ' : '',
+      auto.at ? 'It installs itself ' + (auto.at > Date.now() ? 'after ' + fmt.when(auto.at) : 'with the next scheduled jobs') + '.' : waits || null,
       up.git ? el('span', { class: 'note', text: ' This installation is a git checkout: update it with git pull.' }) : null,
       up.managed_by ? el('span', { class: 'note', text: ' ' + up.managed_by + ' installs it: ' + (up.managed_by === 'Docker' ? 'pull the new image and start the container again.' : 'update it there.') }) : null, go);
   } else if (up.managed_by && !up.latest) {
-    say('', 'info', 'Tidesight ' + up.current + '. ' + up.managed_by + ' installs its new versions.');
+    say('', 'info', 'Tidesight ' + up.current + '. ' + up.managed_by + ' installs its new versions' +
+      (up.managed_by === 'WordPress' ? ': by itself if you choose “Enable auto-updates” for Tidesight on its Plugins page.' : '.'));
   } else if (up.latest) {
     say('', 'check', 'Tidesight ' + up.current + ' is the latest release (checked ' + fmt.ago(up.checked_at) + ').', checkNow(refresh));
   } else {
     say('', 'info', 'Tidesight ' + up.current + '. ' + (up.error ? up.error.charAt(0).toUpperCase() + up.error.slice(1) + '. ' : 'Not checked yet. '),
       'New versions are looked for once a day, among ', releases, '.', checkNow(refresh));
   }
+  if (up.automatic && !up.managed_by && !up.git) c.body.append(automatic(up.automatic, refresh));
   return c;
+}
+
+// The switch: whether new versions install themselves.
+function automatic(auto, refresh) {
+  const box = toggle(auto.on, async (on) => {
+    try { await send('PUT', 'update', { automatic: on }); toast(on ? 'New versions install themselves.' : 'New versions wait for an admin.'); refresh(); }
+    catch (e) { box.querySelector('input').checked = !on; toast(e.message, { kind: 'error' }); }
+  }, { label: 'Install new versions automatically', disabled: auto.fixed });
+  return el('div', { class: 'auto-update' }, box, el('p', { class: 'note', text: auto.fixed ? 'The configuration file says no: [server] auto_update.'
+    : 'Two days after they come out, if this server can run them. The version before comes back if the website does not answer afterwards. A new first number (2.0 after 1.9) always waits for you.' }));
 }
 
 // Tidesight's files inside the website's folder: what the last outside check found (jobs.py cron, every 10 minutes).

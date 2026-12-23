@@ -62,7 +62,7 @@ WantedBy=multi-user.target
 sudo systemctl enable --now tidesight
 ```
 
-New versions are installed from the dashboard (**Update**, bottom left): Tidesight then starts again by itself with the new code.
+New versions install themselves two days after they come out, or at once from the dashboard (**Update**, bottom left): Tidesight then starts again by itself with the new code. [How that works, and how to turn it off](deploy-dreamhost.md#9-updating). The folder `app/` must belong to the account that runs Tidesight.
 
 ## HTTPS in front
 

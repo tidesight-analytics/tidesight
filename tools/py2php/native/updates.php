@@ -73,6 +73,20 @@ function _announced_version($code)
     return \preg_match('/\$__version__ = \'([^\']+)\';/', (string)@\file_get_contents($code . '/engine/core/init.php'), $m) ? $m[1] : null;
 }
 
+/** The new code takes the PHP that runs here. */
+function _runs_here($code)
+{
+    $php = \preg_match('/PHP_MIN = \'([\d.]+)\'/', (string)@\file_get_contents($code . '/collector/requires.php'), $m) ? $m[1] : '0';
+    if (\version_compare(\PHP_VERSION, $php, '<')) {
+        throw new Refused('it needs PHP ' . $php . ' or later, and this website runs PHP ' . \PHP_VERSION . ' (your host\'s control panel has the choice, usually as one setting)');
+    }
+}
+
+/** No process of its own to try the new code in, here: every file is read, and the website is asked once it is in place. */
+function _starts($code, $config)
+{
+}
+
 /** Every PHP file of the new code parses, and nothing that starts it is missing. */
 function _compile_all($code)
 {
@@ -80,10 +94,6 @@ function _compile_all($code)
         if (!\is_file($code . '/' . $f)) {
             throw new UpdateError('the archive lacks ' . $f);
         }
-    }
-    $php = \preg_match('/PHP_MIN = \'([\d.]+)\'/', (string)@\file_get_contents($code . '/collector/requires.php'), $m) ? $m[1] : '0';
-    if (\version_compare(\PHP_VERSION, $php, '<')) {
-        throw new UpdateError('the new version needs PHP ' . $php . ' or later, and this website runs PHP ' . \PHP_VERSION . ': choose a newer one in your host\'s control panel, then update');
     }
     if (!\function_exists('token_get_all')) {
         return;
@@ -93,7 +103,7 @@ function _compile_all($code)
             try {
                 \token_get_all((string)\file_get_contents($f->getPathname()), \TOKEN_PARSE);
             } catch (\ParseError $e) {
-                throw new UpdateError('the new code does not run on this PHP (' . \PHP_VERSION . '): ' . $f->getFilename() . ' line ' . $e->getLine() . ', ' . $e->getMessage());
+                throw new Refused('the new code does not run on this PHP (' . \PHP_VERSION . '): ' . $f->getFilename() . ' line ' . $e->getLine() . ', ' . $e->getMessage());
             }
         }
     }

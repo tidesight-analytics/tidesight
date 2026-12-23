@@ -34,6 +34,7 @@ One TOML file configures the collector, the jobs and the dashboard. Start from `
 | `rate_limit_proxies` | `[]` | Addresses (CIDRs, or `"cloudflare"` for Cloudflare's published ranges) of the proxies whose `rate_limit_key` header is believed. From anyone else the header is ignored, so a client that reaches the collector directly cannot invent identities or borrow a victim's. List only your own proxies: a broad range such as `"0.0.0.0/0"` would let every client choose its identity again. |
 | `rate_limit_ipv6_prefix` | `64` | IPv6 clients are grouped by this network prefix. |
 | `min_free_disk_mb` | `512` | Below this much free space in `data_dir`, writes answer 503. |
+| `auto_update` | `true` | New versions install themselves two days after they come out, if this server's PHP or Python takes them ([`deploy-dreamhost.md`](deploy-dreamhost.md#9-updating)). `false`: they wait for an admin, and the switch of the Status page cannot say otherwise. |
 | `cors` | `"reflect"` | `"reflect"` any `Origin` on ingest endpoints, or `"allowed"` origins only. |
 | `accept_ch` | `true` | Send `Accept-CH` for Client Hints. |
 | `public_url` | `""` | Public base URL of the collector, e.g. `"https://stats.example.com/"`: the tracking code the dashboard shows uses it (else the dashboard's own address), and the dashboard accepts changes coming from that origin as well as from its own host. |
