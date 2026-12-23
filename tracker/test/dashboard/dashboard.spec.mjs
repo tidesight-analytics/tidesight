@@ -474,6 +474,7 @@ test('the first account needs the setup code written on the server', async ({ pa
 });
 
 test('users: invite someone, a password link, a role, changing a password, removing', async ({ page, browser }) => {
+  test.slow(); // it opens the dashboard seven times, in three browsers
   const signIn = async (p, user, password) => {
     await p.goto(AUTH);
     await p.fill('input[name=username]', user);
