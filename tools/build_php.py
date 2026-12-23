@@ -34,7 +34,7 @@ README = """Tidesight {version}, PHP edition
 
 The dashboard then gives the tag to put on your pages. There is no database to create and no cron job to add.
 
-It needs PHP {php} or later with SQLite, which nearly every host offers, and Apache or LiteSpeed. It does not run on an older PHP. For nginx, updates and moving
+It needs PHP {php} or later with SQLite, which nearly every host offers, and Apache or LiteSpeed. It does not install on an older PHP. For nginx, updates and moving
 the data elsewhere: https://github.com/tidesight-analytics/tidesight/blob/main/docs/install-php.md
 """
 
@@ -113,7 +113,8 @@ def build(out: str) -> str:
     os.makedirs(folder)
     engine(os.path.join(folder, "tidesight"))
     app = os.path.join(REPO, "server", "php-app")
-    copy(os.path.join(app, "front.php"), os.path.join(folder, "tidesight", "front.php"))
+    for name in ("front.php", "trial.php"):
+        copy(os.path.join(app, name), os.path.join(folder, "tidesight", name))
     for src, dst in (("index.php", "index.php"), ("htaccess.txt", ".htaccess"), ("user.ini", ".user.ini")):
         copy(os.path.join(app, src), os.path.join(folder, dst))
         copy(os.path.join(app, src), os.path.join(folder, "tidesight", "site", src))  # as made: an update tells an edited one

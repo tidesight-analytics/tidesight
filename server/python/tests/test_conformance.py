@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -186,6 +187,8 @@ class Running:
 def _launch(name: str, root: Any, config: str = CONFIG, ready: str = "/health") -> Running:
     """Start a connector with a configuration; `ready` is a path that answers 200 once it serves."""
     data = str(root / "data").replace("\\", "/")
+    if name == "php":  # as if it were installed already: the tests run on older PHPs too (requires.php)
+        os.makedirs(os.path.join(data, "spool"))
     toml_path = str(root / "tidesight.toml")
     with open(toml_path, "w", encoding="utf-8") as fh:
         fh.write(config.format(data=data, secret=SECRET))
@@ -233,6 +236,43 @@ def connector(request, tmp_path_factory):
     running = _launch(request.param, tmp_path_factory.mktemp("conformance-" + request.param))
     yield running
     _stop(running)
+
+
+@pytest.mark.skipif("php" not in LAUNCHERS, reason="needs PHP")
+def test_a_new_php_installation_needs_a_supported_php(tmp_path):
+    """requires.php: on a PHP that is too old, a new installation is refused, and one that has visits goes on."""
+    shutil.copytree(os.path.join(REPO, "server", "php"), str(tmp_path / "php"))
+    requires = tmp_path / "php" / "requires.php"
+
+    def needs(php):
+        requires.write_text(re.sub("PHP_MIN = '[^']+'", "PHP_MIN = '%s'" % php, requires.read_text(encoding="utf-8")), encoding="utf-8")
+
+    needs("98.0")
+    (tmp_path / "data").mkdir()
+    data = str(tmp_path / "data").replace("\\", "/")
+    js = tmp_path / "tidesight.json"
+    js.write_text(json.dumps(loads(CONFIG.format(data=data, secret=SECRET), str(tmp_path / "tidesight.toml")).resolved()), encoding="utf-8")
+    port = _free_port()
+    log = open(str(tmp_path / "server.log"), "w")
+    proc = subprocess.Popen(_php_cmd() + ["-d", "opcache.enable=0", "-S", "127.0.0.1:%d" % port, str(tmp_path / "php" / "router.php")], env=dict(os.environ, TIDESIGHT_CONFIG=str(js)),
+                            stdout=log, stderr=subprocess.STDOUT)
+    run = Running("php", "http://127.0.0.1:%d" % port, data, proc)
+    run.log = log
+    try:
+        for _ in range(50):
+            try:
+                status, _, body = run.request("GET", "/health")
+                break
+            except OSError:
+                time.sleep(0.1)
+        assert status == 503 and b"needs PHP 98.0 or later" in body
+        assert run.post(_env(_vid()))[0] == 503 and not os.path.exists(os.path.join(data, "events.db")) and not os.path.exists(os.path.join(data, "spool"))
+        needs("7.4")
+        assert run.post(_env(_vid()))[0] == 204
+        needs("98.0")
+        assert run.post(_env(_vid()))[0] == 204 and run.request("GET", "/health")[0] == 200
+    finally:
+        _stop(run)
 
 
 def _client_ip() -> str:

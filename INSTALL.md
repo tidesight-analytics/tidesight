@@ -14,7 +14,7 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.
 |---|---|---|
 | WordPress | [A. The plugin](#a-wordpress) | A zip to upload in wp-admin |
 | Any host with PHP (cPanel, Plesk, hPanel, FTP…) | [B. The PHP edition](#b-a-host-with-php) | A zip to unpack in a folder |
-| A shared host with SSH, Python 3.11+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Three commands |
+| A shared host with SSH, Python 3.11+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Two commands |
 | A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command, and HTTPS in front |
 | Where nothing can be installed (GitHub Pages, Netlify, Vercel, Shopify, Wix…) | B on any host with PHP, or D | Then only the tag goes on the website |
 | Only a look, on one's computer | [E. The demo](#e-a-look-first) | Three commands |

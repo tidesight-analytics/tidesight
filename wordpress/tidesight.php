@@ -25,7 +25,8 @@ if (Tidesight\php_warning() !== '') { // WordPress refuses to activate the plugi
     $tidesight_why = function () {
         if (current_user_can('activate_plugins')) {
             $refused = Tidesight\php_refused(true);
-            echo '<div class="notice notice-', $refused !== '' ? 'error' : 'warning', '"><p>', $refused !== '' ? '' : '<strong>Tidesight:</strong> ', esc_html($refused !== '' ? $refused : Tidesight\php_warning()), '</p></div>';
+            echo '<div class="notice notice-', $refused !== '' ? 'error' : 'warning', '"><p>', $refused !== '' ? '' : '<strong>Tidesight:</strong> ',
+                esc_html($refused !== '' ? $refused : Tidesight\php_warning()), ' ', esc_html__('Leave Tidesight activated until then: on this PHP, WordPress would not let you activate it again.', 'tidesight'), '</p></div>';
         }
     };
     add_action('admin_notices', $tidesight_why);

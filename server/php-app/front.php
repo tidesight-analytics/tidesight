@@ -111,7 +111,7 @@ final class Front
                 . '. Hosts let you choose the PHP version and its extensions in their control panel.');
             return;
         }
-        if (!is_file($this->config) && \Tidesight\php_refused() !== '') {
+        if (\Tidesight\php_refused() !== '' && !is_file($this->data . '/users.json') && !is_file($this->data . '/events.db')) {
             $this->stop('Tidesight cannot be installed here yet', \Tidesight\php_refused());
             return;
         }

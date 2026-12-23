@@ -15,15 +15,19 @@ from __future__ import annotations
 
 import argparse
 import errno
+import gc
 import logging
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.request
 from socketserver import ThreadingMixIn
 from typing import Any, Dict, List, Optional
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
@@ -32,7 +36,9 @@ CODE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(CODE, "server", "python")
 sys.path.insert(0, SERVER)
 
-from tidesight import runtime  # noqa: E402
+from tidesight import runtime  # noqa: E402  (any Python 3 can read it)
+if sys.version_info[:2] < runtime.RUNS:  # too old to read the rest
+    sys.exit("Tidesight needs Python %s or later; this is %s." % (runtime.said(runtime.MIN), runtime.said(runtime.now())))
 from tidesight.fcgi import CodeWatch  # noqa: E402
 from tidesight.wsgi import create_app  # noqa: E402
 
@@ -167,13 +173,36 @@ class Jobs(threading.Thread):
         self.join(10)
 
 
+def check() -> int:
+    """An update runs this in the new code before it takes the place of the old (updates.py): 0 when it serves here."""
+    data = tempfile.mkdtemp(prefix="tidesight-check-")
+    try:
+        server = make_server("127.0.0.1", 0, create_app(prepare(data, "")), Server, Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with urllib.request.urlopen("http://127.0.0.1:%d/health" % server.server_port, timeout=60) as res:
+            res.read()
+        server.shutdown()
+        server.server_close()
+    finally:
+        for _ in range(20):
+            shutil.rmtree(data, ignore_errors=True)
+            if not os.path.exists(data):
+                break
+            time.sleep(0.1)  # Windows deletes no open file: the database is closed when the thread that answered is forgotten
+            gc.collect()
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", default=os.environ.get("TIDESIGHT_DATA") or os.path.expanduser("~/tidesight-data"), help="the data folder (default: ~/tidesight-data)")
     ap.add_argument("--url", default=os.environ.get("TIDESIGHT_URL", ""), help="the address people use: https://stats.example.com")
     ap.add_argument("--host", default=os.environ.get("TIDESIGHT_HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("TIDESIGHT_PORT", "8080")))
+    ap.add_argument("--check", action="store_true", help="answer one request with an empty data folder on a free port, and stop: an update tries itself so")
     a = ap.parse_args(argv)
+    if a.check:
+        return check()
     talk = logging.StreamHandler()
     talk.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(talk)

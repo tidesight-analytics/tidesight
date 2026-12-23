@@ -32,6 +32,7 @@ def test_the_state_of_the_runtime(monkeypatch):
 def test_an_old_runtime_is_said_to_admins_and_everything_goes_on(team, monkeypatch):
     in_python()
     app, data_dir, path, owner = team
+    monkeypatch.setattr(runtime, "now", lambda: runtime.MIN + (0,))
     assert api(app, "GET", "sites", owner).json()["warning"] is None
     monkeypatch.setattr(runtime, "now", lambda: (3, 9, 2))
     assert "give it Python 3.11 or later" in api(app, "GET", "sites", owner).json()["warning"]

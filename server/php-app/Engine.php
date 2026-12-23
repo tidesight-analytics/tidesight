@@ -181,6 +181,7 @@ final class Engine
     public static function collect(string $json, string $path, string $query): void
     {
         define('TIDESIGHT_CONFIG', $json);
+        define('TIDESIGHT_EDITION', true); // the connector takes the path from PATH_INFO, and leaves to us which PHP a new installation needs
         $_SERVER['PATH_INFO'] = $path;
         $_SERVER['QUERY_STRING'] = $query;
         require_once __DIR__ . '/collector/tidesight.php';

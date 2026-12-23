@@ -33,7 +33,7 @@ def said(version):
 def warning():
     """What the owner should know, and do, when an installation finds itself on an older version than MIN."""
     return ("This server runs Tidesight with Python %s, older than this version is made for. Tidesight goes on, but give it Python %s or "
-            "later. If something does not work until then, go back to the Python it had, or restore a backup from before the change."
+            "later. If something stopped working when the server's Python changed, go back to the one it had, or restore a backup from before."
             % (said(now()[:2]), said(MIN)))
 
 

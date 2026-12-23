@@ -44,6 +44,7 @@ def site(tmp_path, monkeypatch):
         return cron["text"]
 
     monkeypatch.setattr(install, "supported", lambda: True)
+    monkeypatch.setattr(install, "MIN", install.sys.version_info[:2])  # the tests run on older ones too (runtime.py)
     monkeypatch.setattr(install, "crontab", crontab)
     monkeypatch.setattr(install.os, "chmod", lambda path, mode: None if path == install.CODE else os.lstat(path))
     monkeypatch.setattr(install, "storage", lambda web: ("sqlite", "delete"))

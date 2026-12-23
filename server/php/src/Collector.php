@@ -45,7 +45,7 @@ final class Request
         }
         $decoded = rawurldecode($rawPath);
         $route = $decoded;
-        if (PHP_SAPI !== 'cli-server') {
+        if (PHP_SAPI !== 'cli-server' || defined('TIDESIGHT_EDITION')) {
             // Apache/FastCGI: /base/collect rewritten to /base/index.php, or /base/index.php/collect.
             $pathInfo = isset($s['PATH_INFO']) ? (string) $s['PATH_INFO'] : '';
             if ($pathInfo !== '') {
@@ -219,6 +219,12 @@ final class Collector
             }
             ErrorLog::exception($stateDir, 'configuration unavailable', $e);
             Response::send(503, array(array('Content-Type', 'text/plain')), "configuration error\n");
+            return;
+        }
+        // A new installation on a PHP that is too old; one that has visits goes on (requires.php).
+        if (php_refused() !== '' && !defined('TIDESIGHT_EDITION') && !is_file($cfg->dataDir . '/events.db') && !is_dir($cfg->dataDir . '/spool')) {
+            ErrorLog::error($cfg->dataDir, php_refused());
+            Response::send(503, array(array('Content-Type', 'text/plain; charset=utf-8'), array('Retry-After', '3600')), php_refused() . "\n");
             return;
         }
         $exposed = self::webRootExposure($cfg, $req->raw('DOCUMENT_ROOT'));

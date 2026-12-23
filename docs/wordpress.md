@@ -1,6 +1,6 @@
 # Tidesight in WordPress
 
-The plugin is all of Tidesight, installed as any other plugin: the tracker, the collector, the analysis and the dashboard, on the website's own PHP. It works with WordPress 6.3 or later, on ordinary shared hosting (PHP 8.2 or later with SQLite, which nearly every host offers), and needs neither Python, nor cron, nor a command line. **It does not install on an older PHP**, which gets no more security fixes: WordPress refuses to activate it and says why. The version is one setting in the host's control panel. If the host goes back to an older one later, the plugin goes on recording and reporting, on PHP 7.4 and later, and wp-admin says what to choose.
+The plugin is all of Tidesight, installed as any other plugin: the tracker, the collector, the analysis and the dashboard, on the website's own PHP. It works with WordPress 6.3 or later, on ordinary shared hosting (PHP 8.2 or later with SQLite, which nearly every host offers), and needs neither Python, nor cron, nor a command line. **It does not install on an older PHP**, which gets no more security fixes: WordPress refuses to activate it and says why. The version is one setting in the host's control panel. If the host goes back to an older one later, the plugin goes on recording and reporting, on PHP 7.4 and later, and wp-admin says what to choose. Leave it activated until then: WordPress would not let you activate it again on the older one.
 
 ## Install
 

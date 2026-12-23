@@ -52,6 +52,8 @@ def test_one_command_receives_visits_and_makes_reports(tmp_path):
             time.sleep(0.2)
         assert (data / "derived.db").exists()
         assert "own server" in json.loads((data / "web-check.json").read_text(encoding="utf-8"))["skipped"]
+        (tmp_path / "other").mkdir()
+        (tmp_path / "other" / "tidesight.toml").write_text('[server]\ndata_dir = "."\n', encoding="utf-8")  # there already: an older Python is taken too
         other = subprocess.run([sys.executable, os.path.join(REPO, "serve.py"), "--data", str(tmp_path / "other"), "--port", str(port)],
                                capture_output=True, text=True, timeout=60)
         assert other.returncode == 1 and "Port %d is in use" % port in other.stderr, other.stderr
@@ -61,6 +63,12 @@ def test_one_command_receives_visits_and_makes_reports(tmp_path):
         out = p.communicate(timeout=30)[0].decode()
     assert "#setup=" in out
     assert os.name != "posix" or p.returncode == 0, out
+
+
+def test_an_update_tries_it_first(tmp_path):
+    run = subprocess.run([sys.executable, os.path.join(REPO, "serve.py"), "--check"], capture_output=True, text=True, timeout=60, cwd=str(tmp_path),
+                         env=dict(os.environ, TMP=str(tmp_path), TMPDIR=str(tmp_path)))
+    assert run.returncode == 0 and not os.listdir(str(tmp_path)), run.stderr
 
 
 def test_a_failed_job_does_not_end_the_others(tmp_path, monkeypatch):

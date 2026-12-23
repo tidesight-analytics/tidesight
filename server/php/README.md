@@ -10,7 +10,7 @@ TIDESIGHT_CONNECTORS=php python -m pytest server/python/tests/test_conformance.p
 
 ## Requirements
 
-- PHP 8.2 or later, **64-bit** (timestamps are milliseconds). Tested with 8.2 and 8.6. An older PHP gets no more security fixes, and a new installation refuses it: `/health` answers 503, and the reason is logged. One that already holds visits goes on, down to PHP 7.4; below, every endpoint answers 503 and says so, and browsers keep what they had to send. On 32-bit PHP every endpoint answers `503 configuration error` and the reason is logged.
+- PHP 8.2 or later, **64-bit** (timestamps are milliseconds). Tested with 8.2 and 8.6. An older PHP gets no more security fixes, and a new installation refuses it: every endpoint answers 503 with the reason, which is logged too. One that already holds visits goes on, down to PHP 7.4; below, every endpoint answers 503 and says so, and browsers keep what they had to send. On 32-bit PHP every endpoint answers `503 configuration error` and the reason is logged.
 - PDO with `pdo_sqlite` (preferred) or the `SQLite3` extension; `zlib`, `json`, `pcre`, `hash` (all standard). No Composer packages.
 - Functions that shared hosts often disable (`ini_set`, `ini_get`, `ignore_user_abort`, `header_remove`, `gethostname`, `php_uname`, `getmypid`, `getenv`, `umask`, `realpath`, `fileinode`, `disk_free_space`, `touch`, `flock`, `error_log`, `random_bytes`, `register_shutdown_function`) are optional: each one has a fallback (see "Differences" below).
 - opcache, if the host offers it (it usually does): it removes the cost of compiling the connector on every request.

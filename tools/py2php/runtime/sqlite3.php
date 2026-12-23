@@ -360,6 +360,13 @@ final class PdoDriver
         }
         $unsure = $this->unsure[$r->queryString] ?? [];
         foreach ($row as $i => $v) {
+            if (\PHP_VERSION_ID < 80100 && \is_string($v) && \is_numeric($v)) { // PDO gives numbers as strings there
+                $type = $r->getColumnMeta($i)['native_type'] ?? '';
+                if ($type === 'integer' || $type === 'double') {
+                    $row[$i] = $type === 'integer' ? (int)$v : (float)$v;
+                    continue;
+                }
+            }
             if (\is_string($v) && ($unsure[$i] ?? true)) {
                 $m = $r->getColumnMeta($i);
                 if ($m && \in_array('blob', $m['flags'], true)) {
@@ -409,7 +416,7 @@ final class Connection
         $this->isolation_level = $isolation_level;
         $class = \class_exists('SQLite3', false);
         $pdo = \class_exists('PDO', false) && \in_array('sqlite', \PDO::getAvailableDrivers(), true);
-        // Before 8.1 (a host that went back to it: requires.php), PDO gives numbers as strings.
+        // Before 8.1 (a host that went back to it: requires.php), PDO gives numbers as strings, and rounds some: only without the other.
         $use = _G::$driver ?? ($pdo && (!$class || $readonly && \PHP_VERSION_ID >= 80100) ? 'pdo' : 'sqlite3');
         if ($readonly && !\file_exists($path)) {
             throw new OperationalError('unable to open database file');

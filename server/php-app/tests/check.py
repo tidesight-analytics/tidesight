@@ -33,6 +33,10 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.a
 CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 # What .htaccess does on a host: every request to index.php.
 ROUTER = """<?php
+if (strpos($_SERVER['REQUEST_URI'], '/jobs') !== false && !is_file(__DIR__ . '/jobs-may-run')) { // before the test's settings are in
+    http_response_code(204);
+    return;
+}
 $_SERVER['SCRIPT_NAME'] = $_SERVER['PHP_SELF'] = '/index.php';
 $_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/site/index.php';
 require __DIR__ . '/site/index.php';
@@ -135,6 +139,7 @@ class Check:
         assert "public_url = \"%s/\"" % self.url in text, text
         with open(at, "a", encoding="utf-8", newline="\n") as fh:
             fh.write("\n[enrich]\ngeo_refresh_days = 0\n")
+        open(os.path.join(self.top, "jobs-may-run"), "w").close()
 
     def check_private(self) -> None:
         data = "/" + os.path.basename(self.data)
@@ -213,11 +218,44 @@ class Check:
         os.remove(os.path.join(self.data, "update.json"))  # else GitHub is not asked twice in 30 seconds
         assert self.api("update_check", {})["automatic"]["why"] == "major"
 
+    def check_stopped(self) -> None:
+        """The host stopped the job that installs before it knew whether the website answers, and the new version can run no job:
+        the one before comes back at the second request, and the Status page says so."""
+        app, old, gone = (os.path.join(self.site, n) for n in ("tidesight", "tidesight.previous", "gone"))
+        current = self.api("update")["current"]
+
+        def stopped() -> None:
+            shutil.rmtree(old, ignore_errors=True)
+            shutil.copytree(app, old)
+            open(os.path.join(old, "on-trial"), "w").close()
+            with open(os.path.join(self.data, "update-request.json"), "w", encoding="utf-8") as fh:
+                json.dump({"version": "0.98.0", "requested_at": 1, "started_at": 1, "answered": True, "automatic": True}, fh)
+
+        stopped()
+        with open(os.path.join(app, "front.php"), "w", encoding="utf-8") as fh:
+            fh.write("<?php\nthis is not PHP\n")
+        self.ask("/dashboard/")
+        assert os.path.isdir(old)  # the job may still be asking
+        os.utime(os.path.join(old, "on-trial"), (1, 1))
+        self.ask("/dashboard/")
+        assert self.ask("/dashboard/")[0] == 200 and not os.path.exists(old)
+        self.jobs(lambda: self.said().get("last_update", {}).get("to") == "0.98.0")
+        st = self.api("update")
+        assert "%s was put back" % current in st["last_update"]["error"] and st["current"] == current and st["request"] is None, st
+        stopped()
+        os.rename(app, gone)  # stopped between the two steps of the swap
+        assert self.ask("/dashboard/")[0] == 200 and not os.path.exists(old)
+        shutil.rmtree(gone)
+        os.remove(os.path.join(self.data, "update-request.json"))
+        os.remove(os.path.join(self.data, "update.json"))
+        assert self.api("update_check", {})["latest"] == "99.0.0"
+
     def check_update(self) -> None:
         before = self.api("update")
         assert before["available"] and before["latest"] == "99.0.0" and not before["managed_by"], before
         with open(os.path.join(self.site, "index.php"), "a", encoding="utf-8") as fh:
             fh.write("// edited by hand\n")
+        self.github.archive = self.github.made(entry=b"// new\n")
         self.api("update", {"version": "99.0.0"})
         self.jobs(lambda: self.api("update")["current"] == "99.0.0", 120)
         st = self.api("update")
@@ -258,6 +296,12 @@ class Check:
                 status, _, body = self.ask(path)
                 assert status == 503 and b"needs PHP 98.0 or later" in body, (path, status, body[:900])
             assert not [n for n in os.listdir(self.site) if n.startswith("data")]
+            own = os.path.join(self.site, "tidesight.toml")  # written by hand for a new installation: still a new one
+            with open(own, "w", encoding="utf-8") as fh:
+                fh.write("[server]\n")
+            status, _, body = self.ask("/dashboard/")
+            assert status == 503 and b"needs PHP 98.0 or later" in body, (status, body[:900])
+            os.remove(own)
             self.stop()
             os.rename(away, self.data)
             self.start()
@@ -313,7 +357,7 @@ class Check:
     def run(self) -> int:
         failed = 0
         try:
-            for name in ("install", "private", "visit", "old_php", "back", "update", "two", "moved"):
+            for name in ("install", "private", "visit", "old_php", "back", "stopped", "update", "two", "moved"):
                 t = time.time()
                 try:
                     getattr(self, "check_" + name)()
@@ -345,7 +389,7 @@ class GitHub:
     version = "99.0.0"
 
     def __init__(self, path: str) -> None:
-        def made(php: str = "", broken: bool = False) -> bytes:
+        def made(php: str = "", broken: bool = False, entry: bytes = b"") -> bytes:
             buf = io.BytesIO()
             with zipfile.ZipFile(path) as old, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as new:
                 for info in old.infolist():
@@ -356,6 +400,8 @@ class GitHub:
                         data, n = re.subn(rb"(__version__\s*=\s*)'[^']+'", rb"\1'%s'" % self.version.encode(), data)
                         assert n == 1, "where is __version__ in init.php?"
                         data = data.replace(b"https://github.com/tidesight-analytics/tidesight", self.url.encode())  # it goes on asking here
+                    if info.filename in ("index.php", "tidesight/site/index.php"):
+                        data += entry
                     if broken and info.filename.endswith("engine/core/wsgi.php"):  # it can be read, and does not run
                         data = data.replace(b"\nuse ", b"\nno_such_function();\nuse ", 1)
                     new.writestr(info.filename, data)

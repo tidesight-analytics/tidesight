@@ -412,13 +412,13 @@ class Check:
         aged = re.sub(r"PHP_MIN = '[^']+'", "PHP_MIN = '98.0'", text)
         door = "/%s.php?r=health" % self.option()["name"]
         assert old != text and Browser(self.url).ask(door)[0] == 200
-        why, advice = "Tidesight needs PHP 98.0 or later", "choose PHP 98.0 or later"
+        why, advice = "Tidesight needs PHP 98.0 or later", "choose PHP 98.0 or later"  # and "Leave Tidesight activated until then"
         try:
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(aged)
             time.sleep(3)
             admin = self.admin.ask("/wp-admin/")[2]
-            assert advice in admin and why not in admin and "notice-warning" in admin
+            assert advice in admin and why not in admin and "notice-warning" in admin and "Leave Tidesight activated until then" in admin
             assert "tidesight" in Browser(self.url).ask("/")[2].lower() and Browser(self.url).ask(door)[0] == 200
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(old)

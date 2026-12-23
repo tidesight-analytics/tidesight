@@ -12,6 +12,8 @@ use TsPy as P;
 
 _G::$CODE_DIR = P\os\path\realpath(\dirname(P\Loader::$core, 2));
 _G::$ROLLBACK = 'the folder tidesight.previous';
+_G::$ANSWER_TRIES = 4; // nothing has to start again here, and hosts stop a job that waits for long
+_G::$ANSWER_EVERY = 2;
 if (\defined('TIDESIGHT_MANAGED_BY')) {
     _G::$MANAGED_BY = (string)\constant('TIDESIGHT_MANAGED_BY');
     _G::$ASKS_GITHUB = false;
@@ -90,7 +92,7 @@ function _starts($code, $config)
 /** Every PHP file of the new code parses, and nothing that starts it is missing. */
 function _compile_all($code)
 {
-    foreach (['front.php', 'Engine.php', 'engine/runtime/core.php', 'engine/core/wsgi.php', 'collector/tidesight.php', 'dashboard/index.html', 'tracker/build/ts.js'] as $f) {
+    foreach (['front.php', 'trial.php', 'Engine.php', 'engine/runtime/core.php', 'engine/core/wsgi.php', 'collector/tidesight.php', 'dashboard/index.html', 'tracker/build/ts.js'] as $f) {
         if (!\is_file($code . '/' . $f)) {
             throw new UpdateError('the archive lacks ' . $f);
         }
@@ -106,6 +108,16 @@ function _compile_all($code)
                 throw new Refused('the new code does not run on this PHP (' . \PHP_VERSION . '): ' . $f->getFilename() . ' line ' . $e->getLine() . ', ' . $e->getMessage());
             }
         }
+    }
+}
+
+/** The mark that index.php looks for in the previous version's folder (server/php-app/trial.php). */
+function _trial($code_dir, $on)
+{
+    if ($on) {
+        @\file_put_contents($code_dir . '/on-trial', '');
+    } else {
+        @\unlink($code_dir . '/on-trial');
     }
 }
 
@@ -130,10 +142,11 @@ function _follow_web_copies($done, $code_dir, $web_dirs)
         $mine = \dirname($code_dir) . '/' . $name;
         $new = @\file_get_contents($code_dir . '/site/' . $source);
         $have = @\file_get_contents($mine);
-        if ($new === false || $have === false || $have === $new) {
+        $old = @\file_get_contents($done['previous'] . '/site/' . $source);
+        if ($new === false || $have === false || $have === $new || $old === $new) { // as it has to be, or nothing is new in it
             continue;
         }
-        if ($have !== @\file_get_contents($done['previous'] . '/site/' . $source)) {
+        if ($have !== $old) {
             $to_do[] = $name . ' was edited by hand: compare it with tidesight/site/' . $source;
         } elseif (@\file_put_contents($mine . '.new', $new) === \strlen($new) && @\rename($mine . '.new', $mine)) {
             $notes[] = 'refreshed ' . $name;

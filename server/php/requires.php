@@ -42,7 +42,7 @@ function php_warning()
     }
     return 'This website runs PHP ' . php_here() . ', which gets no more security fixes and is older than this version of Tidesight is made for. '
         . 'Tidesight goes on, but choose PHP ' . PHP_MIN . ' or later in your host\'s control panel, where it is usually one setting. '
-        . 'If something does not work until then, go back to the PHP this website had, or restore a backup from before the change.';
+        . 'If something stopped working when PHP changed, go back to the one this website had, or restore a backup from before.';
 }
 
 /** What may explain an error here: a PHP that is older than Tidesight is made for, or newer than any it was tried with. */

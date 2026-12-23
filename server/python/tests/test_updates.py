@@ -117,7 +117,7 @@ def test_a_rollback_never_puts_back_half_a_version(cfg, tmp_path, monkeypatch):
         if dst == app and len(moved) == 3:
             raise PermissionError("in use")
         real(src, dst)
-    with monkeypatch.context() as m, pytest.raises(PermissionError):
+    with monkeypatch.context() as m, pytest.raises((PermissionError, updates.UpdateError)):  # Windows: with what to do
         m.setattr(updates.os, "rename", refuse)
         updates.install(cfg, "9.9.9", code_dir=app, download=release(tmp_path, "9.9.9"))
     assert updates._announced_version(app) == "0.1.0" and updates._announced_version(app + ".previous") == "0.0.9"
@@ -435,9 +435,11 @@ def alone(cfg, tmp_path, monkeypatch):
     class Alone:
         now = NOW
         app = str(tmp_path / "site" / "app")
+        github = (404, None)  # what it answers when it is asked for the latest release
 
         def found(self, version):
-            updates.check(cfg, head=lambda url: (302, __repository__ + "/releases/tag/v" + version))
+            self.github = (302, __repository__ + "/releases/tag/v" + version)
+            updates.check(cfg)
 
         def cron(self, version, **kw):
             return updates.run_requested(cfg, download=release(tmp_path, version, **kw), code_dir=self.app)
@@ -445,7 +447,9 @@ def alone(cfg, tmp_path, monkeypatch):
     a = Alone()
     code_tree(a.app, __version__)
     monkeypatch.setattr(updates, "CODE_DIR", a.app)
+    monkeypatch.setattr(updates, "_head", lambda url: a.github)
     monkeypatch.setattr(updates.time, "time", lambda: a.now / 1000)
+    monkeypatch.setattr(updates.time, "sleep", lambda seconds: None)
     return a
 
 
@@ -464,6 +468,30 @@ def test_a_new_version_installs_itself_after_two_days(cfg, tmp_path, alone):
     done = alone.cron(later)
     assert done["to"] == later and done["automatic"] is True and done["requested_by"] is None and "error" not in done
     assert updates._announced_version(alone.app) == later and updates.state(cfg)["request"] is None
+
+
+def test_a_release_withdrawn_meanwhile_is_not_installed(cfg, alone):
+    alone.found(SERIES)
+    alone.now += DAY
+    alone.found(SERIES)
+    alone.now += DAY  # due before the next daily look
+    alone.github = (302, __repository__ + "/releases/tag/v" + __version__)
+    assert alone.cron(SERIES) is None and updates._announced_version(alone.app) == __version__
+    alone.found(SERIES)
+    alone.now += 2 * DAY
+    alone.github = (429, None)  # GitHub refuses for a while: what was known stays, and it is asked again an hour later
+    assert alone.cron(SERIES) is None and updates.state(cfg)["latest"] == SERIES and "429" in updates.state(cfg)["error"]
+    alone.github = (302, __repository__ + "/releases/tag/v" + SERIES)
+    assert alone.cron(SERIES) is None
+    alone.now += DAY // 24 + 1
+    assert alone.cron(SERIES)["to"] == SERIES
+
+
+def test_a_clock_that_was_ahead(cfg, alone):
+    alone.now += 400 * DAY
+    alone.found(SERIES)
+    alone.now -= 400 * DAY
+    assert updates.due(cfg) and updates.plan(cfg)["at"] == alone.now + 2 * DAY
 
 
 def test_what_does_not_install_itself(cfg, tmp_path, alone):
@@ -505,6 +533,9 @@ def test_going_back_is_respected(cfg, alone):
     assert updates.plan(cfg)["why"] == "rolled_back" and alone.cron(SERIES) is None and updates.phase(cfg) == "rolled_back"
     doc = updates._read(updates._path(cfg, updates.STATE_FILE))
     doc["last_update"] = {"from": __version__, "to": SERIES, "at": 1}  # the folders swapped by hand: nothing said so
+    updates._write(updates._path(cfg, updates.STATE_FILE), doc)
+    assert updates.plan(cfg)["why"] == "rolled_back"
+    doc["last_update"] = {"from": SERIES, "to": __version__, "at": 1}  # jobs.py update --install, of the older one
     updates._write(updates._path(cfg, updates.STATE_FILE), doc)
     assert updates.plan(cfg)["why"] == "rolled_back"
     alone.found(SERIES[:-1] + "1")
@@ -552,6 +583,7 @@ def test_a_version_that_does_not_start_is_not_put_in_place(cfg, tmp_path, alone)
     ([(None, None), (500, None)], True),                                              # it did not answer before either
     ([(200, __version__), (500, None)], False),
     ([(200, __version__), (None, None)], False),
+    ([(200, __version__), (404, None)], False),                                       # its .htaccess, for one
 ])
 def test_the_version_before_comes_back_when_the_website_stops_answering(cfg, tmp_path, alone, monkeypatch, answers, stays):
     web = str(tmp_path / "site")
@@ -566,6 +598,56 @@ def test_the_version_before_comes_back_when_the_website_stops_answering(cfg, tmp
     else:
         assert "did not answer" in done["error"] and "%s was put back" % __version__ in done["error"] and done["refused"]
         assert updates._announced_version(alone.app) == __version__ and "entry, old" in entry
+        assert sorted(os.listdir(web)) == ["app", "tidesight.fcgi"]  # nobody goes back to a version that fails
+
+
+@pytest.mark.parametrize("then,stays", [((200, "9.9.9"), True), ((500, None), False)])
+def test_stopped_while_the_website_was_asked(cfg, tmp_path, alone, monkeypatch, then, stays):
+    asked = []
+
+    def health(cfg):
+        asked.append(1)
+        if len(asked) == 2:
+            raise Killed()
+        return (200, __version__) if len(asked) == 1 else then
+    monkeypatch.setattr(webcheck, "health", health)
+    with pytest.raises(Killed):
+        updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app)
+    assert updates._announced_version(alone.app) == "9.9.9" and updates.state(cfg)["request"]["answered"] is True
+    done = updates.run_requested(cfg, code_dir=alone.app)  # the next cron run
+    assert updates.state(cfg)["request"] is None and updates.state(cfg)["last_update"] == done
+    if stays:
+        assert "error" not in done and (done["from"], done["to"]) == (__version__, "9.9.9")
+    else:
+        assert "did not answer" in done["error"] and done["refused"] and updates._announced_version(alone.app) == __version__
+
+
+def test_put_back_by_the_php_edition_s_watch(cfg, tmp_path, alone):
+    updates._write(updates._path(cfg, updates.REQUEST_FILE), {"version": "9.9.9", "started_at": 1, "answered": True, "automatic": True})
+    write(os.path.join(alone.app, "put-back"), "")
+    done = updates.run_requested(cfg, code_dir=alone.app)
+    assert "%s was put back" % __version__ in done["error"] and done["refused"] and not os.path.exists(os.path.join(alone.app, "put-back"))
+
+
+def test_the_first_line_of_the_entry_point_is_the_owner_s(cfg, tmp_path, alone):
+    web = str(tmp_path / "site")
+    write(os.path.join(web, "tidesight.fcgi"), "#!/home/me/.pyenv/bin/python3.13\n# entry, old\n")  # install.py wrote it
+    write(os.path.join(web, "passenger_wsgi.py"), "# mine\n")
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app, web_dirs=[web])
+    with open(os.path.join(web, "tidesight.fcgi"), encoding="utf-8") as fh:
+        assert fh.read() == "#!/home/me/.pyenv/bin/python3.13\n# entry, new\n"
+    assert os.path.exists(os.path.join(web, "tmp", "restart.txt"))  # Passenger loads the new code
+    assert "error" not in done
+    write(os.path.join(web, ".htaccess"), "# mine\n")
+    again = updates.install_now(cfg, "9.9.10", download=release(tmp_path, "9.9.10"), code_dir=alone.app, web_dirs=[web])
+    assert "to_do" not in again  # nothing is new in those files: nothing to compare
+
+
+def test_a_serve_py_that_does_not_start(cfg, tmp_path, alone, monkeypatch):
+    monkeypatch.setenv("TIDESIGHT_SERVES_ITSELF", "http://127.0.0.1:9")
+    with pytest.raises(updates.Refused, match="no luck"):
+        updates.install(cfg, "9.9.9", code_dir=alone.app, download=release(tmp_path, "9.9.9", extra={"serve.py": "import sys\nsys.exit('no luck' if '--check' in sys.argv else 0)\n"}))
+    assert updates._announced_version(alone.app) == __version__
 
 
 def test_what_the_website_answers(cfg):
