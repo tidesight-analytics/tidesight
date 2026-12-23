@@ -1,5 +1,5 @@
 === Tidesight ===
-Contributors: erwinmayer
+Contributors: mayerwin
 Tags: analytics, statistics, stats, privacy, heatmap
 Requires at least: 6.3
 Tested up to: 7.2
@@ -140,7 +140,7 @@ All of it is public, at [github.com/tidesight-analytics/tidesight](https://githu
 
 == Changelog ==
 
-= 0.4.0 =
+= 1.4.1 =
 * The first version for WordPress.
 
 The changes of every version are in the [release notes](https://github.com/tidesight-analytics/tidesight/releases).
