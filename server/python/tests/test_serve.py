@@ -67,7 +67,7 @@ def test_one_command_receives_visits_and_makes_reports(tmp_path):
 
 def test_an_update_tries_it_first(tmp_path):
     run = subprocess.run([sys.executable, os.path.join(REPO, "serve.py"), "--check"], capture_output=True, text=True, timeout=60, cwd=str(tmp_path),
-                         env=dict(os.environ, TMP=str(tmp_path), TMPDIR=str(tmp_path)))
+                         env=dict(os.environ, TMP=str(tmp_path), TMPDIR=str(tmp_path), http_proxy="http://127.0.0.1:9"))
     assert run.returncode == 0 and not os.listdir(str(tmp_path)), run.stderr
 
 

@@ -492,6 +492,13 @@ def test_a_clock_that_was_ahead(cfg, alone):
     alone.found(SERIES)
     alone.now -= 400 * DAY
     assert updates.due(cfg) and updates.plan(cfg)["at"] == alone.now + 2 * DAY
+    alone.found(SERIES)  # the look that this asks for: from here on the two days pass
+    alone.now += 2 * DAY
+    assert alone.cron("%s.9998.0" % SERIES[0])["error"]
+    alone.now -= 30 * DAY  # it was ahead again when that failed
+    alone.found(SERIES)
+    alone.now += 2 * DAY
+    assert alone.cron(SERIES)["to"] == SERIES
 
 
 def test_what_does_not_install_itself(cfg, tmp_path, alone):
@@ -629,6 +636,59 @@ def test_put_back_by_the_php_edition_s_watch(cfg, tmp_path, alone):
     assert "%s was put back" % __version__ in done["error"] and done["refused"] and not os.path.exists(os.path.join(alone.app, "put-back"))
 
 
+def test_put_back_by_the_question_whether_it_answers(cfg, tmp_path, alone, monkeypatch):
+    def health(cfg):  # the first request ends in an error, and the watch goes back; the next one gets the previous code
+        if updates._announced_version(alone.app) == "9.9.9":
+            os.rename(alone.app, str(tmp_path / "gone"))
+            os.rename(alone.app + ".previous", alone.app)
+            write(os.path.join(alone.app, "put-back"), "")
+            return 500, None
+        return 200, __version__
+    monkeypatch.setattr(webcheck, "health", health)
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app)
+    assert "%s was put back" % __version__ in done["error"] and done["refused"]
+
+
+def test_a_mark_nobody_answers_for_goes(cfg, alone, monkeypatch):
+    marks = []
+    monkeypatch.setattr(updates, "_trial", lambda code_dir, on: marks.append((code_dir, on)))
+    assert alone.cron(SERIES) is None and not marks
+    write(os.path.join(alone.app + ".previous", "on-trial"), "")  # its job was stopped, and an admin withdrew the request
+    assert alone.cron(SERIES) is None and marks == [(alone.app + ".previous", False)]
+
+
+def test_a_version_that_is_there_is_not_installed_over_itself(cfg, tmp_path, alone):
+    """Another installation that shares the code put it there, and may still go back: the version before is what it needs."""
+    code_tree(alone.app, "9.9.9")
+    code_tree(alone.app + ".previous", __version__)
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app)
+    assert "in place already" in done["error"] and updates._announced_version(alone.app + ".previous") == __version__
+
+
+def test_passenger_s_file_is_above_the_folder_that_the_web_shows(cfg, tmp_path, alone):
+    site, entry = str(tmp_path / "site"), {"server/python/passenger_wsgi.py": "# old\n"}
+    code_tree(alone.app, __version__, extra=entry)
+    write(os.path.join(site, "passenger_wsgi.py"), "# old\n")
+    write(os.path.join(site, ".htaccess"), "# somebody else's\n")
+    os.makedirs(os.path.join(site, "public"))
+    entry["server/python/passenger_wsgi.py"] = "# new\n"
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9", extra=entry), code_dir=alone.app, web_dirs=[os.path.join(site, "public")])
+    with open(os.path.join(site, "passenger_wsgi.py"), encoding="utf-8") as fh:
+        assert fh.read() == "# new\n" and "to_do" not in done and os.path.exists(os.path.join(site, "tmp", "restart.txt"))
+
+
+def test_the_first_line_of_the_entry_point_after_a_stop_and_in_a_release(cfg, tmp_path):
+    app, web = str(tmp_path / "app"), str(tmp_path / "web")
+    code_tree(app + ".previous", "1.0.0", fcgi="#!/usr/bin/python3\n# entry, old\n")
+    code_tree(app, "1.1.0", fcgi="#!/usr/bin/env python3\n# entry, new\n")
+    for mine, then in (("#!/my/python\n# entry, new\n", "#!/my/python\n# entry, new\n"),      # the job that was stopped did it
+                       ("#!/usr/bin/python3\n# entry, old\n", "#!/usr/bin/env python3\n# entry, new\n")):  # as Tidesight made it
+        write(os.path.join(web, "tidesight.fcgi"), mine)
+        done = updates._follow_web_copies({"previous": app + ".previous", "notes": []}, app, [web])
+        with open(os.path.join(web, "tidesight.fcgi"), encoding="utf-8") as fh:
+            assert fh.read() == then and "to_do" not in done
+
+
 def test_the_first_line_of_the_entry_point_is_the_owner_s(cfg, tmp_path, alone):
     web = str(tmp_path / "site")
     write(os.path.join(web, "tidesight.fcgi"), "#!/home/me/.pyenv/bin/python3.13\n# entry, old\n")  # install.py wrote it
@@ -648,6 +708,8 @@ def test_a_serve_py_that_does_not_start(cfg, tmp_path, alone, monkeypatch):
     with pytest.raises(updates.Refused, match="no luck"):
         updates.install(cfg, "9.9.9", code_dir=alone.app, download=release(tmp_path, "9.9.9", extra={"serve.py": "import sys\nsys.exit('no luck' if '--check' in sys.argv else 0)\n"}))
     assert updates._announced_version(alone.app) == __version__
+    unsure = {"serve.py": "import sys\nsys.exit(75)\n"}  # this server let it try nothing: not the release's fault
+    assert updates.install(cfg, "9.9.9", code_dir=alone.app, download=release(tmp_path, "9.9.9", extra=unsure))["to"] == "9.9.9"
 
 
 def test_what_the_website_answers(cfg):

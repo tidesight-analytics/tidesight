@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from socketserver import ThreadingMixIn
 from typing import Any, Dict, List, Optional
@@ -174,13 +175,30 @@ class Jobs(threading.Thread):
 
 
 def check() -> int:
-    """An update runs this in the new code before it takes the place of the old (updates.py): 0 when it serves here."""
-    data = tempfile.mkdtemp(prefix="tidesight-check-")
+    """An update runs this in the new code before it takes the place of the old (updates.py): 0 when it serves here,
+    75 when this machine let it try nothing (no temporary folder, no free port, no answer in a minute)."""
     try:
-        server = make_server("127.0.0.1", 0, create_app(prepare(data, "")), Server, Handler)
+        data = tempfile.mkdtemp(prefix="tidesight-check-")
+    except OSError as exc:
+        print(exc)
+        return 75
+    try:
+        app = create_app(prepare(data, ""))
+        try:
+            server = make_server("127.0.0.1", 0, app, Server, Handler)
+        except OSError as exc:
+            print(exc)
+            return 75
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        with urllib.request.urlopen("http://127.0.0.1:%d/health" % server.server_port, timeout=60) as res:
-            res.read()
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # whatever http_proxy says
+        try:
+            with direct.open("http://127.0.0.1:%d/health" % server.server_port, timeout=60) as res:
+                res.read()
+        except (socket.timeout, urllib.error.URLError) as exc:
+            if not isinstance(getattr(exc, "reason", exc), socket.timeout):
+                raise
+            print("no answer in a minute")
+            return 75
         server.shutdown()
         server.server_close()
     finally:

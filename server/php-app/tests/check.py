@@ -249,6 +249,27 @@ class Check:
         os.remove(os.path.join(self.data, "update-request.json"))
         os.remove(os.path.join(self.data, "update.json"))
         assert self.api("update_check", {})["latest"] == "99.0.0"
+        self.together()
+
+    def together(self) -> None:
+        """Many requests end in an error at the same moment. They take turns: one puts the previous version back, and it stays."""
+        php, home = [*self.a.php.split(), "-d", "display_errors=0", "-r"], os.path.join(self.top, "together")
+        for name, mark in (("tidesight", "new"), ("tidesight.previous", "old"), ("tidesight.previous", "on-trial")):
+            os.makedirs(os.path.join(home, name), exist_ok=True)
+            open(os.path.join(home, name, mark), "w").close()
+        shutil.copy(os.path.join(REPO, "server", "php-app", "trial.php"), os.path.join(home, "tidesight.previous"))
+        os.utime(os.path.join(home, "tidesight.previous", "on-trial"), (1, 1))
+        first = subprocess.Popen([*php, "$l = fopen($argv[1] . '/.tidesight.lock', 'c'); flock($l, LOCK_EX); touch($argv[1] . '/held'); sleep(2);"
+                                  "echo is_dir($argv[1] . '/tidesight.previous') ? 'they wait' : 'they do not';", home], stdout=subprocess.PIPE)
+        while not os.path.exists(os.path.join(home, "held")):
+            time.sleep(0.05)
+        others = [subprocess.Popen([*php, "http_response_code(503); require $argv[1];", os.path.join(home, "tidesight.previous", "trial.php")],
+                                   stderr=subprocess.DEVNULL) for _ in range(8)]
+        said = first.communicate(timeout=60)[0]
+        for p in others:
+            p.wait(60)
+        assert said == b"they wait", said
+        assert sorted(os.listdir(os.path.join(home, "tidesight"))) == ["old", "put-back", "trial.php"] and not os.path.exists(os.path.join(home, "tidesight.previous"))
 
     def check_update(self) -> None:
         before = self.api("update")

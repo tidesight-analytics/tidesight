@@ -13,6 +13,14 @@ const TRIAL_SECONDS = 120; // the job has its answer long before
     $home = dirname($old);
     $new = $home . '/tidesight';
     $back = static function () use ($home, $old, $new): void {
+        $lock = @fopen($home . '/.tidesight.lock', 'c'); // several requests end at the same time: one of them goes back
+        if ($lock) {
+            @flock($lock, LOCK_EX); // a host without locks: better without than never
+        }
+        clearstatcache();
+        if (is_dir($new) && !is_file($old . '/on-trial')) {
+            return;
+        }
         foreach (['index.php' => 'index.php', '.htaccess' => 'htaccess.txt', '.user.ini' => 'user.ini'] as $name => $source) {
             $made = @file_get_contents($old . '/site/' . $source); // what the update refreshed beside tidesight/
             if ($made !== false && is_file($new . '/site/' . $source) && @file_get_contents($home . '/' . $name) === @file_get_contents($new . '/site/' . $source)
