@@ -69,15 +69,15 @@ final class Tag
     }
 
     /** Without the host again (Setup::local()): WordPress puts its own before an address that starts with a slash. */
-    public static function here($src, string $handle)
+    public static function here($src, $handle = '')
     {
         return $handle === 'tidesight' || $handle === 'tidesight-events' ? Setup::local((string)$src) : $src;
     }
 
-    /** LEAVE, on these scripts and on the one before them. */
-    public static function leave(string $tag, string $handle): string
+    /** LEAVE, on these scripts and on the one before them. Whatever another plugin passes on is left as it is: no types here. */
+    public static function leave($tag, $handle = '')
     {
-        if ($handle !== 'tidesight' && $handle !== 'tidesight-events') {
+        if (!is_string($tag) || $handle !== 'tidesight' && $handle !== 'tidesight-events') {
             return $tag;
         }
         $html = new \WP_HTML_Tag_Processor($tag);

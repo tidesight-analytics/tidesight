@@ -191,6 +191,8 @@ class Check:
         assert "tidesight-bar" in self.admin.page("/") and "tidesight-bar" not in page
         status, _, page = Browser(self.url).ask("/nothing-is-here/")
         assert status == 404 and 'name="ts:status" content="404"' in page
+        # What other plugins may pass on: nothing at all, or no name.
+        assert self.php("return [Tidesight\\WP\\Tag::leave(null, 'tidesight'), Tidesight\\WP\\Tag::leave('<b>'), Tidesight\\WP\\Tag::here('/a.js')];") == [None, "<b>", "/a.js"]
 
     def check_visits(self) -> None:
         self.php("if (!get_page_by_path('hello-world', OBJECT, 'post')) { wp_insert_post(['post_type' => 'post', 'post_status' => 'publish', 'post_name' => 'hello-world', "

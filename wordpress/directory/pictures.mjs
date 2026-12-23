@@ -71,7 +71,7 @@ if (SITE) { // in the order of "Screenshots" in readme.txt
   await page.fill('#user_pass', arg('--password', 'admin-test'));
   await page.click('#wp-submit');
   await page.waitForURL(/wp-admin/, { timeout: 60000 });
-  const shot = async (n, whole) => { await page.waitForTimeout(1500); await page.mouse.move(0, 0); await page.screenshot({ path: join(HERE, `screenshot-${n}.png`), fullPage: !!whole }); console.log(`  screenshot-${n}.png`); };
+  const shot = async (n, whole) => { await page.mouse.move(1439, 899); await page.waitForTimeout(1500); await page.screenshot({ path: join(HERE, `screenshot-${n}.png`), fullPage: !!whole }); console.log(`  screenshot-${n}.png`); };
   await page.goto(SITE + '/wp-admin/admin.php?page=tidesight');
   await page.frameLocator('#tidesight').locator('#view svg').first().waitFor({ timeout: 60000 });
   await shot(1);
@@ -84,6 +84,7 @@ if (SITE) { // in the order of "Screenshots" in readme.txt
   await page.waitForTimeout(1500);
   await page.screenshot({ path: join(HERE, 'screenshot-3.png') });
   console.log('  screenshot-3.png');
+  await page.setViewportSize({ width: 1440, height: 1360 }); // all of it, with the menu to the bottom
   await page.goto(SITE + '/wp-admin/admin.php?page=tidesight-settings');
   await shot(4, true);
 }

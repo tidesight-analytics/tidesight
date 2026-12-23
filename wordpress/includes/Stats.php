@@ -181,6 +181,8 @@ final class Stats
         });
         if (array_intersect_key((array)$done, ['search_engines' => 1, 'history' => 1, 'geo_update' => 1]) || Import::under_way()) {
             self::soon(); // there may be more
+        } elseif ($done !== null) {
+            wp_clear_scheduled_hook('tidesight_online');
         }
         return $done;
     }
@@ -190,16 +192,19 @@ final class Stats
      * (send()): the jobs that run without it leave that alone (hit.php). Once something needs it, WordPress's own scheduled
      * tasks do some every minute until there is no more.
      */
-    public static function soon(): void
+    public static function soon(int $seconds = MINUTE_IN_SECONDS): void
     {
-        if (!wp_next_scheduled('tidesight_online')) {
-            wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'tidesight_online');
+        $next = wp_next_scheduled('tidesight_online');
+        if (!$next || $next > time() + $seconds) {
+            wp_clear_scheduled_hook('tidesight_online');
+            wp_schedule_single_event(time() + $seconds, 'tidesight_online');
         }
     }
 
     public static function online(): void
     {
         if (self::ready()) {
+            self::soon(10 * MINUTE_IN_SECONDS); // should the host stop this one
             self::work(20);
         }
     }

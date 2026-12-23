@@ -254,6 +254,7 @@ def _download(urls: Union[str, Sequence[str]], path: str, until: Optional[float]
     else:
         url, answer = _open_first_published(urls)
     with answer as response:
+        whole = getattr(response, "whole", False)  # it is on this computer already: nothing to wait for (PHP's answers)
         mode = "ab"
         if response.status != 206 or not str(response.headers.get("Content-Range")).startswith(f"bytes {have}-"):
             have, mode = 0, "wb"
@@ -273,7 +274,7 @@ def _download(urls: Union[str, Sequence[str]], path: str, until: Optional[float]
                 if have > MAX_DATABASE_SIZE:
                     raise GeoUpdateError(f"the database is larger than {MAX_DATABASE_SIZE} bytes")
                 out.write(chunk)
-                if until is not None and time.monotonic() > until and have != size:
+                if until is not None and not whole and time.monotonic() > until and have != size:
                     raise Paused(os.path.basename(path))
     if size is not None and have != size:
         raise GeoUpdateError("the download was cut short")

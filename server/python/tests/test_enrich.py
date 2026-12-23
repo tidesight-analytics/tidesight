@@ -752,6 +752,44 @@ def test_geo_refresh_goes_on_where_it_was(tmp_path, monkeypatch):
     lock.release()
 
 
+def test_a_download_that_the_server_always_stops_is_given_up(tmp_path, monkeypatch):
+    from tidesight import jobs
+    from tidesight.enrich import geo_update
+    cfg = make_config(tmp_path)
+    cfg.enrich.update(geo_refresh_days=14, geo_dbip=["asn"])
+    asked = []
+
+    def download(dest, names, until=None):
+        asked.append(names[0])
+        if names[0] == "geolite2-city-ipv6":
+            raise SystemExit("killed")
+        return [names[0]]
+    monkeypatch.setattr(geo_update, "download_mirror", download)
+    monkeypatch.setattr(geo_update, "download_dbip", download)
+    for _ in range(jobs.GEO_STOPS):
+        with pytest.raises(SystemExit):
+            jobs.geo_refresh(cfg)
+    out = jobs.geo_refresh(cfg)
+    assert asked == ["geolite2-city-ipv4"] + ["geolite2-city-ipv6"] * jobs.GEO_STOPS + ["user-country", "asn"]
+    assert out["errors"] == ["ip-location-db: geolite2-city-ipv6: this server stopped the download 10 times"]
+    now = int(time.time() * 1000)
+    assert not jobs.geo_refresh_due(cfg, now_ms=now) and jobs.geo_refresh_due(cfg, now_ms=now + 7 * 3600000)
+
+
+def test_old_copies_of_geolite2_are_asked_for_once_a_day_when_nothing_newer_is_published(tmp_path, monkeypatch):
+    from tidesight import jobs
+    from tidesight.enrich import geo_update
+    cfg = make_config(tmp_path)
+    cfg.enrich["geo_refresh_days"] = 14
+    write_database(str(tmp_path / "geo" / "geolite2-city-ipv4.mmdb"), [("64.140.144.0/21", {"city": "Papeete", "country_code": "PF"})],
+                   ip_version=4, build_epoch=int(time.time()) - 25 * 86400)
+    for name in ("download_mirror", "download_dbip"):
+        monkeypatch.setattr(geo_update, name, lambda dest, names, until=None: names)
+    assert "errors" not in jobs.geo_refresh(cfg)
+    now = int(time.time() * 1000)
+    assert not jobs.geo_refresh_due(cfg, now_ms=now + 23 * 3600000) and jobs.geo_refresh_due(cfg, now_ms=now + 25 * 3600000)
+
+
 def test_geo_refresh_deletes_old_copies_of_geolite2(tmp_path, monkeypatch):
     from tidesight import jobs
     from tidesight.enrich import geo_update

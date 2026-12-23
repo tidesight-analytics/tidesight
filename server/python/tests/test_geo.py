@@ -900,7 +900,7 @@ class Piece:
     """What is left of a file, as urlopen gives it."""
 
     def __init__(self, body: bytes, status: int, headers: Dict[str, str]) -> None:
-        self.source, self.status, self.headers = io.BytesIO(body), status, headers
+        self.source, self.status, self.headers, self.whole = io.BytesIO(body), status, headers, False
 
     def read(self, size: int = -1) -> bytes:
         return self.source.read(size)
@@ -962,6 +962,17 @@ def test_a_download_out_of_time_goes_on_where_it_was(ranges, tmp_path):
     asked = len(ranges.asked)
     call()
     assert len(ranges.asked) == asked
+
+
+def test_an_answer_that_is_all_here_is_kept_whatever_the_time(ranges, tmp_path, monkeypatch):
+    """PHP gives an answer once it is complete: stopping after its first piece would download the file again and again."""
+    def here(*args: Any) -> Piece:
+        piece = ranges.open(*args)
+        piece.whole = True
+        return piece
+    monkeypatch.setattr(geo_update, "_open_url", here)
+    download_dbip(str(tmp_path), kinds=["city"], month="2026-10", base_url=ranges.url, until=0.0)
+    assert (tmp_path / "dbip-city-lite.mmdb").read_bytes() == city_db() and ranges.asked == [None]
 
 
 def test_a_download_starts_over_when_the_file_changed_meanwhile(ranges, tmp_path):

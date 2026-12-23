@@ -231,6 +231,8 @@ GEO_STATE_FILE = "geo-update.json"
 GEO_RETRY_MS = 6 * 3600 * 1000  # after a failed refresh
 GEO_STOPPED_MS = 5 * 60 * 1000  # after one whose process was stopped (hosts do that to long scripts)
 GEO_ROUND_MS = 24 * 3600 * 1000  # a round not over after this long begins again
+GEO_STOPS = 10  # a database whose download was stopped this many times is given up for the round
+GEO_AGAIN_MS = 24 * 3600 * 1000  # copies of GeoLite2 that are old although just downloaded: nothing newer is published
 MAXMIND_NEEDS = "maxmind needs [enrich] maxmind_account_id and maxmind_license_key"
 
 
@@ -269,6 +271,8 @@ def geo_refresh_due(cfg: Config, now_ms: Optional[int] = None) -> bool:
         return True
     if not names:
         return True
+    if isinstance(attempted, int) and now_ms - attempted < GEO_AGAIN_MS and attempted == refreshed:
+        return False
     from .enrich import mmdb
     limit = (geo.MIRROR_MAX_AGE_DAYS - 7) * 86400  # a week ahead, for retries
     for name in names:
@@ -307,6 +311,8 @@ def _geo_round(cfg: Config, sources: List[str], max_seconds: Optional[float]) ->
     turn = doc.get("round")
     if not isinstance(turn, dict) or turn.get("sources") != sources or now - int(turn.get("started_at") or 0) > GEO_ROUND_MS:
         turn = {"started_at": now, "sources": sources, "done": [], "errors": []}
+    elif turn.get("paused") is False:
+        turn["stops"] = int(turn.get("stops") or 0) + 1
     turn["paused"] = False  # still so when it is over without a word: it was stopped
     doc.update({"attempted_at": now, "round": turn})
     _write_json(state_path, doc)
@@ -320,6 +326,8 @@ def _geo_round(cfg: Config, sources: List[str], max_seconds: Optional[float]) ->
         try:
             if until is not None and time.monotonic() > until:
                 raise geo_update.Paused(name)
+            if int(turn.get("stops") or 0) >= GEO_STOPS:
+                raise geo_update.GeoUpdateError("%s: this server stopped the download %d times" % (name, GEO_STOPS))
             _geo_download(cfg, stage, source, name, until)
         except geo_update.Paused:
             turn["paused"] = True
@@ -330,6 +338,7 @@ def _geo_round(cfg: Config, sources: List[str], max_seconds: Optional[float]) ->
             text = "%s: %s" % (source, exc)
             turn["errors"] += [] if text in turn["errors"] else [text]
         turn["done"].append(name)
+        turn["stops"] = 0
         _write_json(state_path, doc)
     updated: List[str] = []
     for name in sorted(os.listdir(stage)):

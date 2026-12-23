@@ -43,13 +43,21 @@ final class Import
         return $found;
     }
 
-    /** Tells Tidesight about them. To call inside Stats::run(). */
+    /** Tells Tidesight about them, and about those that are not there: an import whose plugin was deleted says so. To call inside Stats::run(). */
     public static function offer(): void
     {
         Engine::modules(['tidesight.history']);
         $feeds = \Tidesight\history\_G::$FEEDS;
-        foreach (self::found() as $tool => $feed) {
-            $feeds->offsetSet($tool, $feed);
+        foreach (array_keys(self::TOOLS) as $tool) {
+            $feeds->offsetSet($tool, new self($tool));
+        }
+    }
+
+    private function there(): void
+    {
+        if (!isset(self::found()[$this->tool])) {
+            /* translators: %s: a plugin's name */
+            throw new \Tidesight\history\HistoryError(sprintf(__('The figures of %s are not in this website\'s database.', 'tidesight'), $this->label));
         }
     }
 
@@ -85,6 +93,7 @@ final class Import
     /** The first and last day with figures. */
     public function days(string $start, string $end): \TsPy\PyTuple
     {
+        $this->there();
         $end = min($end, gmdate('Y-m-d', time() + 2 * DAY_IN_SECONDS));
         $found = [];
         foreach ($this->spans() as list($table, $column, $kind)) {
@@ -117,6 +126,7 @@ final class Import
     /** Rows with the columns of Plausible's export (history.TABLES). */
     public function rows(string $table, string $from, string $to): \Generator
     {
+        $this->there();
         foreach ($this->tool === 'koko-analytics' ? $this->koko($table, $from, $to) : self::query($this->sql($table, $from, $to)) as $row) {
             if (isset($row['parameters'])) { // the address's own tags
                 parse_str(ltrim((string)$row['parameters'], '?'), $q);

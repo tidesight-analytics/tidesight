@@ -115,12 +115,14 @@ $is = function (string $what, $got, $want) use (&$bad): void {
     WP_CLI::warning("$what: " . wp_json_encode($got) . ', not ' . wp_json_encode($want));
 };
 $site = Store::get('site');
+$one = '';
 foreach ($fill as $tool => $visits) {
     if (!$there(['koko-analytics' => 'koko_analytics_paths', 'burst-statistics' => 'burst_sessions', 'independent-analytics' => 'independent_analytics_utm_sources', 'wp-statistics' => 'statistics_visitor'][$tool])) {
         WP_CLI::log("$tool: not installed");
         continue;
     }
     WP_CLI::log(Import::TOOLS[$tool]);
+    $one = $tool;
     $visits();
     foreach (Stats::ask('GET', 'history', ['site' => $site])['jobs'] as $old) {
         Stats::ask('DELETE', 'history', ['site' => $site, 'id' => $old['id']]);
@@ -156,5 +158,23 @@ foreach ($fill as $tool => $visits) {
     if ($tool === 'wp-statistics') {
         $is('days kept as sums only', Stats::ask('GET', 'overview', ['site' => $site, 'from' => '2026-02-10', 'to' => '2026-02-10'])['totals']['pageviews'], 9);
     }
+}
+
+if ($one !== '') {
+    WP_CLI::log('A plugin deleted during its import');
+    $table = $p . ['koko-analytics' => 'koko_analytics_site_stats', 'burst-statistics' => 'burst_statistics', 'independent-analytics' => 'independent_analytics_sessions', 'wp-statistics' => 'statistics_visitor'][$one];
+    $asked = Stats::ask('POST', 'history', ['site' => $site], ['source' => $one, 'from' => '2026-03-01', 'to' => '2026-04-30']);
+    $is('its import waits', array_column(Stats::ask('GET', 'history', ['site' => $site])['jobs'], 'state')[0] ?? Stats::$refused, 'queued');
+    $wpdb->query("RENAME TABLE $table TO {$table}_away");
+    Stats::soon();
+    $file = wp_tempnam('tidesight'); // a process of its own: this one has seen the tables
+    file_put_contents($file, '<?php use Tidesight\WP\Stats; use Tidesight\WP\Store; Stats::online(); Stats::online(); $a = Stats::ask("GET", "history", ["site" => Store::get("site")]);'
+        . ' echo wp_json_encode([$a["jobs"][0]["state"], $a["jobs"][0]["error"], array_column($a["feeds"], "source"), wp_next_scheduled("tidesight_online")]);');
+    $then = json_decode((string)WP_CLI::runcommand('eval-file ' . str_replace('\\', '/', $file), ['launch' => true, 'return' => true]), true);
+    unlink($file);
+    $wpdb->query("RENAME TABLE {$table}_away TO $table");
+    $is('it ends, and says why', array_slice((array)$then, 0, 2), ['failed', 'The figures of ' . Import::TOOLS[$one] . ' are not in this website\'s database.']);
+    $is('it is not offered', in_array($one, (array)($then[2] ?? [$one]), true), false);
+    $is('nothing goes on every minute', $then[3] ?? null, false);
 }
 $bad ? WP_CLI::error("$bad checks failed") : WP_CLI::success('Every figure arrived.');

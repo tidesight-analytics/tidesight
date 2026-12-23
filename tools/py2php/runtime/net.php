@@ -381,6 +381,8 @@ final class Response extends \TsPy\io\Base
     public $reason;
     public $headers;
     public $url;
+    /** All of it is in $h: enrich/geo_update.py need not stop in the middle. */
+    public $whole = true;
     private $h;
 
     public function __construct($handle, int $status, string $reason, array $headers, string $url)
