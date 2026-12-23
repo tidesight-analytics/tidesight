@@ -209,8 +209,8 @@
             <p>Shared hosting with Python (FastCGI or CGI) and cron is enough: everything lives in one folder, the website's, behind an <code>.htaccess</code>, and Tidesight checks from the outside that none of its files can be downloaded. A host with only PHP runs the PHP edition, which is the whole of Tidesight, made from the same code. PHP, Node and Cloudflare Workers can also collect for a Tidesight elsewhere: they speak the same protocol, checked by a shared conformance suite.</p>
           </div>
           <div>
-            <h3>Updates in one click</h3>
-            <p>Tidesight looks for new releases once a day. An admin clicks <b>Update</b>: Tidesight downloads it, checks it, puts it in place and keeps the previous version for a rollback. The tracking code on your sites never changes: it is served by Tidesight, so it follows.</p>
+            <h3>Set it and forget it</h3>
+            <p>New versions install themselves two days after they come out: Tidesight checks that your server's PHP or Python takes them, puts them in place, and goes back to the version before if the website stops answering. Never update your server, and Tidesight stays on the last version that suits it, and goes on. One switch leaves the choice to you.</p>
           </div>
         </div>
       </div>
@@ -231,10 +231,10 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.</
               <p>Or do it yourself. Each of these is the whole of Tidesight, for any number of websites:</p>
             </div>
             <ul class="ways">
-              <li><h4>WordPress</h4><p>Upload the plugin in wp-admin and activate it. No tag to paste, no account to create.</p><a href="https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip">tidesight-wordpress.zip</a> <a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/wordpress.md">Guide</a></li>
-              <li><h4>A host with PHP</h4><p>Unpack a zip in the folder of a subdomain and open its address. No database, no cron job.</p><a href="https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip">tidesight-php.zip</a> <a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/install-php.md">Guide</a></li>
-              <li><h4>A shared host with Python</h4><p>Over SSH: unpack the release and run <code>python3 app/install.py</code>. It sets up the rest and checks it.</p><a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/INSTALL.md#c-a-shared-host-with-python">Guide</a></li>
-              <li><h4>Your own server</h4><p>One container, or one Python program with nothing else to install, behind your HTTPS server.</p><a class="more" href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/deploy-server.md">Guide</a></li>
+              <li><h4>WordPress</h4><p>A plugin like any other: add it in wp-admin and activate it. No tag to paste, no account to create.</p><a href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/wordpress.md">Add it to WordPress</a></li>
+              <li><h4>A host with PHP</h4><p>Unpack a zip in the folder of a subdomain and open its address. No database, no cron job.</p><a href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/install-php.md">Install it with PHP</a></li>
+              <li><h4>A shared host with Python</h4><p>Two commands over SSH. The second one sets up everything and checks that it works.</p><a href="https://github.com/tidesight-analytics/tidesight/blob/main/INSTALL.md#c-a-shared-host-with-python">Install it with Python</a></li>
+              <li><h4>Your own server</h4><p>One container, or one Python program with nothing else to install, behind your HTTPS server.</p><a href="https://github.com/tidesight-analytics/tidesight/blob/main/docs/deploy-server.md">Run it on your server</a></li>
             </ul>
             <p class="small">Only a look first? <a href="demo/#/overview?site=demo">The live demo</a>, or <a href="https://github.com/tidesight-analytics/tidesight#1-try-it-on-your-computer">the same on your computer</a>.</p>
           </li>
@@ -308,7 +308,11 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.</
         </details>
         <details>
           <summary>How do updates work?</summary>
-          <p>Once a day, Tidesight looks for a new GitHub release. An admin sees it in the dashboard and clicks Update: it is installed within a minute or two, and Tidesight keeps the previous version for a rollback. Database migrations run by themselves, and the sites' tracking code never needs to change.</p>
+          <p>By themselves. Once a day, Tidesight looks for a new GitHub release, and installs it two days after it came out, or at once when an admin clicks Update. A version that needs a newer PHP or Python than your server has is not installed, and a new first number, such as 2.0 after 1.9, waits for an admin. The previous version is kept, and comes back if the website stops answering. A switch turns all this off. The tracking code of your sites never needs to change. In WordPress, updates are WordPress's own; a container is updated with its image.</p>
+        </details>
+        <details>
+          <summary>What if my host changes the PHP or Python version?</summary>
+          <p>Tidesight goes on. With a newer one there is nothing to do. With one that is too old for it, it goes on recording and reporting, and tells the admins at the top of every page which version to choose.</p>
         </details>
         <details>
           <summary>Does the live demo send anything anywhere?</summary>

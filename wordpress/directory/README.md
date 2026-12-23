@@ -38,4 +38,6 @@ svn copy trunk tags/X.Y.Z
 svn commit -m "X.Y.Z"
 ```
 
+**The first time, send people there.** The plugin's page is then `https://wordpress.org/plugins/tidesight/`, and it installs by its name (Plugins → Add New → search for Tidesight; `wp plugin install tidesight --activate`). Say so first, and keep the zip for those who want the copy from GitHub, in: the WordPress card of `site/index.html` (its link becomes the plugin's page), the table of `README.md`, `INSTALL.md` (the table and A), and "Install" in `docs/wordpress.md`.
+
 The readme's `Stable tag` is the version the build writes, so `tags/X.Y.Z` must exist. Look at `Tested up to` and the changelog in `wordpress/readme.txt` first.
