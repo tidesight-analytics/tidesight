@@ -1,6 +1,7 @@
 // Retention: visitors grouped by the week (or day) of their first visit, and how many came back.
-import { card, heatTable } from '../charts.js';
+import { card, el, heatTable } from '../charts.js';
 import * as fmt from '../fmt.js';
+import { cookieNote } from '../widgets.js';
 
 export async function render(root, ctx) {
   const period = ctx.params.get('period_unit') || 'week';
@@ -19,8 +20,9 @@ export async function render(root, ctx) {
     format: (v) => fmt.pct(v),
     max: 1,
   });
-  if (ctx.siteInfo && ctx.siteInfo.cookieless) c.body.appendChild(Object.assign(document.createElement('p'), { className: 'note',
-    textContent: 'This property keeps nothing in visitors’ browsers: only those who accept cookies are recognised when they come back.' }));
+  if (ctx.siteInfo && ctx.siteInfo.cookieless) c.body.appendChild(el('p', { class: 'note' }, cookieNote(ctx.site,
+    'Only visitors who accept cookies are recognised when they come back another day: nothing is kept in the others’ browsers.',
+    'Nobody is recognised when they come back another day: this website never keeps anything in its visitors’ browsers.', ctx.me && ctx.me.admin)));
   c.body.appendChild(Object.assign(document.createElement('p'), { className: 'note',
     textContent: 'Each row is the visitors first seen in that ' + unit.toLowerCase() + '; cells show the share who visited again in later ' + unit.toLowerCase() + 's.' }));
 }

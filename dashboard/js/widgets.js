@@ -116,6 +116,16 @@ export function statTile({ label, value, delta, spark, pressed, onClick, help, c
 
 // What a report says of the history imported from another tool (docs/history.md), or null.
 // Why there is no country: the program around the dashboard has not allowed the location databases.
+// A property that keeps nothing in the browsers: what that leaves out (`some`: except for visitors who accept cookies;
+// `none`: for everybody, where the host never asks them), and where it is changed.
+export function cookieNote(id, some, none, edit) {
+  const inside = HOST && id === HOST.site;
+  const where = inside ? HOST.settings && el('a', { href: HOST.settings, target: '_top', text: 'Tidesight’s settings in ' + HOST.name })
+    : edit && el('a', { href: hrefFor('property', { site: id, tab: 'privacy' }), text: 'Settings, Privacy' });
+  return el('span', {}, inside && !HOST.consent ? none : some, ...(where ? [' Cookies are set in ', where, '.'] : []));
+}
+export const recordedNote = (id, edit) => cookieNote(id, 'Only visitors who accept cookies are recorded: nothing is kept in the others’ browsers.',
+  'Nobody is recorded: this website never keeps anything in its visitors’ browsers.', edit);
 export function placesNote() {
   if (!HOST || !HOST.placeless) return null;
   return el('div', { class: 'notice' }, icon('info'), el('span', {}, ...(HOST.settings ? ['Countries and cities need the location databases, which are not downloaded yet: ',

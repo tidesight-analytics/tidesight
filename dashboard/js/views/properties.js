@@ -60,11 +60,12 @@ function propertyCard(ctx, p, admin) {
   const c = el('article', { class: 'prop-card' });
   const status = el('span', { class: 'status-pill ' + st.cls }, el('i'), el('span', { text: st.text }));
   hint(status, st.hint);
+  const sets = admin || !HOST; // as in the menu (main.js, offered)
   const more = el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'More actions' }, icon('dots'));
   more.addEventListener('click', () => menu(more, [
     { label: 'Open reports', icon: 'chart', onClick: () => go('overview', { site: p.id, filters: null, goal: null }) },
-    { label: 'Settings', icon: 'gear', onClick: () => go('property', { site: p.id }) },
-    { label: 'Tracking code', icon: 'copy', onClick: () => go('property', { site: p.id, tab: 'tracking' }) },
+    sets && { label: 'Settings', icon: 'gear', onClick: () => go('property', { site: p.id }) },
+    sets && { label: 'Tracking code', icon: 'copy', onClick: () => go('property', { site: p.id, tab: 'tracking' }) },
     p.managed && admin ? 'sep' : null,
     p.managed && admin ? { label: 'Delete…', icon: 'trash', danger: true, onClick: () => confirmDelete(ctx, p) } : null,
   ], { align: 'end' }));
@@ -85,7 +86,7 @@ function propertyCard(ctx, p, admin) {
       el('span', {}, el('b', { text: fmt.compact(p.hits_today) }), ' hits today (UTC)')),
     el('div', { class: 'prop-actions' },
       el('a', { class: 'btn small', href: hrefFor('overview', { site: p.id, filters: null, goal: null }) }, icon('chart'), el('span', { text: 'Reports' })),
-      el('a', { class: 'btn small ghost', href: hrefFor('property', { site: p.id }) }, icon('gear'), el('span', { text: 'Settings' }))));
+      sets ? el('a', { class: 'btn small ghost', href: hrefFor('property', { site: p.id }) }, icon('gear'), el('span', { text: 'Settings' })) : null));
   return c;
 }
 

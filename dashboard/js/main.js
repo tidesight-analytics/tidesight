@@ -491,7 +491,7 @@ function showLogin(message = '') {
 function showSignedOut(message) {
   if (!HOST) { showLogin(message); return; }
   if (shell() === 'signed-out') return;
-  const again = el('button', { type: 'button', class: 'btn primary wide', text: 'Reload' });
+  const again = el('button', { type: 'button', class: 'btn primary wide', text: 'Sign in' });
   again.addEventListener('click', () => HOST.reload());
   showCard('signed-out', 'Signed out', HOST.signedOut, again);
   HOST.signedIn().then(() => location.reload());

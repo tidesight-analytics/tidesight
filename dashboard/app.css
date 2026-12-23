@@ -488,7 +488,7 @@ input.switch:disabled { opacity: 0.5; cursor: default; }
 .error-box svg { width: 20px; height: 20px; color: var(--critical); }
 .error-box > div { flex: 1; }
 .notice { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 10px; background: var(--wash); color: var(--ink); font-size: 13px; }
-.notice svg { width: 17px; height: 17px; color: var(--s1); }
+.notice svg, .chart .notice svg { flex: none; width: 17px; height: 17px; color: var(--s1); }
 .notice > span { flex: 1; }
 .notice.warn { background: var(--warn-wash); }
 .notice.warn svg { color: var(--s4); }

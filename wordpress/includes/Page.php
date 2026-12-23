@@ -71,7 +71,7 @@ final class Page
     private static function around(): string
     {
         return 'window.tidesightAccess=' . wp_json_encode(self::access() + [
-            'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'try' => add_query_arg(Tag::ONCE, 1, home_url('/')), 'settings' => current_user_can('tidesight_manage') ? admin_url('admin.php?page=tidesight-settings') : '', 'placeless' => !Store::get('geo'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'), 'policy' => Stats::ready() ? Stats::policy() : '',
+            'api' => Setup::api(), 'script' => Setup::script(), 'home' => home_url('/'), 'try' => add_query_arg(Tag::ONCE, 1, home_url('/')), 'settings' => current_user_can('tidesight_manage') ? admin_url('admin.php?page=tidesight-settings') : '', 'consent' => Store::get('cookies') === 'consent', 'placeless' => !Store::get('geo'), 'name' => Store::get('name'), 'manage' => current_user_can('tidesight_manage'), 'policy' => Stats::ready() ? Stats::policy() : '',
             'text' => [
                 'waiting' => Tag::skipped() ? __('Waiting for the first visit. Open your website with this button, and your visit counts, this once. After that, yours do not count while you are signed in.', 'tidesight')
                     : __('Waiting for the first visit: open your website, or let the next visitor do it.', 'tidesight'),
@@ -286,8 +286,9 @@ final class Page
             return !is_email($a);
         });
         if ($wrong) {
+            set_transient('tidesight_typed_' . get_current_user_id(), implode(', ', $to), MINUTE_IN_SECONDS);
             /* translators: %s: what was typed */
-            add_settings_error('tidesight', 'report_to', sprintf(__('The report\'s addresses stay as they were, because this is not an email address: %s. Everything else is saved.', 'tidesight'), implode(' ', $wrong)));
+            add_settings_error('tidesight', 'report_to', sprintf(__('This is not an email address: %s. Correct it below and save again: until then, the report goes where it went. Everything else is saved.', 'tidesight'), implode(' ', $wrong)));
         } else {
             $new['report_to'] = implode(', ', $to);
         }
@@ -372,8 +373,10 @@ final class Page
         });
         $row(__('Report by email', 'tidesight'), function () use ($radio, $s, $name) {
             $radio('report', ['never' => [__('Never', 'tidesight')], 'weekly' => [__('Every Monday', 'tidesight')], 'monthly' => [__('On the first of the month', 'tidesight')]]);
+            $typed = get_transient('tidesight_typed_' . get_current_user_id()); // a wrong address stays, to be corrected
+            delete_transient('tidesight_typed_' . get_current_user_id());
             printf('<p><label>%s <input type="text" class="regular-text" name="%s[report_to]" value="%s" placeholder="%s"></label></p>', esc_html__('To:', 'tidesight'), esc_attr($name),
-                esc_attr($s['report_to']), esc_attr((string)get_option('admin_email')));
+                esc_attr($typed !== false ? $typed : $s['report_to']), esc_attr((string)get_option('admin_email')));
             echo '<p class="description">', esc_html__('It also tells you when visits stop arriving.', 'tidesight'), '</p>';
             echo '<p><button type="button" class="button" id="tidesight-send">', esc_html__('Send one to me now', 'tidesight'), '</button> <span id="tidesight-sent" role="status"></span></p>';
             wp_print_inline_script_tag('document.getElementById("tidesight-send").addEventListener("click", async (e) => { const b = e.target, out = document.getElementById("tidesight-sent"); b.disabled = true; out.textContent = ""; '

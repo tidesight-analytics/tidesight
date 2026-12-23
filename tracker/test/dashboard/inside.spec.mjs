@@ -24,6 +24,29 @@ test('without the location databases, the map says why, to each what they can do
   await page.reload();
   await expect(page.locator('#view .notice')).toContainText('Administrators can change that in WordPress');
   await expect(page.locator('#view .notice a')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open(page, '#/overview?site=demo'); // the same words over the small map there
+  expect((await page.locator('#view .notice svg').boundingBox()).width).toBe(17);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('without cookies, pages say whom they miss: all, or all but those who accept', async ({ page }) => {
+  await page.goto('about:blank');
+  await open(page, '#/overview?site=demo');
+  const before = (await api(page, 'GET', 'property?site=demo'))[1].privacy.cookieless;
+  expect((await api(page, 'PUT', 'property?site=demo', { privacy: { cookieless: true } }))[0]).toBe(200);
+  try {
+    await page.reload();
+    await open(page, '#/retention?site=demo');
+    await expect(page.locator('#view')).toContainText('Only visitors who accept cookies are recognised');
+    await expect(page.getByRole('link', { name: 'Settings, Privacy' })).toBeVisible();
+    await inside(page, { consent: false });
+    await page.reload();
+    await expect(page.locator('#view')).toContainText('Nobody is recognised when they come back another day');
+    await expect(page.locator('#view a[href="/own-settings"]')).toBeVisible();
+  } finally {
+    await api(page, 'PUT', 'property?site=demo', { privacy: { cookieless: !!before } });
+  }
 });
 
 test('an import with nothing to offer names what it can read', async ({ page }) => {
@@ -41,6 +64,9 @@ test('those who may only look get no settings there, but keep them in a dashboar
   await page.reload();
   await expect(page.locator('#view > .grid')).toBeVisible();
   await expect(settings).toHaveCount(0);
+  await open(page, '#/properties', AUTH);
+  await expect(page.locator('.prop-card').first()).toBeVisible();
+  await expect(page.locator('.prop-actions a', { hasText: 'Settings' })).toHaveCount(0);
 });
 
 test('recordings and returns say when nothing is kept in the browsers', async ({ page }) => {
@@ -54,7 +80,7 @@ test('recordings and returns say when nothing is kept in the browsers', async ({
   await expect(page.locator('#view')).toContainText('Session replay is off. It is switched on in Settings, Data collection.');
   await property((p) => ({ ...p, features: { ...p.features, replay: true }, privacy: { ...p.privacy, cookieless: true } }));
   await page.reload();
-  await expect(page.locator('#view')).toContainText('only those who accept cookies are recorded');
+  await expect(page.locator('#view')).toContainText('Only visitors who accept cookies are recorded');
   await page.getByRole('link', { name: 'Settings, Privacy' }).click();
   await expect(page.getByRole('tab', { name: 'Privacy', selected: true })).toBeVisible();
 });

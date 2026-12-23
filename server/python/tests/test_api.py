@@ -168,7 +168,10 @@ def test_web_app_auth_and_share(world, tmp_path):  # noqa: F811
     assert call(app, "GET", "/dashboard/api/sites").code == 401
     assert call(app, "GET", "/dashboard/api/sites", headers={"Authorization": _basic("admin", "bad")}).code == 401
     ok = call(app, "GET", "/dashboard/api/sites", headers={"Authorization": _basic("admin", "pw")})
-    assert ok.code == 200 and ok.json()["sites"][0]["id"] == "example"
+    assert ok.code == 200 and ok.json()["sites"][0]["id"] == "example" and ok.json()["sites"][0]["cookieless"] is False
+    world.site("example").privacy["cookieless"] = True
+    ok = call(app, "GET", "/dashboard/api/sites", headers={"Authorization": _basic("admin", "pw")})
+    assert ok.json()["sites"][0]["cookieless"] is True
     page = call(app, "GET", "/dashboard/", headers={"Authorization": _basic("admin", "pw")})
     assert page.code == 200 and b"<title>Tidesight</title>" in page.body and "content-security-policy" in page.headers
     assert call(app, "GET", "/dashboard/js/main.js", headers={"Authorization": _basic("admin", "pw")}).code == 200

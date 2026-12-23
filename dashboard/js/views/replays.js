@@ -3,7 +3,7 @@ import { card, el, table } from '../charts.js';
 import * as fmt from '../fmt.js';
 import { loadPlayer, sanitizeEvents } from '../player.js';
 import { hrefFor } from '../state.js';
-import { labelFor } from '../widgets.js';
+import { labelFor, recordedNote } from '../widgets.js';
 
 export const attachFirst = true;
 
@@ -34,7 +34,7 @@ async function whyNone(body, ctx) {
   if (!p) return;
   const to = (tab, text) => (p.can_edit ? el('a', { href: hrefFor('property', { tab }), text }) : text);
   if (!p.features.replay) body.append(el('p', { class: 'note' }, 'Session replay is off. It is switched on in ', to('collection', 'Settings, Data collection'), '.'));
-  else if (p.privacy.cookieless) body.append(el('p', { class: 'note' }, 'This property keeps nothing in visitors’ browsers, so only those who accept cookies are recorded. See ', to('privacy', 'Settings, Privacy'), '.'));
+  else if (p.privacy.cookieless) body.append(el('p', { class: 'note' }, recordedNote(p.id, p.can_edit)));
 }
 
 async function renderPlayer(root, ctx, key) {

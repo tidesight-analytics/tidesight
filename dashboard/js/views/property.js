@@ -8,6 +8,7 @@ import * as fmt from '../fmt.js';
 import { redrawHead, refreshSites } from '../main.js';
 import { go, hrefFor, route } from '../state.js';
 import { confirm, copyText, field, poll, segmented, tagInput, toast, toggle } from '../ui.js';
+import { recordedNote } from '../widgets.js';
 import { historyImports } from './property-history.js';
 import { searchEngines } from './property-search.js';
 import { address, refusals, statusOf, validDomain, zoneSelect } from './properties.js';
@@ -276,8 +277,7 @@ function collection(root, ctx, p, { disabled, form }) {
         row.appendChild(rateBox);
       }
       c.body.appendChild(row);
-      if (key === 'replay' && p.privacy.cookieless) c.body.appendChild(el('div', { class: 'notice' }, icon('info'), el('span', {}, 'Only visitors who accept cookies are recorded: this property keeps nothing in the others’ browsers (',
-        el('a', { href: hrefFor('property', { site: p.id, tab: 'privacy' }), text: 'Privacy' }), ').')));
+      if (key === 'replay' && p.privacy.cookieless) c.body.appendChild(el('div', { class: 'notice' }, icon('info'), recordedNote(p.id, true)));
     }
     root.appendChild(c.root);
   }
@@ -304,7 +304,7 @@ function privacy(root, ctx, p, { disabled, form }) {
     sw('honour_dnt', 'Honour Do Not Track', 'Browsers sending DNT: 1 are not recorded.'),
     sw('honour_gpc', 'Honour Global Privacy Control', 'Browsers sending Sec-GPC: 1 are not recorded.'),
     HOST && HOST.settings && p.id === HOST.site ? el('div', { class: 'feature-row' }, el('div', { class: 'feature-text' }, el('b', { text: 'Cookies' }), el('span', { class: 'note' },
-      (p.privacy.cookieless ? 'Nothing is kept in visitors’ browsers without their consent. ' : 'A random identifier is kept in visitors’ browsers. '),
+      (p.privacy.cookieless ? (HOST.consent ? 'Nothing is kept in visitors’ browsers without their consent. ' : 'Nothing is ever kept in visitors’ browsers. ') : 'A random identifier is kept in visitors’ browsers. '),
       el('a', { href: HOST.settings, target: '_top', text: 'Change it in Tidesight’s settings in ' + HOST.name }), '.')))
       : sw('cookieless', 'No cookies', 'Nothing is kept in visitors’ browsers, and nothing identifies them there: visits are told apart by a hash that changes every day. No returning visitors, no session replays; someone who comes back the next day counts as new. tidesight(\'consent\', true) lifts it for a visitor who agrees.'),
     sw('drop_fingerprint', 'No device fingerprinting', 'Turns off every fingerprint feature.'),

@@ -99,7 +99,9 @@ const checks = {
     await to.fill('someone@example.com, not an address');
     await page.click('#submit');
     await expect(page.locator('.notice-error, .error').first()).toContainText('not an address', slow);
-    expect(await to.inputValue()).toBe(before);
+    expect(await to.inputValue()).toContain('someone@example.com, not'); // to be corrected
+    await page.reload();
+    expect(await to.inputValue()).toBe(before); // what is saved
     await page.click('#tidesight-send');
     await expect(page.locator('#tidesight-sent')).toContainText(/Sent to|could not send/, slow);
   },

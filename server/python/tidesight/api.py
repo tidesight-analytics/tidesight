@@ -229,7 +229,7 @@ class Api:
                   "public_metrics": s.settings["public_metrics"] if s.settings["public"] else [],
                   "origins": [o for o in s.origins if "*" not in o], "goals": s.settings.get("goals") or [],
                   "search": {"google": bool(s.settings["search_console"]), "bing": bool(s.settings["bing_site"])},
-                  "cookieless": bool(s.settings.get("privacy", {}).get("cookieless"))}
+                  "cookieless": bool(s.privacy.get("cookieless"))}
                  for s in sorted(self.cfg.sites.values(), key=lambda x: x.display_name.lower())]
         first: Dict[str, str] = {}
         conn = self._conn("derived.db")

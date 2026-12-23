@@ -10,7 +10,7 @@ const shareToken = new URLSearchParams(location.search).get('t');
 // - tidesightHost {name, site, url(endpoint, query), fetch, tracking, settings, placeless, tools, work, signedOut, signedIn, reload}:
 //   a program that shows the dashboard in a page of its own, where people are already signed in (the WordPress plugin).
 //   `tracking`, true: it puts the tag on the pages of `site` itself. `settings`: the address of its own settings, for those
-//   who may change them (cookies are among them). `placeless`: it keeps the location databases from being downloaded.
+//   who may change them; cookies are among them, and `consent` says whether visitors who accept them get one. `placeless`: it keeps the location databases from being downloaded.
 //   `tools`: those whose figures it can find. The others: work() does some of an import; what to say once its session has
 //   ended, a promise that comes when there is one again, and how to load its page again.
 // Read once, at load, and only as plain objects with a fetch function (never an element that page content might name so).
