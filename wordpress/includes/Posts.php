@@ -79,9 +79,13 @@ final class Posts
     public static function sort(\WP_Query $q): void
     {
         if (is_admin() && $q->is_main_query() && $q->get('orderby') === 'tidesight') {
-            // Posts nobody saw have no number: they come as zero, not left out.
-            $q->set('meta_query', ['relation' => 'OR', 'tidesight' => ['key' => self::META, 'compare' => 'EXISTS', 'type' => 'NUMERIC'], ['key' => self::META, 'compare' => 'NOT EXISTS']]);
-            $q->set('orderby', ['tidesight' => $q->get('order') ?: 'DESC', 'date' => 'DESC']);
+            // Posts nobody saw have no number: they come as zero. (WP_Query's own "or it does not exist" would take another
+            // number of theirs instead, such as the time in _edit_lock.)
+            add_filter('posts_orderby', function ($by, $of) use ($q) {
+                global $wpdb;
+                return $of !== $q ? $by : $wpdb->prepare("COALESCE((SELECT MAX(m.meta_value + 0) FROM {$wpdb->postmeta} m WHERE m.post_id = {$wpdb->posts}.ID AND m.meta_key = %s), 0)", self::META)
+                    . (strtoupper((string)$q->get('order')) === 'ASC' ? ' ASC' : ' DESC') . ", {$wpdb->posts}.post_date DESC";
+            }, 10, 2);
         }
     }
 

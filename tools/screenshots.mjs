@@ -7,7 +7,7 @@
 // served by server/python/devserver.py: without sign-in for the reports, and a second, empty installation for the
 // first-account form. Set PYTHON to the interpreter to use (default: python3, or python on Windows).
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -42,7 +42,7 @@ mkdirSync(join(fresh, 'data'));
 writeFileSync(join(fresh, 'tidesight.toml'), '[server]\ndata_dir = "' + join(fresh, 'data').replace(/\\/g, '/') + '"\n');
 const procs = [server(join(DATA, 'tidesight.toml'), OPEN, ['--no-auth']), server(join(fresh, 'tidesight.toml'), FRESH)];
 const stop = () => procs.forEach((p) => { try { p.kill(); } catch (e) { /* gone */ } });
-process.on('exit', stop);
+process.on('exit', () => { stop(); rmSync(fresh, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); });
 
 try {
   await Promise.all([up(OPEN), up(FRESH)]);
@@ -172,7 +172,7 @@ try {
       <span class="pill">Live demo · MIT · WordPress, PHP or Python</span>
     </div>
     <div class="shot"><img src="${file(join(OUT, 'overview.png'))}"></div>`;
-    const tmp = join(mkdtempSync(join(tmpdir(), 'tidesight-og-')), 'og.html');
+    const tmp = join(fresh, 'og.html');
     writeFileSync(tmp, html);
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.goto(file(tmp));

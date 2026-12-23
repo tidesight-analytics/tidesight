@@ -7,7 +7,7 @@
 // --site: made for tests, with statistics in it; signs in as admin / admin-test (--user, --password). --page /a-post/: the
 // page to show under the toolbar, instead of the home page. Needs the tracker's Playwright (cd tracker && npm install &&
 // npx playwright install chromium).
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -21,12 +21,13 @@ const SITE = arg('--site', '');
 const browser = await chromium.launch();
 const picture = async (name, html, width, height, scale) => {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
-  const file = join(mkdtempSync(join(tmpdir(), 'tidesight-directory-')), 'page.html');
+  const folder = mkdtempSync(join(tmpdir(), 'tidesight-directory-')), file = join(folder, 'page.html');
   writeFileSync(file, '<!doctype html><meta charset="utf-8">' + html);
   await page.goto(pathToFileURL(file).href);
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(HERE, name), omitBackground: true });
   await page.close();
+  rmSync(folder, { recursive: true });
   console.log('  ' + name);
 };
 

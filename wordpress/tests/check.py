@@ -296,10 +296,17 @@ class Check:
             self.php(f"update_option('blogname', {json.dumps(before[0])}); \\Tidesight\\WP\\Stats::ask('PUT', 'property', ['site' => \\Tidesight\\WP\\Store::get('site')], ['name' => {json.dumps(before[0])}]); return 1;")
 
     def check_posts(self) -> None:
-        self.php("delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); return 1;")
-        page = self.admin.page("/wp-admin/edit.php?orderby=tidesight&order=desc")
-        cell = re.search(r'''class=["']tidesight column-tidesight["'][^>]*>(.*?)</td>''', page)
-        assert cell and re.search(r">[2-9]\d*</a>", cell.group(1)), cell and cell.group(1)
+        # One that nobody saw, and that somebody edits: WordPress keeps the time with it, a large number.
+        unseen = self.php("delete_transient('tidesight_synced'); \\Tidesight\\WP\\Posts::sync(5); $id = wp_insert_post(['post_type' => 'post', 'post_status' => 'publish', "
+                          "'post_name' => 'unseen', 'post_title' => 'Unseen']); update_post_meta($id, '_edit_lock', time() . ':1'); return $id;")
+        try:
+            for order in ("desc", "asc"):
+                page = self.admin.page("/wp-admin/edit.php?orderby=tidesight&order=" + order)
+                cells = re.findall(r'''class=["']tidesight column-tidesight["'][^>]*><a[^>]*>([\d,.]+)</a></td>''', page)
+                views = [int(re.sub(r"\D", "", x)) for x in cells]
+                assert len(views) > 1 and max(views) > 1 and views == sorted(views, reverse=order == "desc"), (order, cells)
+        finally:
+            self.php(f"wp_delete_post({unseen}, true); return 1;")
         # Visited before it was there, then published at its time.
         assert self.beacon("/later/")[0] in (200, 204)
         self.work()
