@@ -4,7 +4,8 @@
  *
  * The tracker's requests (/collect, /chunk, /p.gif, /config.js) go to the PHP connector (server/php), which is quick
  * and loads nothing else; the dashboard, share pages and API go to the web app translated from Python (Engine.php).
- * There is nothing to set up: the first request makes the data folder with tidesight.toml in it, and the jobs run by
+ * There is nothing to set up: the first request makes the data folder with tidesight.toml in it, if PHP is recent enough for a
+ * new installation (collector/requires.php: one that is there already goes on with an older PHP), and the jobs run by
  * themselves, right after a visitor's or the dashboard's request was answered. A cron job is optional.
  *
  * The data folder is data-<16 random digits>, in the website's folder: where the web server ignores .htaccess (nginx),
@@ -110,6 +111,10 @@ final class Front
                 . '. Hosts let you choose the PHP version and its extensions in their control panel.');
             return;
         }
+        if (!is_file($this->config) && \Tidesight\php_refused() !== '') {
+            $this->stop('Tidesight cannot be installed here yet', \Tidesight\php_refused());
+            return;
+        }
         if ($path === '/jobs') {
             Engine::worker($this->data, 'jobs', JOBS_EVERY, [$this, 'work']);
             return;
@@ -127,7 +132,7 @@ final class Front
         } catch (\Throwable $e) {
             error_log('Tidesight: ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . $e->getFile() . ':' . $e->getLine());
             if (!headers_sent()) {
-                $this->stop('Tidesight could not answer', $e instanceof SetupError ? $e->getMessage() : 'The reason is in the PHP error log.');
+                $this->stop('Tidesight could not answer', $e instanceof SetupError ? $e->getMessage() : trim('The reason is in the PHP error log. ' . \Tidesight\php_suspect()));
             }
             return;
         }

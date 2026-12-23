@@ -403,15 +403,23 @@ class Check:
         assert self.option()["door"] == "file"
 
     def check_old_php(self) -> None:
-        """This PHP, taken for one that is too old: the website and wp-admin work, the reason is said there, nothing else runs."""
+        """This PHP, taken for one that is older than Tidesight asks for: everything goes on, and wp-admin says what to do. For
+        one that cannot read the plugin's files: the website and wp-admin work, the reason is said there, nothing else runs."""
         at = os.path.join(self.a.path, "wp-content", "plugins", "tidesight", "collector", "requires.php")
         with open(at, encoding="utf-8") as fh:
             text = fh.read()
-        old = re.sub(r"PHP_MIN = '[^']+'", "PHP_MIN = '98.0'", text)
+        old = re.sub(r"PHP_(MIN|RUNS) = '[^']+'", r"PHP_\1 = '98.0'", text)
+        aged = re.sub(r"PHP_MIN = '[^']+'", "PHP_MIN = '98.0'", text)
         door = "/%s.php?r=health" % self.option()["name"]
         assert old != text and Browser(self.url).ask(door)[0] == 200
-        why = "Tidesight needs PHP 98.0 or later"
+        why, advice = "Tidesight needs PHP 98.0 or later", "choose PHP 98.0 or later"
         try:
+            with open(at, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(aged)
+            time.sleep(3)
+            admin = self.admin.ask("/wp-admin/")[2]
+            assert advice in admin and why not in admin and "notice-warning" in admin
+            assert "tidesight" in Browser(self.url).ask("/")[2].lower() and Browser(self.url).ask(door)[0] == 200
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(old)
             time.sleep(3)  # PHP looks at a file again after two seconds
@@ -424,7 +432,8 @@ class Check:
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             time.sleep(3)
-        assert why not in self.admin.ask("/wp-admin/")[2] and Browser(self.url).ask(door)[0] == 200
+        page = self.admin.ask("/wp-admin/")[2]
+        assert why not in page and advice not in page and Browser(self.url).ask(door)[0] == 200
         if os.path.exists(os.path.join(os.path.dirname(at), "..", "includes", "Updates.php")):  # a new version that needs a newer PHP waits
             got = self.php("""require_once ABSPATH . 'wp-admin/includes/file.php'; $d = get_temp_dir() . 'tidesight-new/'; wp_mkdir_p($d);
                 file_put_contents($d . 'tidesight.php', str_replace('Requires PHP: ', 'Requires PHP: 9', file_get_contents(TIDESIGHT_FILE)));
@@ -458,8 +467,12 @@ class Check:
         up = os.path.join(self.a.path, "wp-content", "uploads")
         prepare = "\\Tidesight\\WP\\Store::forget(); return \\Tidesight\\WP\\Setup::prepare(true);"
         os.remove(os.path.join(self.a.path, o["name"] + ".php"))  # someone tidied the website's folder: the next page puts it back
-        Browser(self.url).page("/")
-        assert os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")) and self.option()["name"] == o["name"]
+        for _ in range(10):  # a page doesn't wait for another request that is preparing the website at that moment
+            Browser(self.url).page("/")
+            if os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")):
+                break
+            time.sleep(1)
+        assert os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")) and self.option()["name"] == o["name"], self.option()
         assert self.php("delete_option('tidesight'); " + prepare) is True
         again = self.option()
         assert [again[k] for k in ("dir", "site", "name")] == [o[k] for k in ("dir", "site", "name")], again

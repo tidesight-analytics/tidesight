@@ -65,7 +65,7 @@ chmod 700 app   # the code is for the app, not for the web server
 
 `app/` holds the latest release; the next ones are installed from the dashboard (step 9). A `git clone https://github.com/tidesight-analytics/tidesight.git app` works too, and is then updated with `git pull`.
 
-The test ends with `OVERALL` and a `RECOMMENDATION` line such as `storage_mode = "sqlite", journal_mode = "wal"`. Use that in the configuration. If it says `spool`, set `storage_mode = "spool"` (cron then loads the spool into SQLite). If `python3` is older than 3.9, install a newer Python with pyenv and use it below (step 5).
+The test ends with `OVERALL` and a `RECOMMENDATION` line such as `storage_mode = "sqlite", journal_mode = "wal"`. Use that in the configuration. If it says `spool`, set `storage_mode = "spool"` (cron then loads the spool into SQLite). If `python3` is older than 3.11, install a newer Python with pyenv and use it below (step 5).
 
 ## 3. Configure
 
@@ -224,6 +224,8 @@ python3 -m tidesight.jobs update --check        # what is available
 python3 -m tidesight.jobs update --install      # install the latest release now
 python3 -m tidesight.jobs update --rollback     # back to the previous code (app.previous)
 ```
+
+**When the server's Python changes**, Tidesight goes on. A newer Python needs nothing. With one older than 3.11, it goes on recording and reporting (the tests run on 3.9 too), tells the admins so at the top of every page, and installs no version that needs a newer one. Give it a newer Python again when you can (the first line of `tidesight.fcgi`, and the cron lines); if something does not work until then, restore a backup from before the change.
 
 A `git clone` is updated with `cd ~/stats.example.com/app && git pull` instead (the dashboard then only tells you a release exists). `touch ~/stats.example.com/tidesight.fcgi` restarts the processes on demand.
 

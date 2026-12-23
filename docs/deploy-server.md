@@ -35,7 +35,7 @@ Everything Tidesight keeps is in the volume `/data`: the databases, `tidesight.t
 
 ## Without Docker
 
-Python 3.9 or later, nothing else:
+Python 3.11 or later, nothing else:
 
 ```sh
 curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz

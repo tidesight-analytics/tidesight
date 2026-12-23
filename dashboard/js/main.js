@@ -631,6 +631,7 @@ export async function refreshSites() {
   state.repository = res.repository || '';
   state.places = res.places !== false;
   state.freshness = res.freshness || null;
+  state.warning = res.warning || null;
 }
 
 // The property's name in the picker and the head, again: the list changed while another page is shown, which stays as it is.
@@ -649,7 +650,14 @@ function showDemoBanner() {
     get));
 }
 
-// Admins see when a newer release exists (looked for once a day by jobs.py cron): a link to the Status page.
+// The server runs Tidesight with a PHP or a Python older than it is made for: said above every page, to the admins.
+function showWarning() {
+  if (!state.warning) return;
+  document.querySelector('.main').prepend(el('div', { class: 'notice warn runtime-warning', role: 'alert' }, icon('alert'), el('span', { text: state.warning })));
+}
+
+// Admins see when a newer release exists (looked for once a day by jobs.py cron) that does not install itself: a link to the
+// Status page.
 function showUpdate() {
   if (PUBLIC || !(state.me && state.me.admin && state.me.auth !== 'none')) return;
   api('update').then((up) => {
@@ -703,6 +711,7 @@ async function boot() {
     document.getElementById('version').textContent = state.version ? 'v' + state.version : '';
     document.querySelector('.rail .brand').hidden = !credited();
     if (state.me && state.me.demo) showDemoBanner();
+    showWarning();
     showUpdate();
   } catch (err) {
     if (err.status === 401 && !PUBLIC) showSignedOut(); else showUnreachable(err);

@@ -10,7 +10,7 @@ from typing import Optional
 log = logging.getLogger("tidesight.enrich")
 
 try:
-    from zoneinfo import ZoneInfo  # Python 3.9+
+    from zoneinfo import ZoneInfo
 except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 

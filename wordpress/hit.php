@@ -12,7 +12,7 @@ use Tidesight\App\Engine;
 defined('TIDESIGHT_DOOR') || defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/collector/requires.php';
-\Tidesight\require_php();
+\Tidesight\require_php(true);
 
 function hit(string $data, string $what, string $query, string $self): void
 {

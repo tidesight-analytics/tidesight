@@ -1,5 +1,6 @@
-# On Linux, for every push and pull request: the Python tests (POSIX permissions, the oldest and newest supported
-# Pythons), the same tests translated to PHP, the WordPress plugin in a real WordPress, and the container. The browser
+# On Linux, for every push and pull request: the Python tests (POSIX permissions; the oldest Python an installation goes on
+# with, the oldest a new one takes, the newest: runtime.py), the same tests translated to PHP (the same three: server/php/
+# requires.php), the WordPress plugin in a real WordPress, and the container. The browser
 # tests and the other connectors' conformance run locally (AGENTS.md).
 name: Tests
 
@@ -14,11 +15,11 @@ permissions:
 
 jobs:
   python:
-    runs-on: ubuntu-24.04  # ubuntu-latest (26.04) has no Python 3.9 build
+    runs-on: ubuntu-24.04  # ubuntu-latest (26.04) has no Python 3.9
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.13"]
+        python: ["3.9", "3.11", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -35,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["8.2", "8.6"] # the oldest that server/php/requires.php takes, and the newest
+        php: ["7.4", "8.2", "8.6"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -49,6 +50,7 @@ jobs:
       - name: The Python tests, in PHP
         run: python tools/py2php/tests/run.py --php "$(command -v php)" --jobs 4
       - name: The PHP edition, from its zip to an update
+        if: matrix.php != '7.4' # nobody can install it there
         run: |
           python tools/build_php.py
           python server/php-app/tests/check.py --php "$(command -v php)"

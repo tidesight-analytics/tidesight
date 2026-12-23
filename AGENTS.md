@@ -41,7 +41,7 @@ install.py                        # sets up a shared host with Python: configura
 serve.py, Dockerfile              # Tidesight as one program or one container, with its own HTTP server and jobs
 config/tidesight.example.toml     # annotated example configuration
 docs/                             # see the table above
-tools/sqlite_host_test.py         # Phase 0 hosting test (single file, stdlib only, Python 3.6+)
+tools/sqlite_host_test.py         # Phase 0 hosting test (single file, stdlib only, any Python 3)
 tools/demo.py                     # demo data: three made-up properties through the real collector and jobs
 tools/screenshots.mjs             # docs/images from the demo data (Playwright)
 tools/build_site.py               # the website and its in-browser live demo (Pyodide) → _site/
@@ -90,7 +90,7 @@ dashboard/
 
 ## Setup and commands
 
-Python 3.9+ (on this Windows machine: `py -3.10`); Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 8.2 or later for what is in PHP (`server/php/requires.php` refuses an older one).
+Python 3.11+; Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 8.2 or later for what is in PHP (`server/php/requires.php`; an installation goes on with 7.4 or later, which the tests check).
 
 | Task | Command (from the repo root unless noted) |
 |---|---|
@@ -129,7 +129,7 @@ These are non-negotiable. The reasoning is in `docs/design.md`.
 ## Conventions
 
 **Python**
-- Compatible with Python 3.9 (Dreamhost may lag): no `match`, no `X | Y` type unions at runtime, no `tomllib` without the bundled fallback.
+- A new installation needs Python 3.11 or later (`MIN` in `runtime.py`), and one that is there goes on with 3.9 (`RUNS`, which the tests check): no `match`, no `X | Y` type unions at runtime, no `tomllib` without the bundled fallback.
 - Type hints, small functions, module docstrings. `pytest` for tests.
 
 - **It is also translated to PHP.** Run `python tools/build_php.py` after a change in `server/python/tidesight`: it names the file and line of anything it does not know. Annotate parameters and results (the translation is faster and safer with types), and keep long work in slices that stop at `max_seconds` and go on at the next call: hosts stop PHP scripts.

@@ -239,6 +239,9 @@ abstract class Db
     public static function open($path, $journalMode, $synchronous, $busyTimeoutMs)
     {
         $dir = dirname($path);
+        if (basename($path) === 'events.db' && !is_file($path) && php_refused() !== '') {
+            throw new StorageError('a new installation is refused: ' . php_refused());
+        }
         Util::mkdirPrivate($dir);
         $db = self::driver() === 'pdo' ? new PdoDb($path, $busyTimeoutMs) : new Sqlite3Db($path, $busyTimeoutMs);
         $db->exec('PRAGMA busy_timeout=' . (int) $busyTimeoutMs);

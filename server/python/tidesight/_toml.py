@@ -1,9 +1,9 @@
-"""Fallback TOML parser for Pythons that have neither ``tomllib`` nor ``tomli``.
+"""TOML parser for the PHP edition, and for a Python older than 3.11 (runtime.py).
 
-Tidesight reads its configuration with :mod:`tomllib` (Python 3.11+) or the
-``tomli`` package when one of them is importable. Shared hosting often runs
-an older Python with neither, so this module provides a parser written with
-the standard library only and with the same interface::
+Tidesight reads its configuration with :mod:`tomllib` (Python 3.11 and later)
+or the ``tomli`` package when one of them is importable. Where there is neither,
+this module is a parser written with the standard library only and with the same
+interface::
 
     load(fp, /, *, parse_float=float) -> dict   # fp is opened in binary mode
     loads(s, /, *, parse_float=float) -> dict

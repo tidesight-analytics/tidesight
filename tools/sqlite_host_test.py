@@ -4,7 +4,7 @@
 Checks whether SQLite is a safe and fast enough store for the Tidesight
 collector on this host, and reports what the host offers (Python, SQLite
 features, filesystem, process limits, optional modules). Standard library
-only; runs on Python 3.6+.
+only; runs on any Python 3 (3.6 and later).
 
 Three ways to run it:
 
@@ -266,10 +266,10 @@ def check_environment(rep, mode, environ):
     rep.data["python_version"] = list(sys.version_info[:3])
 
     v = sys.version_info
-    if v >= (3, 9):
+    if v >= (3, 11):  # server/python/tidesight/runtime.py
         rep.check("python", PASS, "%d.%d.%d" % v[:3])
     else:
-        rep.check("python", WARN, "%d.%d.%d; the Tidesight collector needs 3.9+ "
+        rep.check("python", WARN, "%d.%d.%d; the Tidesight collector needs 3.11+ "
                   "(install a newer Python, e.g. with pyenv)" % v[:3])
 
     # Other interpreters on PATH (helps pick the one to use for Passenger/cron).

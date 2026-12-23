@@ -23,7 +23,7 @@
 namespace Tidesight;
 
 require_once __DIR__ . '/requires.php';
-require_php(); // before any other file is read: an older PHP may not even parse them
+require_php(true); // before any other file is read: an older PHP may not even parse them. Db::open() asks more of a new installation
 
 /** Connector version: the protocol/schema generation it implements (same as the Python package). */
 const VERSION = '0.1.0';

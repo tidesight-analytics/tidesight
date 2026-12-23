@@ -409,7 +409,8 @@ final class Connection
         $this->isolation_level = $isolation_level;
         $class = \class_exists('SQLite3', false);
         $pdo = \class_exists('PDO', false) && \in_array('sqlite', \PDO::getAvailableDrivers(), true);
-        $use = _G::$driver ?? ($pdo && (!$class || $readonly) ? 'pdo' : 'sqlite3');
+        // Before 8.1 (a host that went back to it: requires.php), PDO gives numbers as strings.
+        $use = _G::$driver ?? ($pdo && (!$class || $readonly && \PHP_VERSION_ID >= 80100) ? 'pdo' : 'sqlite3');
         if ($readonly && !\file_exists($path)) {
             throw new OperationalError('unable to open database file');
         }

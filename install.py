@@ -35,7 +35,10 @@ except ImportError:
     sys.exit("Python 3 is needed: python3 app/install.py")
 
 CODE = os.path.dirname(os.path.abspath(__file__))
-OLDEST = (3, 9)
+sys.path.insert(0, os.path.join(CODE, "server", "python"))
+
+from tidesight.runtime import MIN, said, warning  # noqa: E402  (any Python 3 can read it)
+
 AGENT = {"User-Agent": "Tidesight install"}
 
 
@@ -59,7 +62,7 @@ def stop(text):
 def newer_python():
     """The newest Python of this account that Tidesight can use, when this one is too old."""
     found = []
-    names = ["python3.%d" % n for n in range(20, OLDEST[1] - 1, -1)]
+    names = ["python3.%d" % n for n in range(MIN[1] + 20, MIN[1] - 1, -1)]
     places = [os.path.join(d, n) for d in os.environ.get("PATH", "").split(os.pathsep) for n in names]
     for path in places + sorted(glob.glob(os.path.expanduser("~/.pyenv/versions/3.*/bin/python3")), reverse=True):
         if os.access(path, os.X_OK):
@@ -68,7 +71,7 @@ def newer_python():
                 version = tuple(int(x) for x in out.split())
             except (OSError, ValueError, subprocess.CalledProcessError):
                 continue
-            if version >= OLDEST:
+            if version >= MIN:
                 found.append((version, path))
     return max(found)[1] if found else None
 
@@ -302,18 +305,20 @@ def main(argv=None):
     ap.add_argument("--yes", action="store_true", help="ask nothing")
     ap.add_argument("--check", action="store_true", help="only look whether the website answers")
     a = ap.parse_args(argv)
-    if sys.version_info[:2] < OLDEST:
+    web = os.path.abspath(a.web or os.path.dirname(CODE))
+    toml = os.path.join(web, "tidesight.toml")
+    if sys.version_info[:2] < MIN:
         other = newer_python()
-        if not other:
-            stop("Tidesight needs Python 3.9 or later; this is %d.%d. Your host's panel or support may offer a newer one, or install one with pyenv." % sys.version_info[:2])
-        say("Python %d.%d is too old: going on with %s" % (sys.version_info[:2] + (other,)))
-        os.execv(other, [other, os.path.abspath(__file__)] + sys.argv[1:])
+        if other:
+            say("Python %d.%d is too old: going on with %s" % (sys.version_info[:2] + (other,)))
+            os.execv(other, [other, os.path.abspath(__file__)] + sys.argv[1:])
+        if not os.path.exists(toml):
+            stop("Tidesight needs Python %s or later; this is %d.%d. Your host's panel or support may offer a newer one, or install one with pyenv." % ((said(MIN),) + sys.version_info[:2]))
+        note(warning())
     if not supported():
         stop("This installs Tidesight on a web host (Linux, macOS, BSD). To try it on this computer: python tools/demo.py --out demo-data (README.md).")
-    web = os.path.abspath(a.web or os.path.dirname(CODE))
     if not os.path.isdir(web):
         stop("No such folder: " + web)
-    toml = os.path.join(web, "tidesight.toml")
     url = a.url or ""
     if not url and os.path.exists(toml):
         with open(toml, encoding="utf-8") as fh:

@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import urlsplit
 
-from . import __repository__, __version__, states, webcheck
+from . import __repository__, __version__, runtime, states, webcheck
 from .config import Config, SiteConfig
 from .enrich.ip import client_ip
 from .enrich.timeutil import local_day, zone
@@ -257,7 +257,7 @@ class Api:
             credit = {"version": __version__, "repository": __repository__} if self.cfg.dashboard["credit"] else {}
             return dict({"sites": sites, "places": self._places()}, **credit)
         return {"sites": sites, "version": __version__, "repository": __repository__, "places": self._places(),
-                "freshness": self._freshness()}
+                "freshness": self._freshness(), "warning": runtime.state()["warning"] if self.admin else None}
 
     def _places(self) -> bool:
         """Whether location databases are, or were, in use: their licences want them named where their data is shown."""

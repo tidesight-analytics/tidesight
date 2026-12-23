@@ -18,7 +18,12 @@ async function content(root, ctx, again, refresh, retry) {
   const files = card({ title: 'Storage', span: 6 });
   table(files.body, [{ key: 'name', label: 'Database' }, { key: 'mb', label: 'Size', num: true, format: (v) => v + ' MB' }],
     Object.entries(st.files || {}).map(([name, mb]) => ({ name, mb })), { sortKey: null, empty: 'No database files yet.' });
-  files.body.appendChild(el('p', { class: 'note', text: 'Storage mode: ' + st.storage_mode + ' · Tidesight ' + st.version }));
+  const runs = st.state && st.state.runtime;
+  files.body.appendChild(el('p', { class: 'note', text: 'Storage mode: ' + st.storage_mode + ' · Tidesight ' + st.version + (runs ? ' · ' + runs.name + ' ' + runs.version : '') }));
+  if (runs && runs.state === 'new') {
+    files.body.appendChild(el('p', { class: 'note', text: runs.name + ' ' + runs.version + ' is newer than any this version of Tidesight was tried with (' + runs.tested +
+      '). New versions rarely break anything: if something looks wrong, install the latest Tidesight.' }));
+  }
   const enrich = card({ title: 'Enrichment', span: 6 });
   const dl = el('dl', { class: 'kv' });
   const e = st.enrich || {};

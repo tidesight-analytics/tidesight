@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import properties, users
 
-try:  # Python 3.11+
+try:
     import tomllib as _toml_impl  # type: ignore
 except ImportError:  # pragma: no cover - depends on the interpreter
     try:

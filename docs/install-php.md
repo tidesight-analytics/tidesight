@@ -2,7 +2,7 @@
 
 The PHP edition is the whole of Tidesight for hosts that run PHP and nothing else: cPanel, Plesk, hPanel, or a folder reached by FTP. The same collector, analysis, dashboard and API as the Python edition, with nothing to configure: no database to create, no cron job, no command line.
 
-It needs PHP 8.2 or later (64-bit) with SQLite and mbstring, which nearly every host offers. **It does not run on an older PHP**, which gets no more security fixes: the version is one setting in the host's control panel. Tidesight checks it on the first visit, and says what is missing. For a WordPress website, take [the plugin](wordpress.md) instead.
+It needs PHP 8.2 or later (64-bit) with SQLite and mbstring, which nearly every host offers. **It does not install on an older PHP**, which gets no more security fixes: the version is one setting in the host's control panel. Tidesight checks it on the first visit, and says what is missing. For a WordPress website, take [the plugin](wordpress.md) instead.
 
 ## Install
 
@@ -63,6 +63,7 @@ All settings, for `tidesight.toml` wherever it is: [`configuration.md`](configur
 - **"Tidesight has stopped: its files could be downloaded":** the web server ignores `.htaccess`, or it is missing from the folder. Upload it again (it is in the zip), or see nginx above.
 - **The browser's console shows a refused request, then the same one passing:** the host's firewall (ModSecurity) takes some requests for attacks. Tidesight sends those again in a form that passes, and keeps to it for a day. Nothing is needed; where the host's panel can turn the firewall off for this address, pages load a little faster.
 - **A white page or an error 500:** the reason is in the PHP error log of the host's panel, and in `tidesight.log`, in the data folder.
+- **"This website runs PHP …, older than this version of Tidesight is made for":** the host changed PHP, or you did. Tidesight goes on recording and reporting, on PHP 7.4 and later, and installs no version that needs a newer PHP. Choose PHP 8.2 or later when you can; if something does not work until then, go back to the PHP the website had, or restore the host's backup from before the change. A newer PHP than the ones Tidesight was tested with needs nothing.
 - **Reports stay empty while visits arrive:** the website cannot open its own address, and its PHP cannot work after it answered. Add the cron job above.
 - **Countries are missing:** the location databases (about 180 MB on the disk) are downloaded in the first hour, a piece at a time. The Status page shows them; a host that forbids outgoing connections cannot get them: upload the files to the folder `geo` of the data folder then ([`configuration.md`](configuration.md)).
 

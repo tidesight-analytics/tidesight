@@ -28,7 +28,7 @@ mobile hosts and country domains to one canonical source per site, and adds
 two categories GA4 has no list for: ``email`` (webmail) and ``ai`` (AI
 assistants).
 
-Standard library only; Python 3.9+.
+Standard library only.
 """
 
 from __future__ import annotations

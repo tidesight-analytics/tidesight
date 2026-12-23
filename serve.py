@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs Tidesight by itself, on a server of your own or in a container: the collector, the dashboard and the jobs, in one
-command and without anything to install but Python 3.9 or later.
+command and without anything to install but Python 3.11 or later.
 
     python3 serve.py --data ~/tidesight-data --url https://stats.example.com
 
@@ -28,13 +28,11 @@ from socketserver import ThreadingMixIn
 from typing import Any, Dict, List, Optional
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-if sys.version_info < (3, 9):
-    sys.exit("Tidesight needs Python 3.9 or later; this is %d.%d." % sys.version_info[:2])
-
 CODE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(CODE, "server", "python")
 sys.path.insert(0, SERVER)
 
+from tidesight import runtime  # noqa: E402
 from tidesight.fcgi import CodeWatch  # noqa: E402
 from tidesight.wsgi import create_app  # noqa: E402
 
@@ -183,6 +181,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         ap.error("--url is the whole address, such as https://stats.example.com")
     if CODE == os.path.abspath(a.data) or os.path.abspath(a.data).startswith(CODE + os.sep):
         ap.error("the data folder must be outside Tidesight's own (updates replace that one)")
+    if sys.version_info[:2] < runtime.MIN:
+        if not os.path.exists(os.path.join(a.data, "tidesight.toml")):
+            sys.exit("Tidesight needs Python %s or later; this is %s." % (runtime.said(runtime.MIN), runtime.said(runtime.now())))
+        log.warning(runtime.warning())
     config = prepare(os.path.abspath(a.data), a.url.rstrip("/") + "/" if a.url else "")
     os.environ["TIDESIGHT_SERVES_ITSELF"] = "1"  # for the jobs (webcheck.py)
     try:

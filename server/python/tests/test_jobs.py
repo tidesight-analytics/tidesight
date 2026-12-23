@@ -248,7 +248,9 @@ def test_status_says_what_is_going_on(made, monkeypatch, capsys):
     cfg = made('[dashboard]\nusers = { owner = "%s", guest = "%s" }\nadmins = ["owner"]\n'
                % (hash_password("owner-pass", iterations=1000), hash_password("guest-pass", iterations=1000)))
     assert jobs.main(["--config", cfg.path, "status"]) == 0
-    assert json.loads(capsys.readouterr().out)["state"] == {
+    told = json.loads(capsys.readouterr().out)["state"]
+    assert told.pop("runtime")["name"] in ("Python", "PHP")
+    assert told == {
         "access": "ready", "cron": {"state": "never", "started_by": "schedule", "started_at": None, "finished_at": None, "steps": {}},
         "derived": {"state": "empty"}, "deletions": [], "update": "idle"}
     assert not os.path.exists(os.path.join(cfg.data_dir, "web.db"))  # asking creates nothing

@@ -7,7 +7,7 @@ No npm dependencies: SQLite comes from Node's built-in `node:sqlite`, gzip from 
 ## Requirements
 
 - Node.js **22.13 or later** (where `node:sqlite` needs no flag; 24 LTS recommended). `node:sqlite` still prints an `ExperimentalWarning`; `npm start` hides it with `--disable-warning=ExperimentalWarning`.
-- Python 3.9+ wherever you generate the configuration and run the cron jobs (the same `server/python` package).
+- Python 3.11+ wherever you generate the configuration and run the cron jobs (the same `server/python` package).
 
 ## Configuration
 

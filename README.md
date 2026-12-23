@@ -11,7 +11,7 @@ Traffic ebbs and flows like a tide; *sight* is the insight you get from watching
 
 [![Latest release](https://img.shields.io/github/v/release/tidesight-analytics/tidesight?sort=semver&color=2a78d6)](https://github.com/tidesight-analytics/tidesight/releases/latest)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-0f2236)](LICENSE)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-0f2236)](server/python)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-0f2236)](server/python)
 [![Live demo](https://img.shields.io/badge/live%20demo-in%20your%20browser-1baf7a)](https://tidesight-analytics.github.io/demo/#/overview?site=demo)
 
 </div>
@@ -57,7 +57,7 @@ Each is the whole of Tidesight, for any number of websites. [**INSTALL.md**](INS
 
 ### 1. Try it on your computer
 
-Python 3.9 or later, nothing else.
+Python 3.11 or later, nothing else.
 
 ```sh
 git clone https://github.com/tidesight-analytics/tidesight.git && cd tidesight

@@ -14,7 +14,7 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.
 |---|---|---|
 | WordPress | [A. The plugin](#a-wordpress) | A zip to upload in wp-admin |
 | Any host with PHP (cPanel, Plesk, hPanel, FTP…) | [B. The PHP edition](#b-a-host-with-php) | A zip to unpack in a folder |
-| A shared host with SSH, Python 3.9+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Three commands |
+| A shared host with SSH, Python 3.11+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Three commands |
 | A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command, and HTTPS in front |
 | Where nothing can be installed (GitHub Pages, Netlify, Vercel, Shopify, Wix…) | B on any host with PHP, or D | Then only the tag goes on the website |
 | Only a look, on one's computer | [E. The demo](#e-a-look-first) | Three commands |
@@ -48,7 +48,7 @@ Check: `wp tidesight status`, or Tools → Site Health. Visits of administrators
 
 ## B. A host with PHP
 
-PHP 8.2 or later with SQLite, which nearly every host offers. It does not run on an older PHP: choose the version in the host's control panel first.
+PHP 8.2 or later with SQLite, which nearly every host offers. It does not install on an older PHP: choose the version in the host's control panel first.
 
 1. Create a subdomain (`stats.example.com`) with an empty folder and HTTPS, or an empty folder of the website (`example.com/stats`).
 2. Unpack <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip> there: the file manager's Upload and Extract, FTP, or over SSH:
@@ -83,7 +83,7 @@ docker run -d --name tidesight --restart unless-stopped -p 127.0.0.1:8080:8080 -
 sleep 5; docker logs tidesight          # the link that creates the first account
 ```
 
-or, with Python 3.9+ and without Docker:
+or, with Python 3.11+ and without Docker:
 
 ```sh
 curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz | tar xz
@@ -96,7 +96,7 @@ Then pass the subdomain to port 8080 in the HTTPS server you have; [`docs/deploy
 
 ## E. A look first
 
-The [live demo](https://tidesight-analytics.github.io/demo/) runs in the browser. On one's computer, with Python 3.9 or later:
+The [live demo](https://tidesight-analytics.github.io/demo/) runs in the browser. On one's computer, with Python 3.11 or later:
 
 ```sh
 git clone https://github.com/tidesight-analytics/tidesight.git && cd tidesight

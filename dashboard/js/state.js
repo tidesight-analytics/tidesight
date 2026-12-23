@@ -16,7 +16,7 @@ export const COMPARE_MODES = [
   { id: 'previous', label: 'Previous period' }, { id: 'year', label: 'Same period last year' }, { id: 'custom', label: 'Custom period' },
 ];
 
-export const state = { sites: [], version: '', me: null, freshness: null, segments: null };
+export const state = { sites: [], version: '', me: null, freshness: null, warning: null, segments: null };
 
 // Today in the property's time zone (its days are what reports count).
 export function todayIn(tz) {
