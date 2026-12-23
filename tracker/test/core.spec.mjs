@@ -192,13 +192,14 @@ test('engagement is counted while visible and reported on hide and by heartbeat'
 });
 
 test('engagement stops counting when the visitor is idle', async ({ page, request }) => {
+  test.slow(); // the reports of 10 minutes arrive at once: a busy computer takes a while
   await page.clock.install();
   await page.goto('/index.html?site=core');
   const vid = await visitorId(page);
   await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 1);
   await page.clock.runFor(10 * 60 * 1000); // 10 minutes without any input
   await hidePage(page);
-  const hits = await waitForHits(request, { vid }, (h) => ofType(h, 'engagement').some((e) => e.data.why === 'hidden'));
+  const hits = await waitForHits(request, { vid }, (h) => ofType(h, 'engagement').some((e) => e.data.why === 'hidden'), 60000);
   const tot = ofType(hits, 'engagement').find((e) => e.data.why === 'hidden').data.tot;
   expect(tot).toBeGreaterThanOrEqual(299000);
   expect(tot).toBeLessThanOrEqual(301000); // capped at idle_sec (300 s)

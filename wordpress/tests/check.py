@@ -138,11 +138,11 @@ class Check:
         assert m, "no tag on the page"
         return json.loads(m.group(1))
 
-    def beacon(self, path: str = "/", c: dict | None = None, ids: dict | None = None, name: str = "pageview", props: dict | None = None) -> tuple:
-        """What the tracker sends for a view of the page at $path."""
+    def beacon(self, path: str = "/", c: dict | None = None, ids: dict | None = None, name: str = "pageview", props: dict | None = None, ago: int = 0) -> tuple:
+        """What the tracker sends for a view of the page at $path (made $ago seconds before: a batch that had to wait)."""
         c = c or self.config(Browser(self.url).page("/"))
         now = int(time.time() * 1000)
-        event = {"t": name, "id": "e%x" % time.time_ns(), "ts": now, "pid": "p%x" % time.time_ns(), "url": self.url + path, **(props or {})}
+        event = {"t": name, "id": "e%x" % time.time_ns(), "ts": now - ago * 1000, "pid": "p%x" % time.time_ns(), "url": self.url + path, **(props or {})}
         body = {"v": 1, "site": c["site"], "sent": now, "lib": "ts.js/check", "events": [event], **(ids or {})}
         return Browser(self.url).ask(c["api"] + "collect&site=" + c["site"], {"b": pack(json.dumps(body)).replace("_", ".").replace("-", "_")}, {"Origin": "/".join(self.url.split("/")[:3]), "Referer": self.url + path})
 
@@ -311,6 +311,8 @@ class Check:
         assert isinstance(out, list) and all("hello-world" in x for x in out), out
 
     def check_report(self) -> None:
+        assert self.beacon("/", ago=86400)[0] in (200, 202, 204)  # the report ends yesterday
+        self.work()
         if os.path.exists(self.mail):
             os.remove(self.mail)
         assert self.php("return \\Tidesight\\WP\\Report::send('weekly', 'someone@example.com');") is True

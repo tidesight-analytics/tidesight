@@ -106,7 +106,8 @@ test.describe('clicks', () => {
     await page.click('#out'); // leaves the page: delivered by the pagehide beacon
     await page.waitForURL('https://outbound.example/**');
     const hits = await waitForHits(request, { vid }, (h) => ofType(h, 'click').length >= 5);
-    const clicks = ofType(hits, 'click').map((h) => h.data);
+    // By their time: the page sends a batch while it works and one as it leaves, and either may arrive first.
+    const clicks = ofType(hits, 'click').sort((a, b) => a.client_ts - b.client_ts).map((h) => h.data);
     expect(clicks.map((c) => [c.sel, c.lk, c.href])).toEqual([
       ['#dl', 'dl', 'http://127.0.0.1:8788/files/report.pdf'],
       ['#dl-attr', 'dl', 'http://127.0.0.1:8788/export?id=3'],
