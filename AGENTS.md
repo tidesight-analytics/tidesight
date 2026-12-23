@@ -82,7 +82,7 @@ server/python/
   tests/                          # pytest, incl. test_conformance.py for every connector
 server/php/  server/node/  server/worker/   # other connectors (same protocol and schema)
 server/php-app/                   # what the PHP edition adds to the translated code: Engine.php (also WordPress's way in), the front page
-wordpress/                        # what only WordPress needs: activation, wp-admin, the tag, imports from other plugins; tests/
+wordpress/                        # what only WordPress needs: activation, wp-admin, the tag, imports from other plugins; tests/; directory/: its page on wordpress.org
 dashboard/
   index.html, app.css, js/        # static dashboard, ES modules, no build step (views/ one module per page)
   vendor/                         # committed: fonts, rrweb-player, world map (refresh: npm run vendor)
@@ -165,7 +165,7 @@ These are non-negotiable. The reasoning is in `docs/design.md`.
 
 ## Releases
 
-Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `PHP_MIN` in `server/php/requires.php` to the oldest PHP that [php.net](https://www.php.net/supported-versions.php) still supports that day (the builders then name every page that says another number), set `__version__` in `__init__.py` (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download), `tidesight-php.zip` and `tidesight-wordpress.zip`; the container image goes to `ghcr.io`. `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
+Installations look for new versions in the repository's GitHub releases (`__repository__` in `server/python/tidesight/__init__.py`; the dashboard links to it too). To release: set `PHP_MIN` in `server/php/requires.php` to the oldest PHP that [php.net](https://www.php.net/supported-versions.php) still supports that day (the builders then name every page that says another number), set `__version__` in `__init__.py` (`X.Y.Z`), commit, tag `vX.Y.Z` and push the tag: `.github/workflows/release.yml` checks that the tag is the code's version, creates the release with its notes and attaches `tidesight.tar.gz` (the code, unpacked as `app/`: the first install's download), `tidesight-php.zip` and `tidesight-wordpress.zip`; the container image goes to `ghcr.io`. The plugin's copy on wordpress.org follows by hand (`wordpress/directory/README.md`). `updates.py` installs the tag's source archive and checks that it announces that version. The live demo shows the dashboard of `main`; regenerate `docs/images` when the dashboard's look changes. The tracker's own `VERSION` (`tracker/src/core.js`) is separate: bump it with any change to the core, so plugins are fetched afresh.
 
 ## Workflow
 
