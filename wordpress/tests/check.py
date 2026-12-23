@@ -327,7 +327,7 @@ class Check:
 
     def check_command(self) -> None:
         assert "pageviews" in self.cli("tidesight", "stats")
-        assert "/hello-world/" in self.cli("tidesight", "stats", "page", "--days=7", "--format=csv")
+        assert "/hello-world/" in self.cli("tidesight", "stats", "page", "--days=7", "--limit=1000", "--format=csv")
         out = self.cli("tidesight", "status", ok=False)
         assert "Error" not in out and (not self.a.apache or "Warning" not in out), out
 
@@ -384,14 +384,14 @@ class Check:
             time.sleep(3)  # PHP looks at a file again after two seconds
             status, _, page = Browser(self.url).ask("/")
             assert status == 200 and "tidesight" not in page.lower(), (status, page[:300])
-            assert why in self.b.ask("/wp-admin/")[2]
+            assert why in self.admin.ask("/wp-admin/")[2]
             status, _, body = Browser(self.url).ask(door)
             assert status == 503 and body.startswith(why), (status, body[:300])
         finally:
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             time.sleep(3)
-        assert why not in self.b.ask("/wp-admin/")[2] and Browser(self.url).ask(door)[0] == 200
+        assert why not in self.admin.ask("/wp-admin/")[2] and Browser(self.url).ask(door)[0] == 200
         if os.path.exists(os.path.join(os.path.dirname(at), "..", "includes", "Updates.php")):  # a new version that needs a newer PHP waits
             got = self.php("""require_once ABSPATH . 'wp-admin/includes/file.php'; $d = get_temp_dir() . 'tidesight-new/'; wp_mkdir_p($d);
                 file_put_contents($d . 'tidesight.php', str_replace('Requires PHP: ', 'Requires PHP: 9', file_get_contents(TIDESIGHT_FILE)));
