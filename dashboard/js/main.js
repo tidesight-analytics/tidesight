@@ -212,6 +212,9 @@ async function signOut() {
 }
 
 // ---- page head: title, freshness ----------------------------------------------------------------------
+// A public page names Tidesight unless [dashboard] credit is false: then its answers say nothing of it.
+const credited = () => !PUBLIC || !!state.repository;
+
 function renderHead(ctx, meta) {
   const title = document.getElementById('title');
   const sub = document.getElementById('subtitle');
@@ -222,7 +225,7 @@ function renderHead(ctx, meta) {
     title.textContent = meta.title;
     sub.textContent = [meta.sub, ctx.siteInfo && !NO_SITE_VIEWS.has(ctx.view) ? ctx.siteInfo.label : null].filter(Boolean).join(' · ');
   }
-  document.title = (ctx.view === 'overview' ? '' : meta.title + ' · ') + (ctx.siteInfo ? ctx.siteInfo.label + ' · ' : '') + 'Tidesight';
+  document.title = (ctx.view === 'overview' ? '' : meta.title + ' · ') + [ctx.siteInfo && ctx.siteInfo.label, credited() && 'Tidesight'].filter(Boolean).join(' · ');
   const tools = document.getElementById('head-tools');
   tools.replaceChildren();
   if (PUBLIC) return;
@@ -626,6 +629,7 @@ export async function refreshSites() {
   state.sites = res.sites || [];
   state.version = res.version || '';
   state.repository = res.repository || '';
+  state.places = res.places !== false;
   state.freshness = res.freshness || null;
 }
 
@@ -674,6 +678,7 @@ async function boot() {
   restWhenIdle();
   document.getElementById('skip').addEventListener('click', () => document.getElementById('title').focus());
   setShell('starting');
+  document.querySelector('.rail .brand').hidden = PUBLIC; // until the answer says whether to show it (credited())
   const saved = storage.get('ts_dash_theme');
   if (saved) setTheme(saved);
   document.getElementById('theme').addEventListener('click', toggleTheme);
@@ -696,6 +701,7 @@ async function boot() {
   try {
     await refreshSites();
     document.getElementById('version').textContent = state.version ? 'v' + state.version : '';
+    document.querySelector('.rail .brand').hidden = !credited();
     if (state.me && state.me.demo) showDemoBanner();
     showUpdate();
   } catch (err) {
@@ -705,15 +711,15 @@ async function boot() {
   const source = state.repository
     ? el('a', { class: 'source-link', href: state.repository, rel: 'noopener' }, githubMark(), el('span', { text: 'Tidesight on GitHub' }))
     : document.createTextNode('Tidesight');
-  document.getElementById('credit').replaceChildren(source,
-    document.createTextNode(' · open-source, self-hosted analytics' + (state.version ? ' (v' + state.version + ')' : '') + '. '),
-    document.createTextNode('Locations from '),
+  document.getElementById('credit').replaceChildren(...(credited() ? [source,
+    document.createTextNode(' · open-source, self-hosted analytics' + (state.version ? ' (v' + state.version + ')' : '') + '. ')] : []),
+  ...(state.places ? [document.createTextNode('Locations from '),
     el('a', { href: 'https://www.maxmind.com', rel: 'noopener', text: 'GeoLite data created by MaxMind' }),
     document.createTextNode(' (CC BY-SA 4.0), '),
     el('a', { href: 'https://db-ip.com', rel: 'noopener', text: 'IP geolocation by DB-IP' }),
     document.createTextNode(' (CC BY 4.0) and '),
     el('a', { href: 'https://github.com/sapics/ip-location-db', rel: 'noopener', text: 'ip-location-db' }),
-    document.createTextNode(', where their data is used.'));
+    document.createTextNode(', where their data is used.')] : []));
   onReplace(render);
   window.addEventListener('hashchange', navigated);
   window.addEventListener('beforeunload', (e) => { if (unsaved(true)) e.preventDefault(); });

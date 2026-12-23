@@ -119,6 +119,8 @@ DASHBOARD_DEFAULTS: Dict[str, Any] = {
     # Origins (besides the sites' own) that replays and heatmap backgrounds may load images, styles and fonts
     # from, e.g. a CDN: ["https://cdn.example.net"]. Anything else stays blocked by the dashboard's CSP.
     "asset_origins": [],
+    # Whether a property's public page names Tidesight and links to it.
+    "credit": True,
     # A public, read-only demonstration (the data of tools/demo.py): anyone may open every page of the dashboard
     # without signing in, and nothing can be changed. Never with real data.
     "demo": False,

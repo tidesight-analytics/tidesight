@@ -254,8 +254,16 @@ class Api:
             # A public page names its site by its name or id, never by a host name the origins would reveal.
             sites = [dict(s, origins=[], domains=[], goals=[], search={}, label=s["name"] or s["id"]) for s in sites
                      if s["id"] == params.get("site")]
-            return {"sites": sites, "version": __version__, "repository": __repository__}
-        return {"sites": sites, "version": __version__, "repository": __repository__, "freshness": self._freshness()}
+            credit = {"version": __version__, "repository": __repository__} if self.cfg.dashboard["credit"] else {}
+            return dict({"sites": sites, "places": self._places()}, **credit)
+        return {"sites": sites, "version": __version__, "repository": __repository__, "places": self._places(),
+                "freshness": self._freshness()}
+
+    def _places(self) -> bool:
+        """Whether location databases are, or were, in use: their licences want them named where their data is shown."""
+        folder = self.cfg.enrich["geo_dir"] or os.path.join(self.cfg.data_dir, "geo")
+        return os.path.exists(os.path.join(self.cfg.data_dir, "geo-update.json")) or \
+            os.path.isdir(folder) and any(name.endswith(".mmdb") for name in os.listdir(folder))
 
     def _freshness(self) -> Dict[str, Any]:
         """When enrichment last ran and when the last hit arrived: the dashboard says how fresh its data is, and

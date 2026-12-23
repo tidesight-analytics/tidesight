@@ -194,6 +194,12 @@ def test_web_app_auth_and_share(world, tmp_path):  # noqa: F811
     assert call(app, "GET", "/share/example/api/breakdown", query="t=tok&dim=browser").code == 200
     assert call(app, "GET", "/share/example/api/breakdown", query="t=tok&dim=uid").code == 403
     assert call(app, "GET", "/share/example/", query="t=tok").code == 200
+    assert call(app, "GET", "/share/example/api/sites", query="t=tok").json()["repository"].startswith("https://")
+    world.dashboard["credit"] = False  # a public page that links to nobody; the dashboard still says where Tidesight is from
+    plain = call(app, "GET", "/share/example/api/sites", query="t=tok").json()
+    assert "repository" not in plain and "version" not in plain and plain["places"] is True  # their licences ask to be named
+    world.enrich["geo_dir"] = str(tmp_path / "no-databases")
+    assert call(app, "GET", "/share/example/api/sites", query="t=tok").json()["places"] is False
     # The collector still answers on the same app.
     assert call(app, "GET", "/health").code == 200
 
