@@ -1,5 +1,5 @@
 // Where the page is (data-shell), and what a session that ends does to it.
-import { AUTH, expect, FRESH, go, json, open, signIn, test } from './helpers.mjs';
+import { AUTH, expect, go, json, open, signIn, test } from './helpers.mjs';
 
 test.use({ allowed: /status of (401|503)/ });
 
@@ -82,11 +82,7 @@ test('an API that does not answer can be tried again', async ({ page }) => {
   await expect(page.locator('#view > .grid')).toBeVisible();
 });
 
-test('the first account and the password links', async ({ page }) => {
-  await page.goto(FRESH);
-  await expect(shell(page)).toHaveAttribute('data-shell', 'first-account');
-  await expect(page.getByLabel('Setup code')).toBeFocused();
-  await page.goto('about:blank');
+test('a first visit, and the password links', async ({ page }) => {
   await page.goto(AUTH); // a first visit: nobody's session ended
   await expect(shell(page)).toHaveAttribute('data-shell', 'signed-out');
   await expect(page.locator('#login .login-error')).toBeHidden();

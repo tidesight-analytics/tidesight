@@ -439,8 +439,10 @@ test('signing in and out; viewers cannot change properties', async ({ page }) =>
   await expect(page.getByRole('button', { name: 'Add property' })).toBeDisabled();
 });
 
-test('the first account needs the setup code written on the server', async ({ page }) => {
+test('the first account needs the setup code written on the server', async ({ page }) => { // the only test on FRESH: it leaves an account there
   await page.goto(FRESH);
+  await expect(page.locator('body')).toHaveAttribute('data-shell', 'first-account');
+  await expect(page.getByLabel('Setup code')).toBeFocused();
   await expect(page.getByRole('heading', { name: 'Welcome' })).toBeVisible();
   const fill = async (code, password, again) => {
     if (code !== null) await page.getByLabel('Setup code').fill(code);
