@@ -182,7 +182,7 @@ class Check:
         c = self.config(page)
         assert c["cookieless"] == 1 and c["api"].startswith("/") and "tidesight" not in (c["api"] + c["files"]), c
         script = re.search(r'<script[^>]+src="([^"]+main\.js[^"]*)"', page)
-        assert script, "no tracker script"
+        assert script and "://" not in script.group(1), "no tracker script, or one that names the host: " + str(script)
         for f in (html.unescape(script.group(1)), c["api"] + "config.js&site=" + c["site"]):
             status, h, text = Browser(self.url).ask(f)
             assert status == 200 and "javascript" in h["Content-Type"], (f, status, h["Content-Type"])
@@ -339,8 +339,9 @@ class Check:
     def check_public_page(self) -> None:
         site = self.option()["site"]
         to = "/%s/share/%s/" % (self.option()["name"], site)
+        self.api("property", {"site": site}, "PUT", {"public": False})  # it is after an earlier run
         got = Browser(self.url).ask(to)
-        assert got[0] == 404, got
+        assert got[0] == 404, got[:1]
         status, d = self.api("property", {"site": site}, "PUT", {"public": True})
         assert status == 200, (status, d)
         status, _, page = Browser(self.url).ask(to)
@@ -352,6 +353,27 @@ class Check:
         status, _, text = Browser(self.url).ask(to + "api/overview?period=7d")
         assert status == 200 and "totals" in text, (status, text[:200])
         assert Browser(self.url).ask(to + "api/sessions?period=7d")[0] in (403, 404)
+        status, _, text = Browser(self.url).ask(to + "api/sites")
+        assert status == 200 and "repository" not in json.loads(text), "a public page links to Tidesight without being asked: " + text[:200]
+        assert Browser(self.url).ask(to + "api/overview?period=7d", {}, method="POST")[0] == 405
+
+    def check_services(self) -> None:
+        """Requests to others go through WordPress, only once somebody allowed them, and to no one the readme does not name."""
+        ask = ("$to = []; add_filter('pre_http_request', function ($no, $args, $url) use (&$to) { $to[] = wp_parse_url($url, PHP_URL_HOST); return new WP_Error('no', 'not now'); }, 10, 3);"
+               "\\Tidesight\\WP\\Stats::run(function () { \\Tidesight\\App\\Engine::modules(['tidesight.jobs', 'tidesight.updates']); $c = \\Tidesight\\config\\load(\\Tidesight\\WP\\Store::config());"
+               " %s });"
+               "return [array_values(array_unique($to)), (string)(get_transient('tidesight_error')['text'] ?? '')];")
+        cron = "if (\\Tidesight\\jobs\\geo_refresh_due($c)) { \\Tidesight\\jobs\\geo_refresh($c); } \\Tidesight\\updates\\check($c);"
+        assert self.php(ask % cron) == [[], ""], "somebody is asked although nothing was allowed"
+        due = ("$f = \\Tidesight\\WP\\Store::config(); $was = file_get_contents($f); file_put_contents($f, str_replace('geo_refresh_days = 0', 'geo_refresh_days = 14', $was)); @unlink(dirname($f) . '/geo-update.json');"
+               " \\Tidesight\\jobs\\cmd_cron(\\Tidesight\\config\\load($f), (object)['max_seconds' => 5.0, 'offline' => %s]); file_put_contents($f, $was);")
+        assert self.php(ask % due % "true") == [[], ""], "the jobs that run without WordPress ask somebody"
+        assert self.php(ask % due % "false")[0], "nobody is asked for the location databases"
+        got = self.php(ask % "\\Tidesight\\jobs\\geo_refresh($c);")
+        assert isinstance(got, list) and sorted(got[0]) == ["download.db-ip.com", "github.com"], got
+        with open(os.path.join(HERE, "..", "readme.txt"), encoding="utf-8") as fh:
+            named = fh.read().split("== External services ==")[1].split("\n== ")[0]
+        assert all(host in named for host in got[0]), "the readme does not say who is asked"
 
     def check_without_the_file(self) -> None:
         """Where the website's folder cannot be written, WordPress answers visits itself."""
@@ -438,7 +460,7 @@ class Check:
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write("theirs")
         mark = ("file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s'), "
-                "'blog' => 1, 'network' => false, 'home' => '%s', 'databases' => [%s]])); ")
+                "'blog' => 1, 'home' => '%s', 'databases' => [%s]])); ")
         same, other = "\\Tidesight\\WP\\Store::database()", "'another'"
         here = re.sub(r"^https?://(www\.)?", "", self.url.rstrip("/").lower())
         path = theirs.replace("\\", "/")

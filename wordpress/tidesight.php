@@ -1,10 +1,10 @@
 <?php
 /**
- * Plugin Name: Tidesight Analytics
+ * Plugin Name: Tidesight
  * Plugin URI: https://github.com/tidesight-analytics/tidesight
  * Description: Complete web analytics that stay on your own site: visits, sources, pages, places, devices, events, goals, funnels and heatmaps, and session replays of visitors who accept cookies. No cookies unless you want them, no account, no other company.
  * Version: 0.0.0
- * Requires at least: 6.0
+ * Requires at least: 6.3
  * Requires PHP: 8.2
  * Author: Erwin Mayer
  * License: MIT

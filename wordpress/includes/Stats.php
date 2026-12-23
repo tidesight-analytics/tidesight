@@ -37,10 +37,8 @@ final class Stats
         self::engine();
         try {
             Engine::load(dirname(TIDESIGHT_FILE));
-            if (is_multisite()) {
-                \TsPy\std('urllib.request');
-                \TsPy\urllib\request\_G::$transport = [self::class, 'send'];
-            }
+            \TsPy\std('urllib.request');
+            \TsPy\urllib\request\_G::$transport = [self::class, 'send'];
             return Engine::run($work);
         } catch (\Throwable $e) {
             $text = get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine();
@@ -59,10 +57,50 @@ final class Stats
         return in_array(Setup::origin($url) ?: 'none', (array)Store::get('trusted'), true) || (bool)wp_http_validate_url($url);
     }
 
-    /** In a network, every request Tidesight sends, to where it is redirected too. */
+    /**
+     * Every request Tidesight sends, through WordPress: the website's proxy and what it blocks apply. Redirections come back here
+     * as requests of their own. The answer goes to $sink: [status, reason, headers], or what went wrong, in words.
+     */
     public static function send(string $method, string $url, array $headers, $body, $timeout, $sink)
     {
-        return self::allowed($url) ? \TsPy\urllib\request\send($method, $url, $headers, $body, $timeout, $sink) : 'this address cannot be used here';
+        if (is_multisite() && !self::allowed($url)) {
+            return 'this address cannot be used here';
+        }
+        $agent = '';
+        foreach ($headers as $k => $v) {
+            if (strtolower((string)$k) === 'user-agent') { // WordPress takes it apart from the others
+                $agent = (string)$v;
+                unset($headers[$k]);
+            }
+        }
+        $ask = ['method' => $method, 'headers' => $headers, 'body' => $body, 'redirection' => 0, 'user-agent' => $agent, 'timeout' => $timeout];
+        $file = '';
+        if ($method === 'GET') { // the location databases do not fit in memory; and WordPress's time is for the whole of a download
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+            $file = wp_tempnam('tidesight');
+            $ask = ['stream' => true, 'filename' => $file, 'timeout' => $timeout >= 60 ? 600 : $timeout] + $ask;
+        }
+        try {
+            $r = wp_remote_request($url, $ask);
+            if (is_wp_error($r)) {
+                return $r->get_error_message();
+            }
+            if ($file === '') {
+                fwrite($sink, wp_remote_retrieve_body($r));
+            } elseif ($from = fopen($file, 'rb')) {
+                stream_copy_to_stream($from, $sink);
+                fclose($from);
+            }
+            $got = [];
+            foreach (wp_remote_retrieve_headers($r) as $k => $v) {
+                $got[(string)$k] = is_array($v) ? (string)end($v) : (string)$v;
+            }
+            return [(int)wp_remote_retrieve_response_code($r), (string)wp_remote_retrieve_response_message($r), $got];
+        } finally {
+            if ($file !== '') {
+                wp_delete_file($file);
+            }
+        }
     }
 
     /**
@@ -137,10 +175,33 @@ final class Stats
             });
             return null;
         }
-        return self::run(function () use ($seconds) {
+        $done = self::run(function () use ($seconds) {
             Import::offer();
             return Engine::work(Store::config(), $seconds, Engine::json(Store::config()));
         });
+        if (array_intersect_key((array)$done, ['search_engines' => 1, 'history' => 1, 'geo_update' => 1]) || Import::under_way()) {
+            self::soon(); // there may be more
+        }
+        return $done;
+    }
+
+    /**
+     * What asks other servers (search engines, imports, location databases) is done by WordPress, whose HTTP API carries it
+     * (send()): the jobs that run without it leave that alone (hit.php). Once something needs it, WordPress's own scheduled
+     * tasks do some every minute until there is no more.
+     */
+    public static function soon(): void
+    {
+        if (!wp_next_scheduled('tidesight_online')) {
+            wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'tidesight_online');
+        }
+    }
+
+    public static function online(): void
+    {
+        if (self::ready()) {
+            self::work(20);
+        }
     }
 
     /**

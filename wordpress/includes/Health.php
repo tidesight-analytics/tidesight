@@ -45,7 +45,7 @@ final class Health
         if ($known === 'yes') {
             return true;
         }
-        $r = wp_remote_get(wp_upload_dir(null, false)['baseurl'] . '/' . Store::get('dir') . '/private.txt', ['timeout' => 8, 'sslverify' => false]);
+        $r = wp_remote_get(wp_upload_dir(null, false)['baseurl'] . '/' . Store::get('dir') . '/private.txt', ['timeout' => 8, 'sslverify' => apply_filters('https_local_ssl_verify', false)]);
         if (is_wp_error($r)) {
             return null;
         }

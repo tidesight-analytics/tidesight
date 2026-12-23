@@ -58,7 +58,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ["8.2", "8.6"]
+        include: # the oldest PHP and WordPress that wordpress/readme.txt names, and the newest
+          - {php: "8.2", wp: "6.3"}
+          - {php: "8.2", wp: latest, imports: true}
+          - {php: "8.6", wp: latest}
     services:
       db:
         image: mariadb:10.11
@@ -83,7 +86,7 @@ jobs:
           coverage: none
       - name: WordPress
         run: |
-          wp core download --path="$SITE"
+          wp core download --path="$SITE" --version=${{ matrix.wp }}
           wp config create --path="$SITE" --dbname=wordpress --dbuser=root --dbpass=test --dbhost=127.0.0.1
           wp core install --path="$SITE" --url="$URL" --title=Test --admin_user=admin --admin_password=admin-test \
             --admin_email=admin@example.com --skip-email
@@ -94,7 +97,7 @@ jobs:
           python tools/build_wordpress.py
           python wordpress/tests/check.py --url "$URL" --path "$SITE" --wp wp
       - name: Imports from other statistics plugins
-        if: matrix.php == '8.2'
+        if: matrix.imports
         run: |
           wp --path="$SITE" plugin install koko-analytics burst-statistics independent-analytics wp-statistics --activate
           wp --path="$SITE" eval '\KokoAnalytics\get_migrations()->ensure_current(); \IAWP\Migrations\Migrations::create_or_migrate();'

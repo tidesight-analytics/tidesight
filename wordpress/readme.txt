@@ -1,7 +1,7 @@
-=== Tidesight Analytics ===
+=== Tidesight ===
 Contributors: erwinmayer
 Tags: analytics, statistics, stats, privacy, heatmap
-Requires at least: 6.0
+Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 8.2
 Stable tag: 0.0.0
@@ -44,7 +44,7 @@ Activate it, and it counts. There is nothing to configure and no code to paste.
 **Made for WordPress sites**
 
 * Works behind page caches, and leaves cached pages cached
-* Loads after your page, in about 9 KB. Visits are received by one small file that does not load WordPress
+* Loads without holding your page back, in about 9 KB. Visits are received by one small file that does not load WordPress
 * Keeps its statistics in files of its own, so your WordPress database stays small
 * Counts orders and carts in WooCommerce, with their amounts
 * Counts messages sent with Contact Form 7, WPForms, Gravity Forms, Elementor, Fluent Forms, Ninja Forms, Formidable and Forminator
@@ -54,7 +54,7 @@ Activate it, and it counts. There is nothing to configure and no code to paste.
 
 **Privacy**
 
-Out of the box, Tidesight keeps nothing in your visitors' browsers and shortens their IP addresses. If you have a consent banner that supports the WP Consent API, Tidesight can recognise the visitors who accept, and still count the others without cookies. A suggested text for your privacy policy is in Settings > Privacy.
+Out of the box, Tidesight keeps nothing in your visitors' browsers and shortens their IP addresses. Recognising browsers by their characteristics (fingerprinting) is off, and stays off unless you switch it on in the property's settings. If you have a consent banner that supports the WP Consent API, Tidesight can recognise the visitors who accept, and still count the others without cookies. A suggested text for your privacy policy is in Settings > Privacy.
 
 **Not only for WordPress**
 
@@ -62,7 +62,7 @@ Tidesight is free software (MIT). The same program runs without WordPress, on an
 
 == Installation ==
 
-1. In WordPress, open Plugins > Add New, search for "Tidesight Analytics", then click Install Now and Activate. (With a downloaded zip: Plugins > Add New > Upload Plugin.)
+1. In WordPress, open Plugins > Add New, search for "Tidesight", then click Install Now and Activate. (With a downloaded zip: Plugins > Add New > Upload Plugin.)
 2. Open Tidesight in the menu. The first visit appears there within seconds.
 
 Visits of administrators and editors are not counted: to see one arrive, open your site in a private window.
@@ -75,7 +75,7 @@ It needs PHP 8.2 or later with SQLite, which nearly every host offers. Older ver
 
 = Does it slow my site down? =
 
-The script loads after your page and never holds it back. Visits go to a small file that answers in a few milliseconds without loading WordPress, and reports are prepared apart from your visitors' requests.
+The script loads beside your page and never holds it back. Visits go to a small file that answers in a few milliseconds without loading WordPress, and reports are prepared apart from your visitors' requests.
 
 = Do I need a cookie banner? =
 
@@ -97,17 +97,39 @@ In a private folder with a random name in wp-content/uploads, which your backups
 
 Add a property in the dashboard: it gives you the line to paste in the other website's pages.
 
-= Where is the source of the minified scripts? =
+= Which files does it write outside its own folder? =
 
-In the public repository: https://github.com/tidesight-analytics/tidesight, in tracker/src. `npm run build` in tracker/ makes them. The PHP in engine/ is made from server/python by tools/build_wordpress.py.
+* `site-data-….php` (a few random characters), in your website's main folder: the small file that receives visits. It loads neither WordPress nor other plugins, which is what keeps a visit to a few milliseconds. Where it cannot be written, WordPress receives the visits. Deactivating the plugin deletes it.
+* `wp-content/uploads/.ht.…`: the private folder with your statistics.
+* `wp-content/uploads/site-data-…`: a copy of the script that counts, under a name that says nothing about statistics, as blocking lists go by names. Deleting the plugin deletes it.
+
+= How does the dashboard work inside WordPress? =
+
+It is a page of the plugin's own folder, shown in a frame so that its styles and WordPress's never meet. Nothing in it comes from another website. It asks for its figures through admin-ajax.php, and WordPress decides who may see them.
+
+= Do my public statistics pages link to Tidesight? =
+
+No, and they do not carry its name either. If you publish a property's statistics, the page names the location databases once you use them, as their licences ask.
 
 == External services ==
 
-Tidesight sends no visitor data anywhere. It contacts these services only once you switch on what needs them:
+Tidesight sends no visitor data anywhere. It contacts these services only once you switch on what needs them, and tells them nothing about your visitors:
 
-* **ip-location-db on GitHub** (github.com/sapics/ip-location-db), when you allow "Countries and cities": your server downloads free location databases, every two weeks. They contain GeoLite2 data created by MaxMind and [IP Geolocation by DB-IP](https://db-ip.com). [GitHub's terms](https://docs.github.com/site-policy/github-terms/github-terms-of-service), [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+* **ip-location-db on GitHub** (github.com/sapics/ip-location-db), when you allow "Countries and cities": your server downloads two free databases of cities, GeoLite2 data created by MaxMind, and one of countries, every two weeks. The downloads carry no information about your site besides your server's address. [GitHub's terms](https://docs.github.com/site-policy/github-terms/github-terms-of-service), [privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement).
+* **DB-IP** (download.db-ip.com), with the same setting: your server downloads their free database of networks, [IP Geolocation by DB-IP](https://db-ip.com), every two weeks, in the same way. [Terms](https://db-ip.com/tos.php), [privacy policy](https://db-ip.com/privacy.php).
 * **Google Search Console and Google Analytics**, when you connect them with a key you create: your server asks Google for your own reports. [Terms](https://developers.google.com/terms), [privacy policy](https://policies.google.com/privacy).
 * **Bing Webmaster Tools**, when you connect it with your key: your server asks Microsoft for your own reports. [Terms](https://www.microsoft.com/servicesagreement), [privacy statement](https://privacy.microsoft.com/privacystatement).
+* **Your own Matomo**, when you import its history: your server asks the address you type, with the token you give, for that website's reports. [Matomo's terms](https://matomo.org/terms/), [privacy policy](https://matomo.org/privacy-policy/), for those whose Matomo is in its cloud.
+
+== Source code ==
+
+All of it is public, at [github.com/tidesight-analytics/tidesight](https://github.com/tidesight-analytics/tidesight), under the MIT licence. This plugin is one program that also runs without WordPress, so parts of it are made from others by `python tools/build_wordpress.py --org`, which writes exactly this plugin:
+
+* `includes/`, `assets/`, `tidesight.php`, `hit.php`, `uninstall.php`: written for WordPress, in `wordpress/`.
+* `engine/` and `Engine.php`: PHP translated from the Python of `server/python` by `tools/py2php`. It is readable, neither minified nor hidden; to change it, change the Python. It keeps the statistics in SQLite files of its own, which `$wpdb` cannot open: that is why it uses PDO, and only for them. `Engine.php`, which starts it, is in `server/php-app/`; `engine/core/updates.php` is written for WordPress, which installs new versions itself, in `wordpress/engine/`.
+* `collector/`: from `server/php`.
+* `tracker/build/`: minified from `tracker/src` by `npm ci` and `npm run build` in `tracker/`. `rrweb-record.js` is [rrweb](https://github.com/rrweb-io/rrweb) 2.1.7 (MIT).
+* `dashboard/`: from the repository's `dashboard/`. `wordpress.html` is its `index.html` with three lines more, for the frame in wp-admin. `dashboard/vendor.mjs` fetches what is in `dashboard/vendor/`: the player of [rrweb](https://github.com/rrweb-io/rrweb) 2.1.7 (MIT), the fonts [Fraunces](https://github.com/undercasetype/Fraunces) and [IBM Plex](https://github.com/IBM/plex) (SIL Open Font License) from [Fontsource](https://github.com/fontsource/fontsource), and the outlines of countries from [world-atlas](https://github.com/topojson/world-atlas) (ISC; Natural Earth, public domain).
 
 == Screenshots ==
 
@@ -118,4 +140,7 @@ Tidesight sends no visitor data anywhere. It contacts these services only once y
 
 == Changelog ==
 
-The changes of each version are in its [release notes](https://github.com/tidesight-analytics/tidesight/releases).
+= 0.4.0 =
+* The first version for WordPress.
+
+The changes of every version are in the [release notes](https://github.com/tidesight-analytics/tidesight/releases).

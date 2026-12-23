@@ -21,7 +21,9 @@ final class Shop
         }
         if (is_product()) { // for assets/events.js: the page itself shows it only in some themes
             $product = wc_get_product(get_queried_object_id());
-            echo $product && $product->get_sku() ? wp_get_inline_script_tag('window.tidesightProduct=' . wp_json_encode([(string)$product->get_id(), (string)$product->get_sku()], JSON_HEX_TAG | JSON_HEX_AMP) . ';', Tag::LEAVE) : ''; // phpcs:ignore WordPress.Security.EscapeOutput
+            if ($product && $product->get_sku()) {
+                wp_print_inline_script_tag('window.tidesightProduct=' . wp_json_encode([(string)$product->get_id(), (string)$product->get_sku()], JSON_HEX_TAG | JSON_HEX_AMP) . ';', Tag::LEAVE);
+            }
         } elseif (is_order_received_page()) {
             self::purchase();
         } elseif (is_checkout() && !is_checkout_pay_page() && WC()->cart && !WC()->cart->is_empty()) {
@@ -37,7 +39,7 @@ final class Shop
     private static function purchase(): void
     {
         $order = wc_get_order(absint(get_query_var('order-received')));
-        $key = isset($_GET['key']) ? wc_clean(wp_unslash($_GET['key'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification
+        $key = isset($_GET['key']) ? wc_clean(wp_unslash($_GET['key'])) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce's own link to an order: its key is what allows it
         if (!$order || !hash_equals($order->get_order_key(), (string)$key) || $order->get_meta('_tidesight_counted') || $order->has_status('failed')) {
             return;
         }
@@ -61,6 +63,6 @@ final class Shop
 
     private static function event(string $name, array $props, float $value): void
     {
-        echo wp_get_inline_script_tag('window.tidesight&&tidesight("track",' . wp_json_encode($name) . ',' . wp_json_encode($props, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ',' . wp_json_encode(round($value, 2)) . ');', Tag::LEAVE); // phpcs:ignore WordPress.Security.EscapeOutput
+        wp_print_inline_script_tag('window.tidesight&&tidesight("track",' . wp_json_encode($name) . ',' . wp_json_encode($props, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE) . ',' . wp_json_encode(round($value, 2)) . ');', Tag::LEAVE);
     }
 }

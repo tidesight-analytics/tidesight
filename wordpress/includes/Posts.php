@@ -40,7 +40,7 @@ final class Posts
     public static function titles(int $count = 60): array
     {
         $titles = [];
-        foreach (get_posts(['post_type' => array_values(get_post_types(['public' => true])), 'numberposts' => $count, 'meta_key' => self::META, 'orderby' => 'meta_value_num', 'order' => 'DESC']) as $p) { // phpcs:ignore WordPress.DB
+        foreach (get_posts(['post_type' => array_values(get_post_types(['public' => true])), 'numberposts' => $count, 'meta_key' => self::META, 'orderby' => 'meta_value_num', 'order' => 'DESC']) as $p) { // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- by the number that the Views column shows, for one page of wp-admin
             $title = trim(html_entity_decode(wp_strip_all_tags(get_the_title($p)), ENT_QUOTES, 'UTF-8'));
             if ($title !== '') {
                 $titles[rawurldecode(self::path($p))] = $title;
@@ -126,7 +126,7 @@ final class Posts
         }
         global $wpdb;
         $now = [];
-        foreach ($wpdb->get_results($wpdb->prepare("SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s", self::META)) as $m) { // phpcs:ignore WordPress.DB
+        foreach ($wpdb->get_results($wpdb->prepare("SELECT post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s", self::META)) as $m) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- every post's number at once, four times an hour at most
             $now[(int)$m->post_id] = (int)$m->meta_value;
         }
         foreach ($views as $id => $n) {
@@ -221,7 +221,7 @@ final class Posts
     {
         $a = shortcode_atts(['count' => 5, 'type' => 'post', 'views' => 'no'], $attributes, 'tidesight_popular');
         $types = array_values(array_filter(array_map('trim', explode(',', (string)$a['type'])), 'is_post_type_viewable'));
-        $posts = $types ? get_posts(['post_type' => $types, 'numberposts' => max(1, min(50, (int)$a['count'])), 'meta_key' => self::META, 'orderby' => 'meta_value_num', // phpcs:ignore WordPress.DB
+        $posts = $types ? get_posts(['post_type' => $types, 'numberposts' => max(1, min(50, (int)$a['count'])), 'meta_key' => self::META, 'orderby' => 'meta_value_num', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- "most read" is that number: 50 posts at most
             'order' => 'DESC', 'has_password' => false]) : [];
         $out = '';
         foreach ($posts as $p) {

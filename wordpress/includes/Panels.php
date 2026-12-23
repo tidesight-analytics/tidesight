@@ -75,7 +75,7 @@ final class Panels
             return;
         }
         self::assets();
-        $path = (string)wp_parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+        $path = (string)wp_parse_url(esc_url_raw(wp_unslash($_SERVER['REQUEST_URI'] ?? '/')), PHP_URL_PATH);
         $bar->add_node(['id' => 'tidesight', 'title' => '<span class="ab-icon" aria-hidden="true"></span><span class="ab-label" id="tidesight-bar">' . esc_html__('Statistics', 'tidesight') . '</span>',
             'href' => Page::url()]);
         $bar->add_node(['id' => 'tidesight-page', 'parent' => 'tidesight', 'title' => '<span data-tidesight="page" data-path="' . esc_attr($path) . '" data-bar="tidesight-bar"></span>',

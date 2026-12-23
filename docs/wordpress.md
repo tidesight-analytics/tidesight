@@ -1,6 +1,6 @@
 # Tidesight in WordPress
 
-The plugin is all of Tidesight, installed as any other plugin: the tracker, the collector, the analysis and the dashboard, on the website's own PHP. It works on ordinary shared hosting (PHP 8.2 or later with SQLite, which nearly every host offers), and needs neither Python, nor cron, nor a command line. **It does not run on an older PHP**, which gets no more security fixes: WordPress refuses to activate it and says why. The version is one setting in the host's control panel.
+The plugin is all of Tidesight, installed as any other plugin: the tracker, the collector, the analysis and the dashboard, on the website's own PHP. It works with WordPress 6.3 or later, on ordinary shared hosting (PHP 8.2 or later with SQLite, which nearly every host offers), and needs neither Python, nor cron, nor a command line. **It does not run on an older PHP**, which gets no more security fixes: WordPress refuses to activate it and says why. The version is one setting in the host's control panel.
 
 ## Install
 
@@ -62,6 +62,8 @@ visitor ── main.js ──▶ site-data-3f9c.php        a small file that doe
 - **A site that moves**, to another folder, host or address, needs nothing: the next page puts things in place. After a restored backup of the database, the statistics are found again in `wp-content/uploads`.
 - **A copy of the site** (staging), or another website in the same WordPress folder, keeps to its own statistics, even when it shares the original's uploads folder: it starts with none, and never writes into the original's.
 - **In a network of websites** (multisite), each has its own statistics and its own people. Imports from a Matomo on the server's own network are for the network's administrators.
+- **Other servers** are asked only for what you switch on (location databases, search engines, imports), and always through WordPress, so its proxy settings and what it blocks apply. Its scheduled tasks do that work, so it needs WordPress's own cron to run.
+- **Public pages** of a property carry neither Tidesight's name nor a link to it (`credit` in [`configuration.md`](configuration.md); the filter `tidesight_config` below can change it).
 - **Network disks**, which some hosts use, are recognised, and SQLite set to the way of writing that is safe on them.
 - **On nginx**, which ignores `.htaccess`, add `location ~ /\.ht { deny all; }` to the site's configuration if Site Health asks for it (most hosts have it already).
 

@@ -30,13 +30,21 @@ final class Setup
         return sprintf(__('This website\'s PHP lacks %s. Most hosts let you choose the PHP version and its extensions in their control panel; their support can also turn it on for you.', 'tidesight'), implode(', ', Stats::missing()));
     }
 
-    public static function deactivate(): void
+    public static function deactivate($network = false): void
     {
-        wp_clear_scheduled_hook('tidesight_hourly');
-        wp_clear_scheduled_hook('tidesight_import');
-        wp_clear_scheduled_hook('tidesight_prepare');
-        self::remove_door();
-        Store::set(['version' => '']); // activating again puts it back
+        foreach ($network && is_multisite() ? get_sites(['fields' => 'ids', 'number' => 0]) : [get_current_blog_id()] as $blog) {
+            if ($network && is_multisite()) {
+                switch_to_blog($blog);
+            }
+            foreach (['tidesight_hourly', 'tidesight_online', 'tidesight_prepare'] as $hook) {
+                wp_clear_scheduled_hook($hook);
+            }
+            self::remove_door();
+            Store::set(['version' => '']); // activating again puts it back
+            if ($network && is_multisite()) {
+                restore_current_blog();
+            }
+        }
         Caches::clear();
     }
 
@@ -212,6 +220,7 @@ final class Setup
             '',
             '[dashboard]',
             'users = { WordPress = "-" }      # nobody signs in here: WordPress knows who is who',
+            'credit = false                  # no link to Tidesight on the website\'s public pages',
             '',
         ];
         $text = implode("\n", (array)apply_filters('tidesight_config', $lines));
@@ -337,10 +346,10 @@ final class Setup
             $path = Store::slashes($path);
             return strncmp($path, $root, strlen($root)) === 0 ? '__DIR__ . ' . var_export('/' . substr($path, strlen($root)), true) : var_export($path, true);
         };
-        $text = "<?php\n// Receives this website's statistics. Made by the plugin Tidesight Analytics, which deletes it when it is deactivated.\n"
+        $text = "<?php\n// Receives this website's statistics. Made by the plugin Tidesight, which deletes it when it is deactivated.\n"
             . "// https://github.com/tidesight-analytics/tidesight\n" . Store::whose() . "\n"
             . '$tidesight = ' . $rel(dirname(TIDESIGHT_FILE) . '/hit.php') . ";\n"
-            . "if (!is_file(\$tidesight)) {\n    http_response_code(404);\n    exit;\n}\nrequire \$tidesight;\n"
+            . "if (!is_file(\$tidesight)) {\n    http_response_code(404);\n    exit;\n}\ndefine('TIDESIGHT_DOOR', true); // the plugin's files run for nobody but WordPress and this one\nrequire \$tidesight;\n"
             . "\$r = explode('&', isset(\$_SERVER['QUERY_STRING']) ? \$_SERVER['QUERY_STRING'] : '', 2);\n"
             . 'Tidesight\\WP\\hit(' . $rel(Store::data()) . ", strncmp(\$r[0], 'r=', 2) === 0 ? rawurldecode(substr(\$r[0], 2)) : '', isset(\$r[1]) ? \$r[1] : '', "
             . "\$_SERVER['SCRIPT_NAME'] . '?r=');\n";
@@ -390,7 +399,7 @@ final class Setup
     /** Whether the address visits go to answers, asked from this server. null: it could not be asked. */
     public static function answers(): ?bool
     {
-        $r = wp_remote_get(self::absolute(self::api()) . 'health', ['timeout' => 8, 'redirection' => 0, 'sslverify' => false,
+        $r = wp_remote_get(self::absolute(self::api()) . 'health', ['timeout' => 8, 'redirection' => 0, 'sslverify' => apply_filters('https_local_ssl_verify', false), // this website asks itself, as WordPress's own cron does
             'user-agent' => 'Mozilla/5.0 (WordPress; Tidesight self-test)', 'headers' => ['Referer' => home_url('/')]]);
         if (is_wp_error($r)) {
             return null;

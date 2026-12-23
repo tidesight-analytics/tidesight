@@ -28,8 +28,10 @@ final class Pages
         }
         header('X-LiteSpeed-Cache-Control: no-cache');
         return Stats::run(function () use ($path, $query) {
-            $server = array_filter($_SERVER, 'is_string');
-            $answer = Engine::ask(Engine::app(Store::config()), (string)($_SERVER['REQUEST_METHOD'] ?? 'GET'), $path, $query, $server, '');
+            $server = array_filter($_SERVER, function ($name): bool { // the request's headers, without the visitor's cookies: nobody signs in here
+                return strncmp((string)$name, 'HTTP_', 5) === 0 && $name !== 'HTTP_COOKIE' && $name !== 'HTTP_AUTHORIZATION' || in_array($name, ['HTTPS', 'SERVER_NAME', 'SERVER_PORT', 'SERVER_PROTOCOL', 'REMOTE_ADDR'], true);
+            }, ARRAY_FILTER_USE_KEY);
+            $answer = Engine::ask(Engine::app(Store::config()), strtoupper(sanitize_key($_SERVER['REQUEST_METHOD'] ?? 'GET')), $path, $query, $server, '');
             $html = false;
             foreach ($answer[1] as $h) {
                 $html = $html || (strcasecmp($h[0], 'Content-Type') === 0 && strncmp($h[1], 'text/html', 9) === 0);

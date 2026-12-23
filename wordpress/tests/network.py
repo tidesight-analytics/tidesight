@@ -8,8 +8,10 @@ A WordPress network made for tests, in folders, with a second website at /second
 from __future__ import annotations
 
 import glob
+import html
 import http.server
 import os
+import re
 import shutil
 import sys
 import threading
@@ -44,6 +46,11 @@ def main() -> int:
     page1, page2 = Browser(a.url).page("/"), Browser(a2.url).page("/")
     c1, c2 = one.config(page1), two.config(page2)
     assert first["name"] in c1["api"] and second["name"] in c2["api"], (c1, c2)
+    for base, page in ((a.url, page1), (a2.url, page2)):  # the second one is in a folder
+        src = re.search(r'<script[^>]+src="([^"]+main\.js[^"]*)"', page)
+        assert src and "://" not in src.group(1), src
+        got = Browser(a.url).ask(html.unescape(src.group(1)))
+        assert got[0] == 200 and "javascript" in got[1]["Content-Type"], (base, src.group(1), got[0])
     for c, conf, path in ((one, c1, "/"), (two, c2, "/")):
         assert c.beacon(path, conf)[0] in (200, 204)
     assert two.beacon("/hello-world/", c2)[0] in (200, 204)
@@ -140,7 +147,11 @@ def main() -> int:
     print("ok    a copy of a website inside the network keeps off the original", flush=True)
     for c in (one, two):
         c.php("\\Tidesight\\WP\\Store::set(['erase' => true]); return 1;")
+    doors = [os.path.join(a.path, c.option()["name"] + ".php") for c in (one, two)]
+    assert all(os.path.isfile(d) for d in doors), doors
     one.cli("plugin", "deactivate", "tidesight", "--network")
+    assert not any(os.path.exists(d) for d in doors), doors
+    print("ok    deactivated everywhere", flush=True)
     one.cli("plugin", "uninstall", "tidesight")
     # What the second website had before it became a copy is its own too.
     assert one.gone(os.path.join(up, first["dir"])) and all(one.gone(os.path.join(up, "sites", "2", d)) for d in (second["dir"], copied[1])), (first, second, copied)

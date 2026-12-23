@@ -1,0 +1,4 @@
+/* The plugin's settings (Page::form() in includes/Page.php). */
+#wpbody .tidesight-form p .description { display: block; width: auto; margin: 2px 0 0 26px; max-width: 640px; }
+.tidesight-role { display: inline-block; margin: 0 18px 8px 0; white-space: nowrap; }
+@media (max-width: 782px) { #wpbody .tidesight-form p .description { margin-left: 35px; } }

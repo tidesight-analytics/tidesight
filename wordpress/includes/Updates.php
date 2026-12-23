@@ -60,7 +60,7 @@ final class Updates
         if ($action !== 'plugin_information' || ($args->slug ?? '') !== 'tidesight' || !($l = self::latest())) {
             return $result;
         }
-        return (object)['name' => 'Tidesight Analytics', 'slug' => 'tidesight', 'version' => $l['version'], 'author' => 'Erwin Mayer', 'homepage' => 'https://github.com/tidesight-analytics/tidesight', 'requires' => '6.0', 'requires_php' => \Tidesight\PHP_MIN,
+        return (object)['name' => 'Tidesight', 'slug' => 'tidesight', 'version' => $l['version'], 'author' => 'Erwin Mayer', 'homepage' => 'https://github.com/tidesight-analytics/tidesight', 'requires' => '6.3', 'requires_php' => \Tidesight\PHP_MIN,
             'last_updated' => $l['date'], 'download_link' => $l['package'], 'sections' => ['changelog' => wpautop(make_clickable(esc_html($l['notes'])))]];
     }
 }

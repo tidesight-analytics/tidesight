@@ -110,7 +110,7 @@ final class Store
         $known = array_slice(array_merge(array_values(array_diff($known, [self::database()])), [self::database()]), -5);
         self::set(['databases' => $known]);
         file_put_contents($dir . '/' . self::MARK, wp_json_encode(['website' => self::real(ABSPATH), 'blog' => get_current_blog_id(), 'home' => self::home(),
-            'databases' => $known, 'network' => is_multisite(), 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
+            'databases' => $known, 'folder' => self::real($dir)], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), LOCK_EX);
     }
 
     public static function database(): string

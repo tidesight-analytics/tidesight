@@ -59,34 +59,15 @@ final class Import
         return (array)(Stats::ask('GET', 'history', ['site' => Store::get('site')])['feeds'] ?? []);
     }
 
-    /**
-     * Carries on with an import that is under way: for the browser that watches it, and in WordPress's scheduled tasks. The jobs
-     * that Stats::work() leaves to a request of their own run without WordPress, so without the other plugins' tables, and
-     * without its opinion of an address (hit.php).
-     */
-    public static function go(float $seconds = 12): void
+    /** Carries on with an import that is under way, for the browser that watches it. Should it go away: Stats::soon(). */
+    public static function go(): void
     {
-        if (!self::under_way()) {
-            return;
-        }
-        Stats::work($seconds);
-        self::later();
-    }
-
-    /** Should the browser go away. */
-    public static function later(): void
-    {
-        if (!wp_next_scheduled('tidesight_import') && self::under_way()) {
-            wp_schedule_single_event(time() + MINUTE_IN_SECONDS, 'tidesight_import');
+        if (self::under_way()) {
+            Stats::work(12);
         }
     }
 
-    public static function turn(): void
-    {
-        self::go(20);
-    }
-
-    private static function under_way(): bool
+    public static function under_way(): bool
     {
         return (bool)Stats::run(function (): bool {
             Engine::modules(['tidesight.history']);
@@ -180,7 +161,7 @@ final class Import
     /** Koko Analytics keeps sums: visitors and pageviews a day, per page and per referrer. */
     private function koko(string $table, string $from, string $to): array
     {
-        $in = "s.date BETWEEN '$from' AND '$to'";
+        $in = 's.date BETWEEN ' . self::value($from) . ' AND ' . self::value($to);
         $site = self::t('koko_analytics_site_stats');
         if ($table === 'imported_visitors') {
             return self::query("SELECT s.date, s.visitors, s.visitors AS visits, s.pageviews FROM $site s WHERE $in");
@@ -233,8 +214,8 @@ final class Import
         $sql = "SELECT {$v['day']} AS date$select, COUNT(DISTINCT {$v['who']}) AS visitors, COUNT(*) AS visits, SUM({$v['views']}) AS pageviews, "
             . "SUM({$v['bounce']}) AS bounces, SUM({$v['seconds']}) AS visit_duration FROM {$v['from']} $joins WHERE {$v['where']} GROUP BY " . implode(', ', range(1, count($columns) + 1));
         if ($table === 'imported_visitors' && $this->tool === 'wp-statistics' && self::has('statistics_summary_totals', 'views')) { // days whose visits were deleted
-            $sql .= ' UNION ALL SELECT t.date, t.visitors, t.visitors, t.views, NULL, NULL FROM ' . self::t('statistics_summary_totals') . " t WHERE t.date BETWEEN '$from' AND '$to' "
-                . "AND t.date NOT IN (SELECT v.last_counter FROM {$v['from']} WHERE {$v['where']})";
+            $sql .= ' UNION ALL SELECT t.date, t.visitors, t.visitors, t.views, NULL, NULL FROM ' . self::t('statistics_summary_totals') . ' t WHERE t.date BETWEEN ' . self::value($from) . ' AND ' . self::value($to)
+                . " AND t.date NOT IN (SELECT v.last_counter FROM {$v['from']} WHERE {$v['where']})";
         }
         return $sql;
     }
@@ -335,7 +316,7 @@ final class Import
                 $by[$table] = [[$name => 'n.uri'], $join('statistics_pages', 'n', 'page_id', "v.$column")];
             }
         }
-        return ['from' => self::t('statistics_visitor') . ' v', 'where' => "v.last_counter BETWEEN '$from' AND '$to'", 'day' => 'v.last_counter', 'who' => 'v.ID', 'views' => 'GREATEST(v.hits, 1)',
+        return ['from' => self::t('statistics_visitor') . ' v', 'where' => 'v.last_counter BETWEEN ' . self::value($from) . ' AND ' . self::value($to), 'day' => 'v.last_counter', 'who' => 'v.ID', 'views' => 'GREATEST(v.hits, 1)',
             'bounce' => '(v.hits <= 1)', 'seconds' => self::has('statistics_visitor', 'last_view') ? 'GREATEST(TIMESTAMPDIFF(SECOND, v.first_view, v.last_view), 0)' : 'NULL', 'by' => $by]; // empty: a visit from before that column
     }
 
@@ -364,7 +345,7 @@ final class Import
             return '';
         }
         $who = self::has('statistics_visitor_relationships', 'page_id') ? '(SELECT COUNT(DISTINCT r.visitor_id) FROM ' . self::t('statistics_visitor_relationships') . ' r WHERE r.page_id = p.page_id)' : '0';
-        return "SELECT p.date, p.uri AS page, $who AS visitors, $who AS visits, p.count AS pageviews FROM " . self::t('statistics_pages') . " p WHERE p.date BETWEEN '$from' AND '$to'";
+        return "SELECT p.date, p.uri AS page, $who AS visitors, $who AS visits, p.count AS pageviews FROM " . self::t('statistics_pages') . ' p WHERE p.date BETWEEN ' . self::value($from) . ' AND ' . self::value($to);
     }
 
     /** A page's address in Burst Statistics, which is moving addresses to a table of their own: [expression, join]. */
@@ -390,12 +371,12 @@ final class Import
     {
         $after = gmdate('Y-m-d', (int)strtotime($to . ' UTC') + DAY_IN_SECONDS);
         if ($kind === 'day') {
-            return ["'$from'", "'$after'"];
+            return [self::value($from), self::value($after)];
         }
         $t = array_map(function (string $day): int {
             return max(0, (new \DateTimeImmutable($day, wp_timezone()))->getTimestamp());
         }, [$from, $after]);
-        return $kind === 'unix' ? $t : ["'" . gmdate('Y-m-d H:i:s', $t[0]) . "'", "'" . gmdate('Y-m-d H:i:s', $t[1]) . "'"];
+        return [self::at($t[0], $kind), self::at($t[1], $kind)];
     }
 
     /** The day of a column, with the hour the clocks change if they do in between. */
@@ -417,15 +398,25 @@ final class Import
 
     private static function at(int $time, string $kind): string
     {
-        return $kind === 'unix' ? (string)$time : "'" . gmdate('Y-m-d H:i:s', $time) . "'";
+        return self::value($kind === 'unix' ? $time : gmdate('Y-m-d H:i:s', $time));
     }
 
     // -- the database ------------------------------------------------------------------------------------------------
 
+    // The questions depend on what each plugin's version keeps, so they are put together from parts. A value and a table's name
+    // enter one only through $wpdb->prepare(): value() and t(). The columns are names written in this file.
+
+    /** @param int|string $v */
+    private static function value($v): string
+    {
+        global $wpdb;
+        return is_int($v) ? $wpdb->prepare('%d', $v) : $wpdb->prepare('%s', $v);
+    }
+
     private static function t(string $table): string
     {
         global $wpdb;
-        return $wpdb->prefix . $table;
+        return $wpdb->prepare('%i', $wpdb->prefix . $table);
     }
 
     /** Whether a table has a column. */
@@ -433,20 +424,19 @@ final class Import
     {
         static $columns = [];
         global $wpdb;
-        $name = self::t($table);
+        $name = $wpdb->prefix . $table;
         if (!isset($columns[$name])) {
-            $there = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($name))); // phpcs:ignore WordPress.DB
-            $columns[$name] = $there ? array_map('strtolower', (array)$wpdb->get_col("SHOW COLUMNS FROM `$name`")) : []; // phpcs:ignore WordPress.DB
+            $there = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($name))); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- another plugin's table: WordPress has no function for it
+            $columns[$name] = $there ? array_map('strtolower', (array)$wpdb->get_col($wpdb->prepare('SHOW COLUMNS FROM %i', $name))) : []; // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- the same
         }
         return in_array(strtolower($column), $columns[$name], true);
     }
 
-    /** Every value in these questions is a day, a number or a name of ours: nothing in them comes from outside. */
     private static function query(string $sql): array
     {
         global $wpdb;
         $shown = $wpdb->suppress_errors(true);
-        $rows = $wpdb->get_results($sql, ARRAY_A); // phpcs:ignore WordPress.DB
+        $rows = $wpdb->get_results($sql, ARRAY_A); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- its values and tables went through prepare(): value() and t()
         $wpdb->suppress_errors($shown);
         if (!is_array($rows) || $wpdb->last_error !== '') {
             throw new \Tidesight\history\HistoryError('the database refused: ' . $wpdb->last_error);

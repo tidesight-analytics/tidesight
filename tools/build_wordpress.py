@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import sys
 
@@ -43,12 +44,46 @@ def frame(page: str) -> str:
                 '<script src="../assets/api.js"></script>\n  <script src="../assets/frame.js"></script>\n  <script type="module" src="js/main.js"></script>')
 
 
+GUARD = "defined('TIDESIGHT_DOOR') || defined('ABSPATH') || exit;\n"  # TIDESIGHT_DOOR: the small file that receives visits (Setup::door())
+SQLITE = ("// phpcs:disable WordPress.DB.RestrictedClasses -- Tidesight's statistics are SQLite files of its own, in a private folder: "
+          "this never touches WordPress's database, and $wpdb cannot open them.\n")
+
+
+def no_curl(text: str) -> str:
+    """runtime/net.php without its own way to send: every request goes through WordPress (Stats::send())."""
+    text, n = re.subn(r"/\*\* The request itself, with curl.*?\n}\n", "/** Every request goes through WordPress: Stats::send() in includes/Stats.php is the $transport. Without it, none is sent. */\n"
+                      "function send(string $method, string $url, array $headers, $body, $timeout, $sink)\n{\n    return 'WordPress is not there to send it';\n}\n", text, count=1, flags=re.S)
+    if n != 1 or "curl" in text:
+        raise SystemExit("build_wordpress.py: runtime/net.php is not as expected")
+    return text
+
+
+def guard(folder: str) -> None:
+    """Tidesight's PHP files do nothing when they are asked for by their address. WordPress.org's checks read these lines too:
+    those that mistake SQLite files for WordPress's database are told why it is not."""
+    files = [os.path.join(folder, "Engine.php")]
+    for part in ("engine", "collector"):
+        for root, _, names in os.walk(os.path.join(folder, part)):
+            files += [os.path.join(root, n) for n in names if n.endswith(".php")]
+    for path in files:
+        def change(text: str) -> str:
+            text, n = re.subn(r"^(namespace [\w\\]+;\n)", lambda m: m.group(1) + "\n" + GUARD, text, count=1, flags=re.M)
+            if n != 1:
+                raise SystemExit("build_wordpress.py: no namespace in %s" % path)
+            return text.replace("<?php\n", "<?php\n" + SQLITE, 1) if re.search(r"\\PDO\b", text) else text
+        edit(path, change)
+
+
 def build(out: str, org: bool = False) -> str:
     folder = os.path.join(out, "tidesight")
     if os.path.isdir(folder):
         shutil.rmtree(folder)
-    shutil.copytree(SOURCE, folder, ignore=shutil.ignore_patterns("tests", "*.md"))
+    shutil.copytree(SOURCE, folder, ignore=shutil.ignore_patterns("tests", "engine", "directory", "*.md"))
     build_php.engine(folder)
+    shutil.copyfile(os.path.join(SOURCE, "engine", "updates.php"), os.path.join(folder, "engine", "core", "updates.php"))  # WordPress installs new versions
+    os.remove(os.path.join(folder, "engine", "core", "updates.native.php"))
+    edit(os.path.join(folder, "engine", "runtime", "net.php"), no_curl)
+    guard(folder)
     version = build_php.version()
     main = os.path.join(folder, "tidesight.php")
     edit(main, lambda s: once(s, " * Version: 0.0.0\n", " * Version: %s\n" % version))

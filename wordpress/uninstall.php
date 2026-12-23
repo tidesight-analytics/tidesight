@@ -50,6 +50,11 @@ $tidesight_clean = function () {
             $remove($dir);
         }
         delete_option('tidesight');
+        delete_post_meta_by_key('_tidesight_counted'); // orders already counted: WooCommerce keeps them among the posts, or in tables of its own
+        $orders = $wpdb->prefix . 'wc_orders_meta';
+        if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($orders)))) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- WooCommerce may be gone already
+            $wpdb->delete($orders, ['meta_key' => '_tidesight_counted']); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.SlowDBQuery -- once, when the plugin is deleted
+        }
     }
     foreach (['tidesight_paths', 'tidesight_reported', 'tidesight_silent', 'tidesight_lock'] as $o) {
         delete_option($o);
@@ -57,9 +62,9 @@ $tidesight_clean = function () {
     foreach (['error', 'welcome', 'synced', 'private', 'trouble', 'door', 'policy'] as $t) {
         delete_transient('tidesight_' . $t);
     }
-    $wpdb->delete($wpdb->postmeta, ['meta_key' => '_tidesight_views']); // phpcs:ignore WordPress.DB
+    delete_post_meta_by_key('_tidesight_views');
     wp_clear_scheduled_hook('tidesight_hourly');
-    wp_clear_scheduled_hook('tidesight_import');
+    wp_clear_scheduled_hook('tidesight_online');
     wp_clear_scheduled_hook('tidesight_prepare');
 };
 
