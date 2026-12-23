@@ -162,7 +162,7 @@ function updateCard(up, refresh, retry, fetchState) {
     return b;
   };
   const last = up.last_update, req = up.request;
-  if (up.state === 'failed') say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + '. Nothing was changed.');
+  if (up.state === 'failed') say(' warn', 'alert', 'The update to ' + last.to + ' failed (' + fmt.ago(last.at) + '): ' + last.error + (last.stuck ? '. This is tried again every few minutes.' : '. Nothing was changed.'));
   else if (up.state === 'rolled_back') say('', 'info', 'Rolled back from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + '.');
   else if (!req && last && last.to === up.current && !last.error && !last.rollback) {
     say('', 'check', 'Updated from ' + last.from + ' to ' + last.to + ' ' + fmt.ago(last.at) + (last.requested_by ? ' (asked for by ' + last.requested_by + ')' : last.automatic ? ' (by itself)' : '') + '.');

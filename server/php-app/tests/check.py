@@ -175,7 +175,7 @@ class Check:
         """A version that installs itself and whose pages fail: the one before comes back. The website is a second server,
         because php -S answers one request at a time, and the jobs run in the first."""
         port = free_port()
-        website = subprocess.Popen([*self.a.php.split(), "-d", "opcache.enable_cli=0", "-S", "127.0.0.1:%d" % port, "-t", self.site, os.path.join(self.top, "router.php")],
+        website = subprocess.Popen([*self.a.php.split(), "-S", "127.0.0.1:%d" % port, "-t", self.site, os.path.join(self.top, "router.php")],
                                    stdout=self.log, stderr=self.log)
         toml = os.path.join(self.data, "tidesight.toml")
         with open(toml, encoding="utf-8") as fh:
@@ -199,7 +199,13 @@ class Check:
             st = self.api("update")
             assert "did not answer" in st["last_update"]["error"] and st["last_update"]["automatic"] and st["state"] == "failed", st
             assert st["current"] == old and st["automatic"]["why"] == "failed" and self.github.asked == 1, st
-            assert urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=60).status == 200
+            for n in range(20):  # PHP looks every two seconds whether the code that it keeps has changed
+                try:
+                    assert urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=60).status == 200
+                    break
+                except urllib.error.HTTPError:
+                    assert n < 19
+                    time.sleep(0.5)
             self.github.version = old.split(".")[0] + ".99.1"
             self.github.archive = self.github.made()  # mended, under a later number
             os.remove(os.path.join(self.data, "update.json"))

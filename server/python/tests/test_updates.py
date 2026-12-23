@@ -666,15 +666,34 @@ def test_a_version_that_is_there_is_not_installed_over_itself(cfg, tmp_path, alo
 
 
 def test_passenger_s_file_is_above_the_folder_that_the_web_shows(cfg, tmp_path, alone):
-    site, entry = str(tmp_path / "site"), {"server/python/passenger_wsgi.py": "# old\n"}
+    site, entry = str(tmp_path / "site"), {"server/python/passenger_wsgi.py": "# tidesight, old\n"}
     code_tree(alone.app, __version__, extra=entry)
-    write(os.path.join(site, "passenger_wsgi.py"), "# old\n")
+    write(os.path.join(site, "passenger_wsgi.py"), "# tidesight, old\n")
+    write(str(tmp_path / "passenger_wsgi.py"), "# another program\n")
     write(os.path.join(site, ".htaccess"), "# somebody else's\n")
     os.makedirs(os.path.join(site, "public"))
-    entry["server/python/passenger_wsgi.py"] = "# new\n"
+    entry["server/python/passenger_wsgi.py"] = "# tidesight, new\n"
     done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9", extra=entry), code_dir=alone.app, web_dirs=[os.path.join(site, "public")])
     with open(os.path.join(site, "passenger_wsgi.py"), encoding="utf-8") as fh:
-        assert fh.read() == "# new\n" and "to_do" not in done and os.path.exists(os.path.join(site, "tmp", "restart.txt"))
+        assert fh.read() == "# tidesight, new\n" and "to_do" not in done and os.path.exists(os.path.join(site, "tmp", "restart.txt"))
+    write(os.path.join(site, "passenger_wsgi.py"), "# tidesight, mine\n")
+    os.rename(alone.app, str(tmp_path / "code"))  # the code elsewhere
+    entry["server/python/passenger_wsgi.py"] = "# tidesight, newer\n"
+    done = updates.install_now(cfg, "9.9.10", download=release(tmp_path, "9.9.10", extra=entry), code_dir=str(tmp_path / "code"), web_dirs=[os.path.join(site, "public"), site])
+    assert len(done["to_do"]) == 1 and "edited by hand" in done["to_do"][0] and not os.path.exists(str(tmp_path / "tmp"))
+
+
+def test_the_version_before_cannot_be_put_back_yet(cfg, tmp_path, alone, monkeypatch):
+    answers = [(200, __version__), (None, None)]
+    monkeypatch.setattr(webcheck, "health", lambda cfg: answers.pop(0) if len(answers) > 1 else answers[0])
+    back = updates._swap_back
+    monkeypatch.setattr(updates, "_swap_back", lambda *args: (_ for _ in ()).throw(PermissionError("in use")))
+    done = updates.install_now(cfg, "9.9.9", download=release(tmp_path, "9.9.9"), code_dir=alone.app)
+    assert done["stuck"] and "in use" in done["error"] and updates.phase(cfg) == "failed" and updates.state(cfg)["request"]
+    monkeypatch.setattr(updates, "_swap_back", back)  # nothing uses the folder any more: the next cron run
+    done = updates.run_requested(cfg, code_dir=alone.app)
+    assert done["refused"] and "%s was put back" % __version__ in done["error"] and updates._announced_version(alone.app) == __version__
+    assert updates.state(cfg)["request"] is None and "stuck" not in done
 
 
 def test_the_first_line_of_the_entry_point_after_a_stop_and_in_a_release(cfg, tmp_path):

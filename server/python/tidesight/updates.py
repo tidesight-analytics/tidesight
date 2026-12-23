@@ -78,6 +78,10 @@ class Refused(UpdateError):
     """This release does not run here: trying again on the same server would not change that."""
 
 
+class Stuck(UpdateError):
+    """The website does not answer, and the version before could not be put back: the next cron run tries again."""
+
+
 def parse_version(text: Any) -> Optional[Tuple[int, int, int]]:
     m = VERSION_RE.match(text) if isinstance(text, str) else None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
@@ -179,6 +183,9 @@ def phase(cfg: Any) -> str:
     if req:
         if not _abandoned(cfg, req):
             return "installing"
+        last = _read(_path(cfg, STATE_FILE)).get("last_update")
+        if isinstance(last, dict) and last.get("stuck") and last.get("to") == req.get("version"):
+            return "failed"
         return "installed" if _announced_version(CODE_DIR) == req.get("version") else "interrupted"
     doc = _read(_path(cfg, STATE_FILE))
     latest = parse_version(doc.get("latest"))
@@ -417,6 +424,14 @@ def _as_owner_wrote(target: str, old: str) -> Optional[bytes]:
     return mine if rest == body and mine.startswith(b"#!") and first.startswith(b"#!") else None
 
 
+def _is_ours(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return b"tidesight" in fh.read()
+    except OSError:
+        return False
+
+
 TRIAL_FILES = ("on-trial", "put-back")  # _trial(): never carried over to a new version
 
 
@@ -509,9 +524,11 @@ def _follow_web_copies(done: Dict[str, Any], code_dir: str, web_dirs: Optional[L
     to do by hand is in `notes`, and again in `to_do`, for the Status page: it does not make the update a failure."""
     notes, to_do, previous = done["notes"], [], done["previous"]
     passenger = ("passenger_wsgi.py", "passenger_wsgi.py")
-    folders = [(web, (("tidesight.fcgi", "tidesight.fcgi"), (".htaccess", "web.htaccess"), passenger)) for web in web_dirs or []]
-    folders.append((os.path.dirname(code_dir), (passenger,)))  # Passenger's own folder, above the public/ that it serves
-    for web, copies in folders:
+    folders = {os.path.realpath(web): (("tidesight.fcgi", "tidesight.fcgi"), (".htaccess", "web.htaccess"), passenger) for web in web_dirs or []}
+    for above in [os.path.dirname(web) for web in folders] + [os.path.dirname(code_dir)]:  # Passenger's own folder has public/ in it
+        if above not in folders and _is_ours(os.path.join(above, "passenger_wsgi.py")):
+            folders[above] = (passenger,)
+    for web, copies in folders.items():
         for copy, source in copies:
             target = os.path.join(web, copy)
             if not os.path.exists(target):
@@ -623,7 +640,10 @@ def _keep_or_go_back(cfg: Any, version: str, code_dir: str, web_dirs: Optional[L
     if answers:
         _trial(code_dir + ".previous", False)
         return
-    back = _swap_back(code_dir, web_dirs)
+    try:
+        back = _swap_back(code_dir, web_dirs)
+    except OSError as exc:  # its folder is in use, for one
+        raise Stuck("the website does not answer, and the version before could not be put back (%s)" % exc)
     _trial(code_dir, False)
     gone = os.path.join(os.path.dirname(code_dir), ".%s.update-%s" % (os.path.basename(code_dir), secrets.token_hex(4)))
     os.rename(code_dir + ".previous", gone)  # nobody goes back to a version that does not work
@@ -640,6 +660,8 @@ def _failure(cfg: Any, version: str, about: Dict[str, Any], exc: Exception) -> D
     result = dict(about, error=str(exc), to=version, at=int(time.time() * 1000), on=runtime.state()["version"], tries=1)
     if isinstance(exc, Refused):
         result["refused"] = True
+    if isinstance(exc, Stuck):
+        result["stuck"] = True
     if isinstance(last, dict) and last.get("error") and last.get("to") == version and last.get("on") == result["on"]:
         result["tries"] += last.get("tries", 1)
     log.error("the update to %s failed: %s", version, exc)
@@ -665,7 +687,8 @@ def _carry_out(cfg: Any, version: str, about: Dict[str, Any], code_dir: str, dow
     except Exception as exc:  # nothing changed: say why on the Status page
         result = _failure(cfg, version, about, exc)
     _remember(cfg, result)
-    cancel(cfg)
+    if not result.get("stuck"):
+        cancel(cfg)
     return result
 
 
@@ -685,7 +708,8 @@ def _take_over(cfg: Any, req: Dict[str, Any], about: Dict[str, Any], code_dir: s
     except Exception as exc:
         result = _failure(cfg, version, about, exc)
     _remember(cfg, result)
-    cancel(cfg)
+    if not result.get("stuck"):
+        cancel(cfg)
     return result
 
 

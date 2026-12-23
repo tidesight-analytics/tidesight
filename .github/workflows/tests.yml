@@ -90,6 +90,7 @@ jobs:
         run: |
           wp core download --path="$SITE" --version=${{ matrix.wp }}
           wp config create --path="$SITE" --dbname=wordpress --dbuser=root --dbpass=test --dbhost=127.0.0.1
+          wp config set WP_AUTO_UPDATE_CORE false --raw --path="$SITE" # else the old one replaces itself during the checks
           wp core install --path="$SITE" --url="$URL" --title=Test --admin_user=admin --admin_password=admin-test \
             --admin_email=admin@example.com --skip-email
           PHP_CLI_SERVER_WORKERS=6 nohup wp server --path="$SITE" --host=127.0.0.1 --port=8080 > server.log 2>&1 &
@@ -101,6 +102,7 @@ jobs:
       - name: Imports from other statistics plugins
         if: matrix.imports
         run: |
+          wp --path="$SITE" plugin install _wordpress/tidesight-wordpress.zip --activate # the checks end with its deletion
           wp --path="$SITE" plugin install koko-analytics burst-statistics independent-analytics wp-statistics --activate
           wp --path="$SITE" eval '\KokoAnalytics\get_migrations()->ensure_current(); \IAWP\Migrations\Migrations::create_or_migrate();'
           wp --path="$SITE" eval-file wordpress/tests/import.php
