@@ -189,7 +189,7 @@ def write_json(cols: List[Column], rows: Iterable[List[Any]], meta: List[Tuple[s
 _XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff￾￿]")
 
 
-def _x(text: Any) -> str:
+def _xml(text: Any) -> str:
     s = _XML_BAD.sub("", str(text))[:32767]
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
@@ -212,7 +212,7 @@ def _sheet(cols: List[Column], rows: List[List[Any]], widths: Optional[List[int]
         width = (widths[i] if widths else None) or max(10, min(60, max([len(c.label)] + [len(_cell_text(r[i])) for r in rows[:200]]) + 2))
         out.append('<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i + 1, i + 1, width))
     out.append("</cols><sheetData>")
-    out.append('<row r="1">' + "".join('<c r="%s1" t="inlineStr" s="1"><is><t>%s</t></is></c>' % (_col_name(i), _x(c.label))
+    out.append('<row r="1">' + "".join('<c r="%s1" t="inlineStr" s="1"><is><t>%s</t></is></c>' % (_col_name(i), _xml(c.label))
                                        for i, c in enumerate(cols)) + "</row>")
     for n, row in enumerate(rows, start=2):
         cells = []
@@ -226,7 +226,7 @@ def _sheet(cols: List[Column], rows: List[List[Any]], widths: Optional[List[int]
                 style = ' s="2"' if cols[i].kind == "rate" else ""
                 cells.append('<c r="%s"%s><v>%s</v></c>' % (ref, style, repr(v) if isinstance(v, float) else v))
             else:
-                cells.append('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, _x(v)))
+                cells.append('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>' % (ref, _xml(v)))
         out.append('<row r="%d">%s</row>' % (n, "".join(cells)))
     out.append("</sheetData>")
     if autofilter and cols:
@@ -263,7 +263,7 @@ def write_xlsx(cols: List[Column], rows: List[List[Any]], meta: List[Tuple[str, 
             'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             '<sheets><sheet name="%s" sheetId="1" r:id="rId1"/><sheet name="About" sheetId="2" r:id="rId2"/></sheets>'
             '<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">\'%s\'!$A$1:$%s$%s</definedName></definedNames>'
-            '</workbook>' % (_x(sheet_name), _x(sheet_name).replace("'", "''"), re.sub(r"\d", "", last),
+            '</workbook>' % (_xml(sheet_name), _xml(sheet_name).replace("'", "''"), re.sub(r"\d", "", last),
                              re.sub(r"\D", "", last))),
         "xl/_rels/workbook.xml.rels": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'

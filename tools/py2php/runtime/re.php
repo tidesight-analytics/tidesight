@@ -29,7 +29,7 @@ class error extends P\Exception_ {}
  * A Python pattern in PCRE's syntax. $unicode: for PCRE's UTF-8 mode; else for text known to be ASCII, where the
  * other characters of a class cannot match and are left out ($bytes: a pattern for bytes, kept as it is).
  */
-function translate(string $p, bool $unicode, bool $bytes = false): string
+function to_pcre(string $p, bool $unicode, bool $bytes = false): string
 {
     $p = \str_replace("\0", '\\x00', $p);            // PHP before 8.2 refuses the character itself
     $out = '';
@@ -146,7 +146,7 @@ final class Pattern
     {
         $k = ($unicode ? 'u' : 'a') . $how . ($jit ? '' : 'n');
         if (!isset($this->forms[$k])) {
-            $p = translate(P\plain($this->pattern), $unicode, !\is_string($this->pattern));
+            $p = to_pcre(P\plain($this->pattern), $unicode, !\is_string($this->pattern));
             if ($how === 'F') {
                 $p = '(?:' . $p . ($this->flags & 64 ? "\n" : '') . ')\\z';
             }
