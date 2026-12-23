@@ -47,7 +47,7 @@ def main() -> int:
     c1, c2 = one.config(page1), two.config(page2)
     assert first["name"] in c1["api"] and second["name"] in c2["api"], (c1, c2)
     for base, page in ((a.url, page1), (a2.url, page2)):  # the second one is in a folder
-        src = re.search(r'<script[^>]+src="([^"]+main\.js[^"]*)"', page)
+        src = re.search(r"""<script[^>]+src=["']([^"']+main\.js[^"']*)["']""", page)
         assert src and "://" not in src.group(1), src
         got = Browser(a.url).ask(html.unescape(src.group(1)))
         assert got[0] == 200 and "javascript" in got[1]["Content-Type"], (base, src.group(1), got[0])

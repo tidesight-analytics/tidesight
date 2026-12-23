@@ -181,7 +181,7 @@ class Check:
         page = Browser(self.url).page("/")
         c = self.config(page)
         assert c["cookieless"] == 1 and c["api"].startswith("/") and "tidesight" not in (c["api"] + c["files"]), c
-        script = re.search(r'<script[^>]+src="([^"]+main\.js[^"]*)"', page)
+        script = re.search(r"""<script[^>]+src=["']([^"']+main\.js[^"']*)["']""", page)
         assert script and "://" not in script.group(1), "no tracker script, or one that names the host: " + str(script)
         for f in (html.unescape(script.group(1)), c["api"] + "config.js&site=" + c["site"]):
             status, h, text = Browser(self.url).ask(f)

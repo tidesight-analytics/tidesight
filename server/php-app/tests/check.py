@@ -243,7 +243,11 @@ class Check:
         self.ask("/dashboard/")
         assert os.path.isdir(old)  # the job may still be asking
         os.utime(os.path.join(old, "on-trial"), (1, 1))
-        self.ask("/dashboard/")
+        for _ in range(20):  # PHP looks every two seconds whether the code that it keeps has changed: until then nothing is broken
+            self.ask("/dashboard/")
+            if not os.path.exists(old):
+                break
+            time.sleep(0.5)
         assert self.ask("/dashboard/")[0] == 200 and not os.path.exists(old)
         self.jobs(lambda: self.said().get("last_update", {}).get("to") == "0.98.0")
         st = self.api("update")
