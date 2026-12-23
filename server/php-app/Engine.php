@@ -215,12 +215,13 @@ final class Engine
     /**
      * What `jobs.py cron` does (visits from the raw events, reports, imports), within about $seconds.
      * Safe to call at any time and from several processes: one at a time works, the others return at once.
+     * $offline: without the jobs that ask other servers.
      */
-    public static function work(string $config, float $seconds, string $json = ''): array
+    public static function work(string $config, float $seconds, string $json = '', bool $offline = false): array
     {
         self::modules(['tidesight.jobs', 'tidesight.enrich.pipeline']);
         \Tidesight\enrich\pipeline\_G::$REBUILDS_IN_SLICES = true;     // hosts stop PHP after a while
-        $done = \Tidesight\jobs\cmd_cron(\Tidesight\config\load($config), (object)['max_seconds' => $seconds]);
+        $done = \Tidesight\jobs\cmd_cron(\Tidesight\config\load($config), (object)['max_seconds' => $seconds, 'offline' => $offline]);
         if ($json !== '') {
             self::resolve($config, $json);
         }

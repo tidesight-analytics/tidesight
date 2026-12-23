@@ -123,8 +123,10 @@ def _step(cfg: Config, out: Dict[str, Any], name: str, fn: Callable[..., Any], *
 
 def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     """The usual every-few-minutes run: one :func:`_step` after the other, each within a time budget. Safe to run
-    every minute. The output has a key per job that did something, and `failed`, the names of those that failed."""
+    every minute. The output has a key per job that did something, and `failed`, the names of those that failed.
+    --offline leaves out the jobs that ask other servers, for whoever runs those apart (the WordPress plugin does)."""
     out: Dict[str, Any] = {}
+    online = not getattr(args, "offline", False)
     began = time.time()
     states.cron_started(cfg)
     _step(cfg, out, "load_spool", _cron_spool, cfg)
@@ -134,13 +136,15 @@ def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     _step(cfg, out, "resolved_config", _cron_resolved_config, cfg)
     if cfg.dashboard["users"]:  # a setup code made by a process that had not seen the first user yet
         users_mod.remove_setup_code(cfg.data_dir)
-    _step(cfg, out, "web_check", _cron_web_check, cfg)
-    _step(cfg, out, "search_engines", _cron_search_engines, cfg, min(30.0, max(5.0, args.max_seconds * 0.6)))
-    _step(cfg, out, "history", _cron_history, cfg, min(25.0, max(5.0, args.max_seconds * 0.5)))
-    _step(cfg, out, "geo_update", _cron_geo_update, cfg, max(5.0, args.max_seconds - (time.time() - began)))
+    if online:
+        _step(cfg, out, "web_check", _cron_web_check, cfg)
+        _step(cfg, out, "search_engines", _cron_search_engines, cfg, min(30.0, max(5.0, args.max_seconds * 0.6)))
+        _step(cfg, out, "history", _cron_history, cfg, min(25.0, max(5.0, args.max_seconds * 0.5)))
+        _step(cfg, out, "geo_update", _cron_geo_update, cfg, max(5.0, args.max_seconds - (time.time() - began)))
     _step(cfg, out, "update_settled", _cron_update_settled, cfg)
-    _step(cfg, out, "update_available", _cron_update_available, cfg)
-    _step(cfg, out, "update", _cron_update, cfg)  # last, when nothing else runs here
+    if online:
+        _step(cfg, out, "update_available", _cron_update_available, cfg)
+        _step(cfg, out, "update", _cron_update, cfg)  # last, when nothing else runs here
     states.cron_finished(cfg)
     return out
 
@@ -786,6 +790,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("cron", help="load the spool, enrich, roll up (run every few minutes)")
     p.add_argument("--max-seconds", type=float, default=50.0)
+    p.add_argument("--offline", action="store_true", help="only the jobs that ask no other server")
     p.set_defaults(func=cmd_cron)
 
     p = sub.add_parser("enrich", help="process new raw hits into derived.db")

@@ -125,6 +125,16 @@ def test_a_message_for_the_command_line_does_not_end_the_run(made, monkeypatch):
     assert jobs.cmd_cron(cfg, ARGS)["search_engines"] == {"error": "name the engine"} and "update" in cfg.ran
 
 
+def test_offline_leaves_out_what_asks_other_servers(made, monkeypatch):
+    cfg = made('[enrich]\ngeo_refresh_days = 14\n')
+    ran = cfg.ran
+    monkeypatch.setattr(jobs, "geo_refresh", lambda cfg, **kw: ran.append("geo_update") or {})
+    out = jobs.cmd_cron(cfg, argparse.Namespace(max_seconds=5.0, offline=True))
+    assert "enrich" in out and ran == []
+    jobs.cmd_cron(cfg, ARGS)
+    assert sorted(ran) == ["geo_update", "history", "search_engines", "update", "web_check"]
+
+
 def test_maxmind_without_its_account_leaves_the_other_databases(made, monkeypatch):
     cfg = made('[enrich]\ngeo_refresh_days = 14\nmaxmind_license_key = "k"\ngeo_mirror = false\n')
     monkeypatch.setattr(geo_update, "download_dbip", lambda dest, kinds, until=None: cfg.ran.append("dbip") or [])
