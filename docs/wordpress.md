@@ -45,19 +45,19 @@ With WooCommerce, products added to the cart, checkouts and orders become the ev
 ## How it works
 
 ```
-visitor ── main.js ──▶ site-data-3f9c.php        a small file that does not load WordPress
+visitor ── ts.js ──▶ receive.php        a small file of the plugin that does not load WordPress
                           │ appends the visit
                           ▼
-        wp-content/uploads/.ht.…/events.db       a private folder, random name, checked by Site Health
+        wp-content/uploads/tidesight/.ht.…/events.db   a private folder, random name, checked by Site Health
                           │ once a minute at most, apart from visitors' requests
                           ▼
                        derived.db ──▶ WordPress (admin-ajax.php) ──▶ the dashboard, widgets, toolbar
 ```
 
 - **Page caches:** the tag is the same on every page and for every visitor, so cached pages count too. The plugin empties the caches it knows when it is activated and when the tag changes, and asks plugins that delay or merge scripts to leave this one alone.
-- **Ad blockers:** the script and the address visits go to have neutral names on the website's own domain.
+- **Ad blockers:** the script and the address visits go to (`…/receive.php?site-data-…`) are on the website's own domain.
 - **Firewalls** (ModSecurity, on many shared hosts) take some of what an analytics tool sends for an attack. Visits, recordings and the dashboard's requests that one refuses go out again in a form that passes, and from then on at once.
-- **Where the website's folder cannot be written**, WordPress receives the visits itself. That works too, at the cost of a page load per visit; Site Health says which of the two is in use. The small file is put back by the next page if somebody deletes it.
+- **Where that file cannot run** (some hosts and security plugins allow no PHP file in the plugins' folder) or the uploads are not in their usual place, WordPress receives the visits itself, before it loads the theme or makes a page. Site Health says which of the two is in use; it is looked at again once a day.
 - **The WordPress database** holds only the plugin's settings and each post's number of views. Everything else is in SQLite files of the private folder, which backups of `wp-content/uploads` include.
 - **A site that moves**, to another folder, host or address, needs nothing: the next page puts things in place. After a restored backup of the database, the statistics are found again in `wp-content/uploads`.
 - **A copy of the site** (staging), or another website in the same WordPress folder, keeps to its own statistics, even when it shares the original's uploads folder: it starts with none, and never writes into the original's.

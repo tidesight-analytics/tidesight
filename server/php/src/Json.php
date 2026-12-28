@@ -60,9 +60,7 @@ final class Json
     public static function init()
     {
         if (self::$shortest === null) {
-            if (function_exists('ini_set')) { // else the shortest repr is searched with sprintf
-                @ini_set('serialize_precision', '-1');
-            }
+            Util::setting('serialize_precision', '-1'); // PHP's own value, if the host kept it; else the shortest repr is searched with sprintf
             self::$shortest = json_encode(0.1) === '0.1' && json_encode(1 / 3) === '0.3333333333333333';
         }
     }

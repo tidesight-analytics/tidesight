@@ -121,7 +121,7 @@ final class Stats
         self::$app->who = $user;
         self::$app->manages = $admin;
         $server = ['HTTP_X_TIDESIGHT' => '1', 'HTTP_ACCEPT' => 'application/json', 'CONTENT_TYPE' => 'application/json',
-            'REMOTE_ADDR' => (string)($_SERVER['REMOTE_ADDR'] ?? '127.0.0.1'), 'SERVER_NAME' => 'wordpress', 'SERVER_PORT' => is_ssl() ? '443' : '80',
+            'REMOTE_ADDR' => Server::get('REMOTE_ADDR') ?: '127.0.0.1', 'SERVER_NAME' => 'wordpress', 'SERVER_PORT' => is_ssl() ? '443' : '80',
             'HTTP_HOST' => (string)wp_parse_url(home_url(), PHP_URL_HOST), 'HTTPS' => is_ssl() ? 'on' : ''];
         $answer = Engine::ask(self::$app, $method, '/dashboard/api/' . $endpoint, $query, $server, $body);
         if ($method !== 'GET' && $answer[0] < 400) {
@@ -169,8 +169,7 @@ final class Stats
     {
         self::engine();
         if ($seconds <= 0) {
-            $door = Setup::api(true);
-            Engine::later(Store::data(), 'jobs', 60, $door . 'jobs', false, function (float $s) {
+            Engine::later(Store::data(), 'jobs', 60, [self::class, 'knock'], false, function (float $s) {
                 self::work($s);
             });
             return null;
@@ -185,6 +184,13 @@ final class Stats
             wp_clear_scheduled_hook('tidesight_online');
         }
         return $done;
+    }
+
+    /** The website asks itself for a slice of the jobs, and does not wait for it. Where it cannot reach itself, later() sees that nothing came of it. */
+    public static function knock(): bool
+    {
+        return !is_wp_error(wp_remote_post(home_url('/') . '?' . Store::get('name') . '=jobs', ['blocking' => false, 'timeout' => 1, 'redirection' => 0,
+            'sslverify' => apply_filters('https_local_ssl_verify', false)])); // as WordPress's own cron
     }
 
     /**

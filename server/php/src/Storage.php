@@ -982,8 +982,12 @@ final class ProcessBudgets
         if (PHP_SAPI === 'cgi') {
             return false;
         }
-        return PHP_SAPI !== 'cgi-fcgi' || isset($_SERVER['FCGI_ROLE'])
-            || (function_exists('getenv') && getenv('FCGI_ROLE') !== false);
+        // <alone>
+        if (isset($_SERVER['FCGI_ROLE'])) { // where getenv() is disabled
+            return true;
+        }
+        // </alone>
+        return PHP_SAPI !== 'cgi-fcgi' || (function_exists('getenv') && getenv('FCGI_ROLE') !== false);
     }
 
     /** The database of a data directory's spool allowances, or false. */

@@ -23,7 +23,8 @@ define('TIDESIGHT_MANAGED_BY', 'WordPress'); // new versions come from the Plugi
 require_once __DIR__ . '/collector/requires.php';
 if (Tidesight\php_warning() !== '') { // WordPress refuses to activate the plugin on an older PHP; this is one the host changed to afterwards
     $tidesight_why = function () {
-        if (current_user_can('activate_plugins')) {
+        $screen = get_current_screen();
+        if (current_user_can('activate_plugins') && $screen && preg_match('/^(plugins|dashboard)(-network)?$|tidesight/', $screen->id)) {
             $refused = Tidesight\php_refused(true);
             echo '<div class="notice notice-', $refused !== '' ? 'error' : 'warning', '"><p>', $refused !== '' ? '' : '<strong>Tidesight:</strong> ',
                 esc_html($refused !== '' ? $refused : Tidesight\php_warning()), ' ', esc_html__('Leave Tidesight activated until then: on this PHP, WordPress would not let you activate it again.', 'tidesight'), '</p></div>';
@@ -33,6 +34,10 @@ if (Tidesight\php_warning() !== '') { // WordPress refuses to activate the plugi
     add_action('network_admin_notices', $tidesight_why);
 }
 if (Tidesight\php_refused(true) !== '') { // too old to read the rest
+    $tidesight_name = (string)(get_option('tidesight')['name'] ?? '');
+    if ($tidesight_name !== '' && strpos(sanitize_text_field(wp_unslash($_SERVER['QUERY_STRING'] ?? '')), $tidesight_name . '=') === 0) {
+        Tidesight\require_php(true); // a visit: "not now", and the browser keeps it
+    }
     add_shortcode('tidesight_views', '__return_empty_string'); // not left as they are written in the posts
     add_shortcode('tidesight_popular', '__return_empty_string');
     return;

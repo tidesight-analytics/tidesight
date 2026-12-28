@@ -44,7 +44,7 @@ Activate it, and it counts. There is nothing to configure and no code to paste.
 **Made for WordPress sites**
 
 * Works behind page caches, and leaves cached pages cached
-* Loads without holding your page back, in about 9 KB. Visits are received by one small file that does not load WordPress
+* Loads without holding your page back, in about 9 KB. Visits are received by one small file of the plugin that does not load WordPress
 * Keeps its statistics in files of its own, so your WordPress database stays small
 * Counts orders and carts in WooCommerce, with their amounts
 * Counts messages sent with Contact Form 7, WPForms, Gravity Forms, Elementor, Fluent Forms, Ninja Forms, Formidable and Forminator
@@ -75,7 +75,7 @@ It needs PHP 8.2 or later with SQLite, which nearly every host offers. Older ver
 
 = Does it slow my site down? =
 
-The script loads beside your page and never holds it back. Visits go to a small file that answers in a few milliseconds without loading WordPress, and reports are prepared apart from your visitors' requests.
+The script loads beside your page and never holds it back. Visits go to a small file of the plugin that answers in a few milliseconds without loading WordPress. (Where a host allows no such file, WordPress receives them.) Reports are prepared apart from your visitors' requests.
 
 = Do I need a cookie banner? =
 
@@ -91,7 +91,7 @@ Yes. Figures of Koko Analytics, Burst Statistics, Independent Analytics and WP S
 
 = Where are my statistics kept? =
 
-In a private folder with a random name in wp-content/uploads, which your backups of the site include. Tidesight checks that nobody can download it. When you delete the plugin they stay, unless you choose otherwise in its settings.
+In a private folder with a random name in wp-content/uploads/tidesight, which your backups of the site include. Tidesight checks that nobody can download it. When you delete the plugin they stay, unless you choose otherwise in its settings.
 
 = How do I count other websites too? =
 
@@ -99,9 +99,7 @@ Add a property in the dashboard: it gives you the line to paste in the other web
 
 = Which files does it write outside its own folder? =
 
-* `site-data-….php` (a few random characters), in your website's main folder: the small file that receives visits. It loads neither WordPress nor other plugins, which is what keeps a visit to a few milliseconds. Where it cannot be written, WordPress receives the visits. Deactivating the plugin deletes it.
-* `wp-content/uploads/.ht.…`: the private folder with your statistics.
-* `wp-content/uploads/site-data-…`: a copy of the script that counts, under a name that says nothing about statistics, as blocking lists go by names. Deleting the plugin deletes it.
+Only `wp-content/uploads/tidesight`, besides temporary files: in it, a private folder with a random name (`.ht.…`) holds your statistics, the plugin's settings for them, and its log.
 
 = How does the dashboard work inside WordPress? =
 
@@ -125,7 +123,7 @@ Tidesight sends no visitor data anywhere. It contacts these services only once y
 
 All of it is public, at [github.com/tidesight-analytics/tidesight](https://github.com/tidesight-analytics/tidesight), under the MIT licence. This plugin is one program that also runs without WordPress, so parts of it are made from others by `python tools/build_wordpress.py --org`, which writes exactly this plugin:
 
-* `includes/`, `assets/`, `tidesight.php`, `hit.php`, `uninstall.php`: written for WordPress, in `wordpress/`.
+* `includes/`, `assets/`, `tidesight.php`, `receive.php`, `hit.php`, `uninstall.php`: written for WordPress, in `wordpress/`.
 * `engine/` and `Engine.php`: PHP translated from the Python of `server/python` by `tools/py2php`. It is readable, neither minified nor hidden; to change it, change the Python. It keeps the statistics in SQLite files of its own, which `$wpdb` cannot open: that is why it uses PDO, and only for them. `Engine.php`, which starts it, is in `server/php-app/`; `engine/core/updates.php` is written for WordPress, which installs new versions itself, in `wordpress/engine/`.
 * `collector/`: from `server/php`.
 * `tracker/build/`: minified from `tracker/src` by `npm ci` and `npm run build` in `tracker/`. `rrweb-record.js` is [rrweb](https://github.com/rrweb-io/rrweb) 2.1.7 (MIT).
@@ -139,6 +137,10 @@ All of it is public, at [github.com/tidesight-analytics/tidesight](https://githu
 4. The settings
 
 == Changelog ==
+
+= 1.4.2 =
+* Everything the plugin writes is in wp-content/uploads/tidesight. The small file that receives the visits is in the plugin's own folder, no longer in the website's. An installation of 1.4.1 is moved by itself, with its statistics.
+* Tidesight's menu is at the end of WordPress's.
 
 = 1.4.1 =
 * The first version for WordPress.

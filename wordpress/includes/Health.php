@@ -45,7 +45,7 @@ final class Health
         if ($known === 'yes') {
             return true;
         }
-        $r = wp_remote_get(wp_upload_dir(null, false)['baseurl'] . '/' . Store::get('dir') . '/private.txt', ['timeout' => 8, 'sslverify' => apply_filters('https_local_ssl_verify', false)]);
+        $r = wp_remote_get(wp_upload_dir(null, false)['baseurl'] . (Store::outside() ? '/' : '/tidesight/') . Store::get('dir') . '/private.txt', ['timeout' => 8, 'sslverify' => apply_filters('https_local_ssl_verify', false)]);
         if (is_wp_error($r)) {
             return null;
         }
@@ -110,9 +110,9 @@ final class Health
                 __('The address visitors\' browsers write to, <code>%s</code>, does not answer. A security plugin or your host may refuse it: allow that address there.', 'tidesight'), esc_html(Setup::absolute(Setup::api()))
             ));
         }
-        return self::answer('tidesight_visits', 'good', __('Visits arrive', 'tidesight'), Store::get('door') === 'file'
-            ? __('They are received by a small file of their own, without loading WordPress.', 'tidesight')
-            : __('WordPress receives them itself, because a file could not be put in the website\'s folder. That works; each visit costs the server as much as a page.', 'tidesight'));
+        return self::answer('tidesight_visits', 'good', __('Visits arrive', 'tidesight'), Store::get('door') !== ''
+            ? __('They are received by a small file of the plugin, without loading WordPress.', 'tidesight')
+            : __('WordPress receives them itself, because the plugin\'s small file for it does not work on this server. Each visit then costs the server a little more.', 'tidesight'));
     }
 
     public static function jobs(): array
@@ -137,7 +137,7 @@ final class Health
         $info['tidesight'] = ['label' => 'Tidesight', 'fields' => [
             'version' => ['label' => __('Version', 'tidesight'), 'value' => Store::version()],
             'sqlite' => ['label' => 'SQLite', 'value' => \Tidesight\App\Engine::sqlite()],
-            'door' => ['label' => __('Visits received by', 'tidesight'), 'value' => (string)Store::get('door')],
+            'door' => ['label' => __('Visits received by', 'tidesight'), 'value' => Store::get('door') !== '' ? 'receive.php' : 'WordPress'],
             'cookies' => ['label' => __('Cookies', 'tidesight'), 'value' => (string)Store::get('cookies')],
             'size' => ['label' => __('Size of the statistics', 'tidesight'), 'value' => size_format($size) ?: '0'],
             'jobs' => ['label' => __('Last run of the jobs', 'tidesight'), 'value' => Stats::worked() ? gmdate('c', Stats::worked()) : '-'],

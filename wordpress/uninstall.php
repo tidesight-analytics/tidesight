@@ -10,44 +10,19 @@ $tidesight_clean = function () {
     global $wpdb;
     TidesightStore::forget();
     $s = TidesightStore::all();
-    $name = $s['name'];
-    $up = TidesightStore::uploads();
-    $remove = function (string $dir) use (&$remove) {
-        foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $f) {
-            $path = $dir . '/' . $f;
-            is_dir($path) && !is_link($path) ? $remove($path) : wp_delete_file($path);
-        }
-        @rmdir($dir);
-    };
-    if ($name !== '' && $s['dir'] !== '') {
-        if (is_file(ABSPATH . $name . '.php') && TidesightStore::own_door(ABSPATH . $name . '.php')) {
-            wp_delete_file(ABSPATH . $name . '.php');
-        }
-        if (is_dir($up . '/' . $name) && TidesightStore::owner($up . '/' . $s['dir']) !== 'other') {
-            $remove($up . '/' . $name);
-        }
-    }
+    TidesightStore::tidy(); // what version 1.4.1 wrote elsewhere
     if ($s['erase']) {
-        $dirs = array_filter([$up . '/' . $s['dir'], (string)$s['at']], function (string $dir): bool { // never those of the website this one is a copy of
-            return in_array(TidesightStore::owner($dir), ['this', 'nobody'], true);
-        });
-        foreach (scandir($up) ?: [] as $f) { // left by an earlier installation: this website's database was replaced since
-            if (TidesightStore::owner($up . '/' . $f) === 'this') {
-                $dirs[] = $up . '/' . $f;
+        foreach (array_unique(array_merge([(string)$s['at']], TidesightStore::folders())) as $dir) {
+            // This website's, wherever its database was then; and one that names no website any more, if it is the one it used. Never those
+            // of the website this one is a copy of.
+            $whose = preg_match('/^\.ht\.[0-9a-f]{32}$/D', basename($dir)) ? TidesightStore::owner($dir) : '';
+            if ($whose === 'this' || $whose === 'nobody' && basename($dir) === $s['dir']) {
+                TidesightStore::tidy(basename($dir));
+                TidesightStore::remove($dir);
             }
         }
-        foreach (array_unique($dirs) as $dir) {
-            if (!preg_match('/^\.ht\.[0-9a-f]{32}$/D', basename($dir)) || !is_dir($dir)) {
-                continue;
-            }
-            foreach (glob(ABSPATH . 'site-data-*.php') ?: [] as $file) {
-                if (TidesightStore::own_door($file, basename($dir))) {
-                    wp_delete_file($file);
-                    $scripts = $up . '/' . basename($file, '.php');
-                    is_dir($scripts) && $remove($scripts);
-                }
-            }
-            $remove($dir);
+        if (is_dir(TidesightStore::folder()) && !array_diff(scandir(TidesightStore::folder()) ?: [], ['.', '..', 'index.php'])) {
+            TidesightStore::remove(TidesightStore::folder());
         }
         delete_option('tidesight');
         delete_post_meta_by_key('_tidesight_counted'); // orders already counted: WooCommerce keeps them among the posts, or in tables of its own
@@ -59,7 +34,7 @@ $tidesight_clean = function () {
     foreach (['tidesight_paths', 'tidesight_reported', 'tidesight_silent', 'tidesight_lock'] as $o) {
         delete_option($o);
     }
-    foreach (['error', 'welcome', 'synced', 'private', 'trouble', 'door', 'policy'] as $t) {
+    foreach (['error', 'welcome', 'synced', 'private', 'trouble', 'move', 'door', 'policy'] as $t) {
         delete_transient('tidesight_' . $t);
     }
     delete_post_meta_by_key('_tidesight_views');

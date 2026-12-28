@@ -275,7 +275,7 @@ class date
 
     public function strftime($format): string
     {
-        return strftime($format, $this->_days() * 86400, null, 0);
+        return format_time($format, $this->_days() * 86400, null, 0);
     }
 
     public function __format__($spec): string
@@ -560,7 +560,7 @@ final class datetime extends date
 
     public function strftime($format): string
     {
-        return strftime($format, $this->_local(), $this->tzinfo, $this->microsecond);
+        return format_time($format, $this->_local(), $this->tzinfo, $this->microsecond);
     }
 
     public function timetuple()
@@ -625,8 +625,8 @@ final class datetime extends date
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-/** strftime() of a local time in seconds since the epoch, in the C locale. */
-function strftime(string $format, int $local, $tz = null, int $us = 0): string
+/** Python's strftime() of a local time in seconds since the epoch, in the C locale. PHP's own, of the same name, is not used. */
+function format_time(string $format, int $local, $tz = null, int $us = 0): string
 {
     if ($format === '%Y-%m-%d') {
         list($y, $m, $d) = from_days(P\floordiv($local, 86400));
@@ -942,7 +942,7 @@ function local_offset_of_local(int $local): int
 function strftime($format, $t = null): string
 {
     $a = ($t ?? localtime())->a;
-    return \TsPy\datetime\strftime($format, \TsPy\datetime\to_days($a[0], $a[1], $a[2]) * 86400 + $a[3] * 3600 + $a[4] * 60 + $a[5]);
+    return \TsPy\datetime\format_time($format, \TsPy\datetime\to_days($a[0], $a[1], $a[2]) * 86400 + $a[3] * 3600 + $a[4] * 60 + $a[5]);
 }
 
 function strptime($string, $format = '%a %b %d %H:%M:%S %Y')

@@ -186,7 +186,7 @@ final class Front
 
     private function collect(string $json, string $path, string $query): void
     {
-        Engine::collect($json, $path, $query);
+        Engine::collect($json, $path, $query, $_SERVER);
         if ($path === '/collect') {
             $this->jobs(true);
         }
@@ -265,7 +265,9 @@ final class Front
     private function jobs(bool $patient): void
     {
         if (is_file($this->config)) {
-            Engine::later($this->data, 'jobs', JOBS_EVERY, $this->before . '/jobs', $patient, [$this, 'work']);
+            Engine::later($this->data, 'jobs', JOBS_EVERY, function (): bool {
+                return Engine::knock($this->before . '/jobs', $_SERVER);
+            }, $patient, [$this, 'work']);
         }
     }
 

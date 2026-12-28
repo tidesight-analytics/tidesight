@@ -147,7 +147,7 @@ final class Engine
             'wsgi.input' => is_string($body) ? new \TsPy\io\BytesIO(new P\PyBytes($body)) : \TsPy\io\open('php://input', 'rb'),
             'wsgi.errors' => \TsPy\sys\_G::$stderr, 'wsgi.multithread' => false, 'wsgi.multiprocess' => true, 'wsgi.run_once' => true,
         ]);
-        $file = $body === null ? reset($_FILES) : false;    // PHP took a wrapped file (wsgi.unwrap()) out of the body already
+        $file = $body === null ? reset($_FILES) : false;    // whoever calls this has checked who asks (in WordPress, Page::api()). PHP took a wrapped file (wsgi.unwrap()) out of the body already
         if (is_string($body)) {
             $env['CONTENT_LENGTH'] = (string)strlen($body);
         } elseif ($file && is_string($file['tmp_name']) && is_uploaded_file($file['tmp_name'])) {
@@ -177,15 +177,13 @@ final class Engine
         return ($folder !== '' ? $folder : dirname($config)) . '/tidesight-' . substr(md5(str_replace('\\', '/', $config)), 0, 8) . '.json';
     }
 
-    /** One of the tracker's requests (/collect, /chunk, /p.gif, /config.js, /ts.js…), answered by the PHP connector (server/php). */
-    public static function collect(string $json, string $path, string $query): void
+    /** One of the tracker's requests (/collect, /chunk, /p.gif, /config.js, /ts.js…), answered by the PHP connector (server/php). $server: $_SERVER. */
+    public static function collect(string $json, string $path, string $query, array $server): void
     {
         define('TIDESIGHT_CONFIG', $json);
         define('TIDESIGHT_EDITION', true); // the connector takes the path from PATH_INFO, and leaves to us which PHP a new installation needs
-        $_SERVER['PATH_INFO'] = $path;
-        $_SERVER['QUERY_STRING'] = $query;
         require_once __DIR__ . '/collector/tidesight.php';
-        \Tidesight\run(__DIR__);
+        \Tidesight\run(__DIR__, ['PATH_INFO' => $path, 'QUERY_STRING' => $query] + $server);
     }
 
     /** Whether $path is one the connector answers. */
@@ -206,7 +204,7 @@ final class Engine
             $seen[$name] = true;
         }
         foreach ($body as $part) {
-            echo $part;
+            echo $part; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a whole answer (JSON, CSV, a page the app escaped), of the type its header says
             if (strlen($part) > 65536) {
                 flush();
             }
@@ -301,11 +299,11 @@ final class Engine
 
     /**
      * Calls $work(seconds it may take) when $every seconds have passed since it last ran, and keeps nobody waiting: once the
-     * answer has gone where PHP can do that (PHP-FPM, LiteSpeed), otherwise in a request the site makes to itself, to $path,
+     * answer has gone where PHP can do that (PHP-FPM, LiteSpeed), otherwise in a request the site makes to itself, with $knock,
      * whose handler calls worker(). Where the site cannot reach itself either, $patient requests (a visitor's beacon,
      * which nobody watches) do a little of it themselves.
      */
-    public static function later(string $folder, string $name, int $every, string $path, bool $patient, callable $work): void
+    public static function later(string $folder, string $name, int $every, callable $knock, bool $patient, callable $work): void
     {
         $last = self::changed($folder . '/.' . $name . '-last');
         if (time() - $last < $every) {
@@ -320,7 +318,7 @@ final class Engine
         $asked = self::changed($folder . '/.' . $name . '-asked');
         if ($last >= $asked || time() - $asked > 3600) {
             @touch($folder . '/.' . $name . '-asked');
-            if (self::knock($path)) {
+            if ($knock()) {
                 return;
             }
         } elseif (time() - $asked < 30) {
@@ -331,7 +329,7 @@ final class Engine
         }
     }
 
-    /** The other end of later(): what $path answers. It stops nobody: whoever calls it only makes the work happen on time. */
+    /** The other end of later(). It stops nobody: whoever calls it only makes the work happen on time. */
     public static function worker(string $folder, string $name, int $every, callable $work): void
     {
         @ignore_user_abort(true);
@@ -346,22 +344,24 @@ final class Engine
     /** How long a slice of work may take: hosts stop scripts after 30 seconds or more, and some count waiting too. */
     private static function seconds(): float
     {
+        // <alone>
         if (function_exists('set_time_limit')) {
             @set_time_limit(300);
         }
+        // </alone>
         $limit = (int)ini_get('max_execution_time');
         return $limit === 0 || $limit >= 60 ? 20.0 : max(4.0, $limit / 2);
     }
 
-    /** Starts a request to this site without waiting for its answer. It goes to the address this one came in by. */
-    private static function knock(string $path): bool
+    // <alone>
+    /** Starts a request to this site without waiting for its answer. It goes to the address this one came in by. $s: $_SERVER. */
+    public static function knock(string $path, array $s): bool
     {
-        $s = $_SERVER;
         $host = (string)($s['HTTP_HOST'] ?? '');
         if (!preg_match('/^[a-z0-9.:_\[\]-]+$/i', $host) || !function_exists('stream_socket_client')) {
             return false;
         }
-        $addr = (string)($s['SERVER_ADDR'] ?? $s['LOCAL_ADDR'] ?? '127.0.0.1');
+        $addr = (string)(($s['SERVER_ADDR'] ?? '') ?: ($s['LOCAL_ADDR'] ?? '') ?: '127.0.0.1');
         $tls = self::https($s);
         $name = preg_replace('/:\d+$/', '', $host);
         $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'peer_name' => $name, 'SNI_enabled' => true]]);
@@ -379,6 +379,7 @@ final class Engine
         fclose($h);
         return $sent && ($first === '' || strpos($first, ' 204') !== false);
     }
+    // </alone>
 
     private static function changed(string $file): int
     {

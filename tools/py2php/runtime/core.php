@@ -26,8 +26,8 @@ function enter(): void
         return;
     }
     $was = ['ini' => [], 'errors' => \error_reporting(\E_ALL)];
-    foreach (Settings::INI as $k => $v) {
-        $was['ini'][$k] = \function_exists('ini_set') ? \ini_set($k, $v) : false;
+    foreach (Settings::INI as $k => $v) {     // until leave(), which gives them back
+        $was['ini'][$k] = \function_exists('ini_set') && \ini_get($k) !== $v ? \ini_set($k, $v) : false;
     }
     if (\function_exists('umask')) {
         $was['umask'] = \umask(077);          // every file Tidesight makes is for this account only

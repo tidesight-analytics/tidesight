@@ -44,7 +44,7 @@ def frame(page: str) -> str:
                 '<script src="../assets/api.js"></script>\n  <script src="../assets/frame.js"></script>\n  <script type="module" src="js/main.js"></script>')
 
 
-GUARD = "defined('TIDESIGHT_DOOR') || defined('ABSPATH') || exit;\n"  # TIDESIGHT_DOOR: the small file that receives visits (Setup::door())
+GUARD = "defined('TIDESIGHT_DOOR') || defined('ABSPATH') || exit;\n"  # TIDESIGHT_DOOR: receive.php
 SQLITE = ("// phpcs:disable WordPress.DB.RestrictedClasses -- Tidesight's statistics are SQLite files of its own, in a private folder: "
           "this never touches WordPress's database, and $wpdb cannot open them.\n")
 
@@ -60,7 +60,8 @@ def no_curl(text: str) -> str:
 
 def guard(folder: str) -> None:
     """Tidesight's PHP files do nothing when they are asked for by their address. WordPress.org's checks read these lines too:
-    those that mistake SQLite files for WordPress's database are told why it is not."""
+    those that mistake SQLite files for WordPress's database are told why it is not. What stands between <alone> and </alone>
+    is for a request that is Tidesight's from beginning to end: PHP's settings and $_SERVER are WordPress's here."""
     files = [os.path.join(folder, "Engine.php")]
     for part in ("engine", "collector"):
         for root, _, names in os.walk(os.path.join(folder, part)):
@@ -70,6 +71,7 @@ def guard(folder: str) -> None:
             text, n = re.subn(r"^(namespace [\w\\]+;\n)", lambda m: m.group(1) + "\n" + GUARD, text, count=1, flags=re.M)
             if n != 1:
                 raise SystemExit("build_wordpress.py: no namespace in %s" % path)
+            text = re.sub(r"^ *// <alone>\n.*?^ *// </alone>\n", "", text, flags=re.S | re.M)
             return text.replace("<?php\n", "<?php\n" + SQLITE, 1) if re.search(r"\\PDO\b", text) else text
         edit(path, change)
 

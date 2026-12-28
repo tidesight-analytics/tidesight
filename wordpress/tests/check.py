@@ -84,6 +84,8 @@ class Check:
         self.wp = shlex.split(a.wp, posix=os.name != "nt") + ["--path=" + a.path, "--url=" + self.url]
         self.folder = os.path.join(a.path, "wp-content", "plugins", "tidesight")
         self.mail = os.path.join(a.path, "wp-content", "tidesight-mail.json")
+        self.uploads = os.path.join(a.path, "wp-content", "uploads")
+        self.up = os.path.join(self.uploads, "tidesight")  # everything the plugin writes
         self._admin: Browser | None = None
         self._access: dict = {}
 
@@ -169,19 +171,20 @@ class Check:
         assert "Warning" not in out and "Notice" not in out, out
         o = self.option()
         assert re.fullmatch(r"site-data-[0-9a-f]{8}", o["name"]) and re.fullmatch(r"\.ht\.[0-9a-f]{32}", o["dir"]) and o["site"], o
-        assert o["door"] == "file" and os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")), o
-        data = os.path.join(self.a.path, "wp-content", "uploads", o["dir"])
+        assert o["door"] == o["name"], o
+        data = os.path.join(self.up, o["dir"])
+        assert not [f for d in (self.a.path, self.uploads) for f in os.listdir(d) if f.startswith(("site-data-", o["dir"]))], "files outside uploads/tidesight"
         assert os.path.isfile(os.path.join(data, "tidesight.toml")) and os.path.isfile(os.path.join(data, "properties.json")), os.listdir(data)
         if self.a.apache:
             for f in ("private.txt", "tidesight.toml", "properties.json"):
-                status = Browser(self.url).ask("/wp-content/uploads/%s/%s" % (o["dir"], f))[0]
+                status = Browser(self.url).ask("/wp-content/uploads/tidesight/%s/%s" % (o["dir"], f))[0]
                 assert status in (403, 404), "%s can be downloaded (%d)" % (f, status)
 
     def check_tag(self) -> None:
         page = Browser(self.url).page("/")
         c = self.config(page)
-        assert c["cookieless"] == 1 and c["api"].startswith("/") and "tidesight" not in (c["api"] + c["files"]), c
-        script = re.search(r"""<script[^>]+src=["']([^"']+main\.js[^"']*)["']""", page)
+        assert c["cookieless"] == 1 and c["api"].startswith("/") and "/receive.php?" + self.option()["name"] + "=" in c["api"], c
+        script = re.search(r"""<script[^>]+src=["']([^"']+/ts\.js[^"']*)["']""", page)
         assert script and "://" not in script.group(1), "no tracker script, or one that names the host: " + str(script)
         for f in (html.unescape(script.group(1)), c["api"] + "config.js&site=" + c["site"]):
             status, h, text = Browser(self.url).ask(f)
@@ -386,21 +389,75 @@ class Check:
             named = fh.read().split("== External services ==")[1].split("\n== ")[0]
         assert all(host in named for host in got[0]), "the readme does not say who is asked"
 
-    def check_without_the_file(self) -> None:
-        """Where the website's folder cannot be written, WordPress answers visits itself."""
+    def check_without_receive(self) -> None:
+        """Where receive.php cannot run, WordPress receives the visits; a host that lets it run again is noticed."""
         o = self.option()
         before = self.views()
-        self.php("\\Tidesight\\WP\\Setup::remove_door(); \\Tidesight\\WP\\Store::set(['door' => 'route']); return 1;")
-        c = self.config(Browser(self.url).page("/"))
-        assert "index.php?" + o["name"] in c["api"], c
-        status, _, text = self.beacon("/", c)
-        assert status in (200, 202, 204), (status, text)
-        self.work()
-        assert self.views() == before + 1
-        self.php("\\Tidesight\\WP\\Store::set(['refused' => true]); \\Tidesight\\WP\\Setup::door_again(); return 1;")
-        assert self.option()["door"] == "route", "what a browser found was forgotten"
-        self.php("\\Tidesight\\WP\\Store::set(['refused' => false]); delete_transient('tidesight_door'); \\Tidesight\\WP\\Setup::door_again(); return 1;")
-        assert self.option()["door"] == "file"
+        at = os.path.join(self.folder, "receive.php")
+        with open(at, "rb") as f:
+            ours = f.read()
+        look = "delete_transient('tidesight_door'); \\Tidesight\\WP\\Setup::door_again(); return 1;"
+        for unknown in ("site-data-00000000=health", "site-data-00000000.7=collect", "../../../wp-config.php", o["name"] + ".9=health", ""):
+            assert Browser(self.url).ask("/wp-content/plugins/tidesight/receive.php?" + unknown)[0] == 503, unknown
+        try:
+            with open(at, "wb") as f:
+                f.write(b"<?php http_response_code(403);")
+            time.sleep(3)  # PHP keeps the old one for two seconds
+            self.php(look)
+            assert self.option()["door"] == "", self.option()
+            c = self.config(Browser(self.url).page("/"))
+            assert c["api"].endswith("/?" + o["name"] + "="), c
+            assert self.beacon("/", c)[0] in (200, 202, 204)
+            self.work()
+            assert self.views() == before + 1
+        finally:
+            with open(at, "wb") as f:
+                f.write(ours)
+            time.sleep(3)
+        self.php("\\Tidesight\\WP\\Store::set(['refused' => true]); " + look)
+        assert self.option()["door"] == "", "what a browser found was forgotten"
+        self.php("\\Tidesight\\WP\\Store::set(['refused' => false]); " + look)
+        assert self.option()["door"] == o["name"], self.option()
+
+    def check_from_1_4_1(self) -> None:
+        """Version 1.4.1 kept its folder in the uploads folder itself, a copy of its scripts next to it, and a file in the website's
+        folder. The next page puts the first in its place, with everything in it, and deletes the others."""
+        o = self.option()
+        views = self.views()
+        old, new, door, scripts = (os.path.join(d, n) for d, n in ((self.uploads, o["dir"]), (self.up, o["dir"]), (self.a.path, o["name"] + ".php"), (self.uploads, o["name"])))
+        foreign = os.path.join(self.a.path, "site-data-00000000.php")
+        for _ in range(20):  # Windows moves no folder while the web server's PHP has a file of it open
+            try:
+                os.rename(new, old)
+                break
+            except PermissionError:
+                time.sleep(1)
+        else:
+            assert os.name == "nt", "the folder cannot be moved"
+            print("      from 1 4 1: not tried, the web server's PHP keeps the statistics open: restart it, then --only from", flush=True)
+            return
+        try:
+            for blog, path in ((1, door), (7, foreign)):
+                with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write("<?php\n// For site %d of this WordPress.\n// __DIR__ . '/wp-content/uploads/%s'\n" % (blog, o["dir"]))
+            os.makedirs(os.path.join(scripts, "ts"))
+            for f in ("main.js", "events.js", os.path.join("ts", "perf.js")):
+                with open(os.path.join(scripts, f), "w", encoding="utf-8") as fh:
+                    fh.write("//")
+            self.php("\\Tidesight\\WP\\Store::set(['version' => '1.4.1', 'at' => '%s']); return 1;" % old.replace("\\", "/"))
+            Browser(self.url).page("/")
+            self.admin.page("/wp-admin/")
+            now = self.option()
+            assert [now[k] for k in ("dir", "name", "site")] == [o[k] for k in ("dir", "name", "site")] and now["at"].endswith("/uploads/tidesight/" + o["dir"]), now
+            assert os.path.isfile(os.path.join(new, "events.db")) and not os.path.exists(old), "the statistics did not move"
+            assert not os.path.exists(door) and not os.path.exists(scripts) and os.path.exists(foreign)
+            c = self.config(Browser(self.url).page("/"))
+            for api in (c["api"], "/%s.php?r=" % o["name"]):  # the second: a page that was open during the update
+                assert self.beacon("/", dict(c, api=api))[0] in (200, 202, 204), api
+            self.work()
+            assert self.views() == views + 2
+        finally:
+            os.remove(foreign)
 
     def check_old_php(self) -> None:
         """This PHP, taken for one that is older than Tidesight asks for: everything goes on, and wp-admin says what to do. For
@@ -410,8 +467,9 @@ class Check:
             text = fh.read()
         old = re.sub(r"PHP_(MIN|RUNS) = '[^']+'", r"PHP_\1 = '98.0'", text)
         aged = re.sub(r"PHP_MIN = '[^']+'", "PHP_MIN = '98.0'", text)
-        door = "/%s.php?r=health" % self.option()["name"]
-        assert old != text and Browser(self.url).ask(door)[0] == 200
+        doors = [a % self.option()["name"] for a in ("/?%s=health", "/wp-content/plugins/tidesight/receive.php?%s=health")]
+        answers = lambda: [Browser(self.url).ask(d)[0] for d in doors]  # noqa: E731
+        assert old != text and answers() == [200, 200]
         why, advice = "Tidesight needs PHP 98.0 or later", "choose PHP 98.0 or later"  # and "Leave Tidesight activated until then"
         try:
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
@@ -419,21 +477,22 @@ class Check:
             time.sleep(3)
             admin = self.admin.ask("/wp-admin/")[2]
             assert advice in admin and why not in admin and "notice-warning" in admin and "Leave Tidesight activated until then" in admin
-            assert "tidesight" in Browser(self.url).ask("/")[2].lower() and Browser(self.url).ask(door)[0] == 200
+            assert "tidesight" in Browser(self.url).ask("/")[2].lower() and answers() == [200, 200]
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(old)
             time.sleep(3)  # PHP looks at a file again after two seconds
             status, _, page = Browser(self.url).ask("/")
             assert status == 200 and "tidesight" not in page.lower(), (status, page[:300])
             assert why in self.admin.ask("/wp-admin/")[2]
-            status, _, body = Browser(self.url).ask(door)
-            assert status == 503 and body.startswith(why), (status, body[:300])
+            for d in doors:
+                status, _, body = Browser(self.url).ask(d)
+                assert status == 503 and body.startswith(why), (d, status, body[:300])
         finally:
             with open(at, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(text)
             time.sleep(3)
         page = self.admin.ask("/wp-admin/")[2]
-        assert why not in page and advice not in page and Browser(self.url).ask(door)[0] == 200
+        assert why not in page and advice not in page and answers() == [200, 200]
         if os.path.exists(os.path.join(os.path.dirname(at), "..", "includes", "Updates.php")):  # a new version that needs a newer PHP waits
             got = self.php("""require_once ABSPATH . 'wp-admin/includes/file.php'; $d = get_temp_dir() . 'tidesight-new/'; wp_mkdir_p($d);
                 file_put_contents($d . 'tidesight.php', str_replace('Requires PHP: ', 'Requires PHP: 9', file_get_contents(TIDESIGHT_FILE)));
@@ -454,25 +513,18 @@ class Check:
         before = self.option()
         views = self.views()
         self.cli("plugin", "deactivate", "tidesight")
-        assert not os.path.exists(os.path.join(self.a.path, before["name"] + ".php"))
         assert "tidesightConfig" not in Browser(self.url).page("/")
+        assert Browser(self.url).ask("/wp-content/plugins/tidesight/receive.php?%s=health" % before["door"])[0] == 503, "it still takes visits"
         self.cli("plugin", "activate", "tidesight")
         after = self.option()
-        assert (after["site"], after["name"], after["dir"], after["door"]) == (before["site"], before["name"], before["dir"], "file"), after
+        assert (after["site"], after["name"], after["dir"], after["door"]) == (before["site"], before["name"], before["dir"], before["door"]), after
         assert self.views() == views
 
     def check_whose_folder(self) -> None:
         """A website finds its statistics again when its database was restored, and a copy of a website keeps off the original's."""
         o = self.option()
-        up = os.path.join(self.a.path, "wp-content", "uploads")
+        up = self.up
         prepare = "\\Tidesight\\WP\\Store::forget(); return \\Tidesight\\WP\\Setup::prepare(true);"
-        os.remove(os.path.join(self.a.path, o["name"] + ".php"))  # someone tidied the website's folder: the next page puts it back
-        for _ in range(10):  # a page doesn't wait for another request that is preparing the website at that moment
-            Browser(self.url).page("/")
-            if os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")):
-                break
-            time.sleep(1)
-        assert os.path.isfile(os.path.join(self.a.path, o["name"] + ".php")) and self.option()["name"] == o["name"], self.option()
         assert self.php("delete_option('tidesight'); " + prepare) is True
         again = self.option()
         assert [again[k] for k in ("dir", "site", "name")] == [o[k] for k in ("dir", "site", "name")], again
@@ -480,7 +532,8 @@ class Check:
         original = tempfile.mkdtemp(prefix="tidesight-original-")
         theirs = os.path.join(original, ".ht." + "0" * 32)
         os.makedirs(theirs)
-        for f in (os.path.join(original, "wp-load.php"), os.path.join(theirs, "properties.json"), os.path.join(theirs, "events.db")):
+        os.makedirs(os.path.join(original, "wp-includes"))
+        for f in (os.path.join(theirs, "properties.json"), os.path.join(theirs, "events.db")):
             with open(f, "w", encoding="utf-8") as fh:
                 fh.write("theirs")
         mark = ("file_put_contents('%s/website.json', json_encode(['website' => \\Tidesight\\WP\\Store::real('%s'), 'folder' => \\Tidesight\\WP\\Store::real('%s'), "
@@ -498,7 +551,7 @@ class Check:
             now = self.option()
             assert now["dir"] == fresh and now["at"].endswith(fresh) and now["site"], now
             assert sorted(os.listdir(theirs)) == ["events.db", "properties.json", "website.json"]
-            again = ("\\Tidesight\\WP\\Setup::remove_door(); \\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']); return 1;"
+            again = ("\\Tidesight\\WP\\Store::set(['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']); return 1;"
                      % (o["dir"], mine, o["site"], o["name"]))
             # The host puts each version of the website in a new folder, keeps the last ones, and the uploads stay where they are:
             # with another address in the same go, or another database.
@@ -526,32 +579,31 @@ class Check:
                 assert self.php(prepare) is True
                 now = self.option()
                 made.add(now["dir"])
-                assert now["dir"] not in (o["dir"], "") and now["name"] != o["name"], (website, now)
+                assert now["dir"] not in (o["dir"], ""), (website, now)
                 assert before == {f: os.path.getmtime(os.path.join(up, o["dir"], f)) for f in before}
         finally:
-            self.php("\\Tidesight\\WP\\Setup::remove_door(); " + mark % (mine, "' . ABSPATH . '", mine, here, same) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
+            self.php(mark % (mine, "' . ABSPATH . '", mine, here, same) + "\\Tidesight\\WP\\Store::set(%s); return \\Tidesight\\WP\\Setup::prepare(true);"
                      % ("['dir' => '%s', 'at' => '%s', 'site' => '%s', 'name' => '%s', 'version' => '']" % (o["dir"], mine, o["site"], o["name"])))
             for d in made - {o["dir"]}:
                 shutil.rmtree(os.path.join(up, d), ignore_errors=True)
             shutil.rmtree(original, ignore_errors=True)
         back = self.option()
-        assert [back[k] for k in ("dir", "site", "name", "door")] == [o[k] for k in ("dir", "site", "name")] + ["file"], back
+        assert [back[k] for k in ("dir", "site", "name", "door")] == [o[k] for k in ("dir", "site", "name", "door")], back
         assert self.views() > 0
 
     def check_deletion(self) -> None:
         o = self.option()
-        up = os.path.join(self.a.path, "wp-content", "uploads")
         self.cli("plugin", "deactivate", "tidesight")
         self.cli("plugin", "uninstall", "tidesight")
-        assert os.path.isfile(os.path.join(up, o["dir"], "properties.json")), "the statistics are gone"
-        assert not os.path.exists(os.path.join(up, o["name"])) and not os.path.exists(self.folder)
+        assert os.path.isfile(os.path.join(self.up, o["dir"], "properties.json")), "the statistics are gone"
+        assert not os.path.exists(self.folder)
         self.copy()
         self.cli("plugin", "activate", "tidesight")
-        assert self.option()["site"] == o["site"], "the statistics were not found again"
+        assert [self.option()[k] for k in ("site", "name")] == [o["site"], o["name"]], "the statistics were not found again"
         self.php("\\Tidesight\\WP\\Store::set(['erase' => true]); return 1;")
         self.cli("plugin", "deactivate", "tidesight")
         self.cli("plugin", "uninstall", "tidesight")
-        assert self.gone(os.path.join(up, o["dir"])) and not os.path.exists(os.path.join(up, o["name"]))
+        assert self.gone(os.path.join(self.up, o["dir"])) and (not os.path.exists(self.up) or os.listdir(self.up) != ["index.php"])
         left = self.php("global $wpdb; return $wpdb->get_col(\"SELECT option_name FROM $wpdb->options WHERE option_name LIKE '%tidesight%'\");")
         assert left == [], left
         assert self.php("global $wpdb; return (int)$wpdb->get_var(\"SELECT COUNT(*) FROM $wpdb->postmeta WHERE meta_key LIKE '%tidesight%'\");") == 0

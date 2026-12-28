@@ -63,8 +63,7 @@ final class Tag
         wp_enqueue_script('tidesight', Setup::absolute(Setup::script()), [], Store::version(), ['strategy' => 'async', 'in_footer' => false]);
         wp_add_inline_script('tidesight', $js, 'before');
         if (Store::get('forms') && self::has_forms()) {
-            wp_enqueue_script('tidesight-events', strpos(Setup::files(), (string)Store::get('name')) !== false ? Setup::absolute(Setup::files()) . '/events.js' : plugins_url('assets/events.js', TIDESIGHT_FILE),
-                [], Store::version(), ['strategy' => 'defer', 'in_footer' => false]);
+            wp_enqueue_script('tidesight-events', plugins_url('assets/events.js', TIDESIGHT_FILE), [], Store::version(), ['strategy' => 'defer', 'in_footer' => false]);
         }
     }
 
@@ -100,7 +99,8 @@ final class Tag
     private static function exceptions(): void
     {
         $add = function ($list) {
-            $ours = [Store::get('name'), 'tidesightConfig'];
+            $folder = basename(dirname(TIDESIGHT_FILE));
+            $ours = [$folder . '/tracker/', $folder . '/assets/', 'tidesightConfig'];
             return is_array($list) ? array_merge($list, $ours) : (is_string($list) ? $list . ($list === '' ? '' : ', ') . implode(', ', $ours) : $list);
         };
         foreach (['rocket_delay_js_exclusions', 'rocket_exclude_defer_js', 'rocket_defer_inline_exclusions', 'rocket_exclude_js', 'rocket_excluded_inline_js_content',

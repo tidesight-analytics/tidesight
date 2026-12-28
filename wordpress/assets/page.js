@@ -33,7 +33,7 @@
     try { if (await arrived()) { box.hidden = true; return; } } catch (e) { return; } // the frame says what is wrong
     if (access.manage) {
       if (!await works(access.api)) {
-        const other = access.home.replace(/^[a-z]+:\/\/[^/]+/i, '') + 'index.php?' + access.name + '=';
+        const other = access.home.replace(/^[a-z]+:\/\/[^/]+/i, '') + '?' + access.name + '=';
         if (access.api !== other && await works(other)) { await tool('route'); access.api = other; } else return show(text.blocked, true, [[text.again, check], [text.health, access.health]]);
       }
       // The home page as a visitor gets it, without this browser's cookies.

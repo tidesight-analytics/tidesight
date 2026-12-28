@@ -97,6 +97,7 @@ final class Config
         if ($env !== false && $env !== '') {
             return $env;
         }
+        // <alone>
         foreach (array('TIDESIGHT_CONFIG', 'REDIRECT_TIDESIGHT_CONFIG') as $key) {
             if (!empty($_SERVER[$key]) && is_string($_SERVER[$key])) {
                 return $_SERVER[$key];
@@ -105,6 +106,7 @@ final class Config
         if (!empty($_ENV['TIDESIGHT_CONFIG']) && is_string($_ENV['TIDESIGHT_CONFIG'])) {
             return $_ENV['TIDESIGHT_CONFIG']; // where getenv() is disabled
         }
+        // </alone>
         foreach (array($entryDir, dirname(__DIR__)) as $dir) {
             $candidate = rtrim((string) $dir, '/\\') . DIRECTORY_SEPARATOR . 'tidesight.json';
             if (is_file($candidate)) {

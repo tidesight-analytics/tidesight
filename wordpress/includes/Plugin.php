@@ -41,8 +41,10 @@ final class Plugin
     }
 
     /**
-     * Requests for Tidesight that WordPress receives, answered before it does anything for them: visits, where the small file
-     * cannot be (?site-data-3f9c=collect), and /site-data-3f9c/…, the public pages and the tag for other websites.
+     * Requests for Tidesight that WordPress receives, answered before it does anything for them: visits, where receive.php
+     * cannot take them (/?site-data-3f9c=collect), and /site-data-3f9c/…, the public pages and the tag for other websites.
+     * Nobody signs in for these, and they change nothing in WordPress; the collector checks what it is sent
+     * (collector/src/Collector.php).
      */
     private static function route(): bool
     {
@@ -50,19 +52,34 @@ final class Plugin
         if ($name === '') {
             return false;
         }
-        $query = (string)($_SERVER['QUERY_STRING'] ?? '');
+        $query = Server::get('QUERY_STRING');
         if (strncmp($query, $name . '=', strlen($name) + 1) === 0) {
             $q = explode('&', $query, 2);
+            self::uncached();
             require_once dirname(TIDESIGHT_FILE) . '/hit.php';
-            hit(Store::data(), rawurldecode(substr($q[0], strlen($name) + 1)), $q[1] ?? '', ($_SERVER['SCRIPT_NAME'] ?? '/index.php') . '?' . $name . '=');
+            hit(Store::data(), rawurldecode(substr($q[0], strlen($name) + 1)), $q[1] ?? '');
             return true;
         }
-        $path = (string)preg_replace('/\?.*$/s', '', (string)($_SERVER['REQUEST_URI'] ?? ''));
+        $path = explode('?', Server::get('REQUEST_URI'), 2)[0];
         $base = (string)wp_parse_url(home_url('/'), PHP_URL_PATH);
+        if ($path === $base . $name . '.php' && strncmp($query, 'r=', 2) === 0) { // a page from before version 1.4.2, whose file is gone
+            $q = explode('&', $query, 2);
+            self::uncached();
+            return Pages::answer('/' . ltrim(rawurldecode(substr($q[0], 2)), '/'), $q[1] ?? '');
+        }
         if (!preg_match('#^' . preg_quote($base, '#') . '(?:index\.php/)?' . preg_quote($name, '#') . '(/.*)$#', $path, $m)) {
             return false;
         }
+        self::uncached();
         return Pages::answer(rawurldecode($m[1]), $query);
+    }
+
+    /** Plugins that keep pages leave this answer alone. */
+    private static function uncached(): void
+    {
+        if (!defined('DONOTCACHEPAGE')) {
+            define('DONOTCACHEPAGE', true); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- the name they all look for
+        }
     }
 
     public static function init(): void
@@ -74,7 +91,6 @@ final class Plugin
                 wp_schedule_single_event(time(), 'tidesight_prepare');
             }
         }
-        load_plugin_textdomain('tidesight', false, dirname(plugin_basename(TIDESIGHT_FILE)) . '/languages');
         Posts::blocks();
         Shop::start();
     }

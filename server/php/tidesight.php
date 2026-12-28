@@ -74,26 +74,34 @@ spl_autoload_register(function ($class) {
  *
  * @param string|null $entryDir directory of the entry script (index.php / router.php), where a
  *                              tidesight.json may live; defaults to this file's directory.
+ * @param array|null $server    what the web server says of the request, as in $_SERVER (the default).
+ *
+ * <alone>…</alone> is for a request that is Tidesight's from beginning to end: the WordPress plugin is built without it.
  */
-function run($entryDir = null)
+function run($entryDir = null, $server = null)
 {
+    // <alone>
+    if ($server === null) {
+        $server = $_SERVER;
+    }
     if (function_exists('header_remove')) {
         @header_remove('X-Powered-By');
     }
-    // The collector must never print PHP diagnostics into a response, and must finish
-    // its write even when the browser goes away (sendBeacon does not wait). Hosts disable
-    // some of these functions: each is optional.
+    // The collector must never print PHP diagnostics into a response. Hosts disable some of
+    // these functions: each is optional.
     if (function_exists('ini_set')) {
         @ini_set('display_errors', '0');
         @ini_set('html_errors', '0');
         @ini_set('default_mimetype', '');
         @ini_set('default_charset', ''); // send Content-Type exactly as given (PHP appends a charset to text/*)
     }
+    // </alone>
+    // It must finish its write even when the browser goes away (sendBeacon does not wait).
     if (function_exists('ignore_user_abort')) {
         @ignore_user_abort(true);
     }
-    // Files and directories the collector creates are private (PHP restores the umask after the request).
-    Util::umask(Util::privateMask());
+    // Files and directories the collector creates are private.
+    $mask = Util::umask(Util::privateMask());
     $unsupported = unsupportedRuntime();
     if ($unsupported !== null) {
         try { // every request repeats this: the error budget, its state next to the configuration file if any
@@ -103,11 +111,17 @@ function run($entryDir = null)
         }
         ErrorLog::error($stateDir, 'refusing to run: ' . $unsupported);
         Response::send(503, array(array('Content-Type', 'text/plain')), "configuration error\n");
+        Util::umask($mask);
         return;
     }
-    Json::init();
-    $collector = new Collector($entryDir === null ? __DIR__ : $entryDir);
-    $collector->handle(Request::fromGlobals());
+    try {
+        Json::init();
+        $collector = new Collector($entryDir === null ? __DIR__ : $entryDir);
+        $collector->handle(Request::from($server));
+    } finally {
+        Util::restore();
+        Util::umask($mask);
+    }
 }
 
 /** Why this PHP cannot run the collector correctly, or null. */

@@ -81,6 +81,29 @@ final class Util
         return $ok || is_dir($dir);
     }
 
+    /** @var array<string,string> settings of PHP as they were before setting() */
+    private static $settings = array();
+
+    /** Gives a setting of PHP another value for this request, until restore(). Hosts may disable ini_set(). */
+    public static function setting($name, $value)
+    {
+        if (!function_exists('ini_set') || !function_exists('ini_get') || ini_get($name) === $value) {
+            return;
+        }
+        $was = @ini_set($name, $value);
+        if ($was !== false && !isset(self::$settings[$name])) {
+            self::$settings[$name] = $was;
+        }
+    }
+
+    public static function restore()
+    {
+        foreach (self::$settings as $name => $value) {
+            @ini_set($name, $value);
+        }
+        self::$settings = array();
+    }
+
     /** UTC day of a millisecond timestamp, as time.strftime("%Y-%m-%d", time.gmtime(ms / 1000)). */
     public static function day($ms)
     {

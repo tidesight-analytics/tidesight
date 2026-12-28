@@ -169,7 +169,7 @@ final class Formatter
         P\std('time');
         $t = (int)$r->created;
         $s = P\percent($this->fmt, P\d(['message' => $r->getMessage(), 'name' => $r->name, 'levelname' => $r->levelname,
-            'asctime' => \TsPy\datetime\strftime('%Y-%m-%d %H:%M:%S', $t + \TsPy\time\local_offset($t)) . \sprintf(',%03d', ($r->created - $t) * 1000)]));
+            'asctime' => \TsPy\datetime\format_time('%Y-%m-%d %H:%M:%S', $t + \TsPy\time\local_offset($t)) . \sprintf(',%03d', ($r->created - $t) * 1000)]));
         if ($r->exc_info !== null) {
             $e = $r->exc_info;
             $s .= "\n" . \get_class($e) . ': ' . P\str_($e) . ' (' . \basename($e->getFile()) . ':' . $e->getLine() . ")\n" . $e->getTraceAsString();

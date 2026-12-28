@@ -31,9 +31,7 @@ def main() -> int:
     for c in (one, two):
         c.php("delete_option('tidesight'); return 1;")
     up = os.path.join(a.path, "wp-content", "uploads")
-    for old in glob.glob(os.path.join(glob.escape(a.path), "site-data-*.php")):
-        os.remove(old)
-    for old in glob.glob(os.path.join(glob.escape(up), ".ht.*")) + glob.glob(os.path.join(glob.escape(up), "sites", "*", ".ht.*")):
+    for old in glob.glob(os.path.join(glob.escape(up), "tidesight")) + glob.glob(os.path.join(glob.escape(up), "sites", "*", "tidesight")):
         shutil.rmtree(old, ignore_errors=True)  # of a run that stopped: a new installation would find its statistics again
     print("activating on the whole network", flush=True)
     one.cli("plugin", "activate", "tidesight", "--network")
@@ -41,13 +39,14 @@ def main() -> int:
     first, second = one.option(), two.option()
     assert first["site"] and second["site"] and first["name"] != second["name"] and first["dir"] != second["dir"], (first, second)
     print("ok    each website has its own statistics", flush=True)
-    assert os.path.isfile(os.path.join(up, first["dir"], "properties.json"))
-    assert os.path.isfile(os.path.join(up, "sites", "2", second["dir"], "properties.json"))
+    assert os.path.isfile(os.path.join(up, "tidesight", first["dir"], "properties.json"))
+    assert os.path.isfile(os.path.join(up, "sites", "2", "tidesight", second["dir"], "properties.json"))
+    assert [first["door"], second["door"]] == [first["name"], second["name"] + ".2"], (first, second)
     page1, page2 = Browser(a.url).page("/"), Browser(a2.url).page("/")
     c1, c2 = one.config(page1), two.config(page2)
     assert first["name"] in c1["api"] and second["name"] in c2["api"], (c1, c2)
     for base, page in ((a.url, page1), (a2.url, page2)):  # the second one is in a folder
-        src = re.search(r"""<script[^>]+src=["']([^"']+main\.js[^"']*)["']""", page)
+        src = re.search(r"""<script[^>]+src=["']([^"']+/ts\.js[^"']*)["']""", page)
         assert src and "://" not in src.group(1), src
         got = Browser(a.url).ask(html.unescape(src.group(1)))
         assert got[0] == 200 and "javascript" in got[1]["Content-Type"], (base, src.group(1), got[0])
@@ -70,7 +69,7 @@ def main() -> int:
     print("ok    the second website's dashboard", flush=True)
     # Someone who runs one site of the network fills in the form, or makes one up: file names are not for them to say.
     form = "\\Tidesight\\WP\\Page::settings(); foreach ([[], ['form' => 1]] as $f) { update_option('tidesight', $f + ['name' => 'index', 'dir' => '../../..', 'at' => '%s', 'cookies' => 'consent', 'door' => 'x']); } return 1;"
-    two.php(form % os.path.join(up, first["dir"]).replace("\\", "/"))
+    two.php(form % os.path.join(up, "tidesight", first["dir"]).replace("\\", "/"))
     now = two.option()
     assert [now[k] for k in ("name", "dir", "at", "door")] == [second[k] for k in ("name", "dir", "at", "door")] and now["cookies"] == "consent", now
     if "keeper" not in one.cli("user", "list", "--network", "--field=user_login"):
@@ -80,7 +79,7 @@ def main() -> int:
     for body in (ask("http://127.0.0.1/"), ask("192.168.1.1"), ask("http://localhost:3399/"), ask("http://127.0.0.1/", odd=float("nan"))):
         got = two.api("history", {"site": second["site"]}, "POST", body, keeper)
         assert got[0] in (400, 502) and ("the server's own network" in got[1]["error"] or "odd" in body and "cannot be used here" in got[1]["error"]), got
-    called = "return \\Tidesight\\WP\\Stats::run(function () { try { return \\TsPy\\urllib\\request\\urlopen('%s', null, 5)->getcode(); } catch (\\Throwable $e) { return $e->getMessage() . $e->_str(); } });"
+    called = "return \\Tidesight\\WP\\Stats::run(function () { try { return \\TsPy\\urllib\\request\\urlopen('%s', null, 30)->getcode(); } catch (\\Throwable $e) { return $e->getMessage() . $e->_str(); } });"
     assert "cannot be used" in str(two.php(called % "http://127.0.0.1:3399/")), two.php(called % "http://127.0.0.1:3399/")  # as after a redirection
     assert two.php(called % (a2.url + "/")) == 200  # its own address, whatever it is
     got = two.api("history", {"site": second["site"]}, "POST", ask("http://127.0.0.1:9/"))  # an administrator of the network
@@ -106,10 +105,11 @@ def main() -> int:
     try:
         got = two.api("history", {"site": second["site"]}, "POST", ask("http://127.0.0.1:%d/" % matomo.server_port))
         assert got[0] < 300 and heard, got
+        two.php("wp_clear_scheduled_hook('tidesight_online'); return 1;")  # WordPress's turn comes below, not when it likes
         time.sleep(3)  # what the request started by itself
         before = len(heard)
         two.php("$d = \\Tidesight\\WP\\Store::data(); @unlink($d . '/.jobs-last'); \\Tidesight\\WP\\Stats::engine(); require_once dirname(TIDESIGHT_FILE) . '/hit.php'; "
-                "\\Tidesight\\WP\\hit($d, 'jobs', '', ''); return 1;")
+                "\\Tidesight\\WP\\hit($d, 'jobs', ''); return 1;")
         state = two.api("history", {"site": second["site"]})[1]["jobs"][0]
         assert before == len(heard) == 1 and state["state"] == "queued", (heard, state)
         two.work()
@@ -120,44 +120,33 @@ def main() -> int:
         matomo.shutdown()
     print("ok    the people of one website reach nothing of another's", flush=True)
     # The second website becomes a copy of the first, as cloning plugins make them: its options, then its files too.
-    door = os.path.join(a.path, first["name"] + ".php")
-    with open(door, encoding="utf-8") as fh:
-        text = fh.read()
     copied = []
     for files in (False, True):
         if files:
-            to = os.path.join(up, "sites", "2", first["dir"])
+            to = os.path.join(up, "sites", "2", "tidesight", first["dir"])
             if os.name != "nt":  # there the web server's PHP keeps the database open: the files are replaced
                 shutil.rmtree(to)
-            shutil.copytree(os.path.join(up, first["dir"]), to, ignore=shutil.ignore_patterns("*-shm"), dirs_exist_ok=True)
+            shutil.copytree(os.path.join(up, "tidesight", first["dir"]), to, ignore=shutil.ignore_patterns("*-shm"), dirs_exist_ok=True)
         two.php("$o = get_blog_option(1, 'tidesight'); \\Tidesight\\WP\\Store::$saving = true; update_option('tidesight', $o); return 1;")
         two.php("return 1;")
         now = two.option()
         copied.append(now["dir"])
-        assert now["name"] != first["name"] and "sites/2" in now["at"] and one.option() == first, (now, first)
+        assert "sites/2" in now["at"] and one.option() == first, (now, first)
         assert Browser(a2.url).ask("/%s/health" % now["name"])[0] == 200
-        with open(door, encoding="utf-8") as fh:
-            assert fh.read() == text
     assert two.beacon("/", two.config(Browser(a2.url).page("/")))[0] in (200, 204)
     one.work()
     assert one.php("$o = \\Tidesight\\WP\\Stats::about('overview', 1); return $o['totals']['pageviews'];") == 1
     two.php("\\Tidesight\\WP\\Store::set(['erase' => true]); \\Tidesight\\WP\\Setup::deactivate(); return 1;")
-    assert os.path.isfile(door)
     two.php("return 1;")
     print("ok    a copy of a website inside the network keeps off the original", flush=True)
     for c in (one, two):
         c.php("\\Tidesight\\WP\\Store::set(['erase' => true]); return 1;")
-    doors = [os.path.join(a.path, c.option()["name"] + ".php") for c in (one, two)]
-    assert all(os.path.isfile(d) for d in doors), doors
     one.cli("plugin", "deactivate", "tidesight", "--network")
-    assert not any(os.path.exists(d) for d in doors), doors
+    assert Browser(a.url).ask("/?%s=health" % first["name"])[2].lstrip().startswith("<"), "it still answers"
     print("ok    deactivated everywhere", flush=True)
     one.cli("plugin", "uninstall", "tidesight")
     # What the second website had before it became a copy is its own too.
-    assert one.gone(os.path.join(up, first["dir"])) and all(one.gone(os.path.join(up, "sites", "2", d)) for d in (second["dir"], copied[1])), (first, second, copied)
-    names = (first["name"], second["name"], now["name"])
-    left = [n for n in names if os.path.exists(os.path.join(a.path, n + ".php")) or os.path.exists(os.path.join(up, "sites", "2", n))]
-    assert not left, left
+    assert one.gone(os.path.join(up, "tidesight", first["dir"])) and all(one.gone(os.path.join(up, "sites", "2", "tidesight", d)) for d in (second["dir"], copied[1])), (first, second, copied)
     print("ok    deleted everywhere", flush=True)
     return 0
 

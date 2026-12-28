@@ -1,7 +1,7 @@
 <?php
 /**
- * What makes the plugin work after a click on Activate: the private folder, the configuration, this website's property,
- * the file that receives the visits. prepare() does what is missing, and does it again when the site moves, changes its
+ * What makes the plugin work after a click on Activate: the private folder, the configuration, this website's property.
+ * prepare() does what is missing, and does it again when the site moves, changes its
  * address or gets a new version of the plugin.
  */
 
@@ -39,8 +39,11 @@ final class Setup
             foreach (['tidesight_hourly', 'tidesight_online', 'tidesight_prepare'] as $hook) {
                 wp_clear_scheduled_hook($hook);
             }
-            self::remove_door();
-            Store::set(['version' => '']); // activating again puts it back
+            Store::tidy();
+            if (Store::get('name') !== '' && is_dir(Store::data())) {
+                wp_delete_file(Store::data() . '/' . Store::get('name')); // receive.php takes no more visits; Store::mark() puts it back
+            }
+            Store::set(['version' => '']);
             if ($network && is_multisite()) {
                 restore_current_blog();
             }
@@ -66,13 +69,7 @@ final class Setup
     public static function due(): bool
     {
         return Store::get('version') !== Store::version() || Store::get('place') !== self::place() || array_diff(self::hosts(), (array)Store::get('hosts'))
-            || !in_array(Store::database(), (array)Store::get('databases'), true) || self::door_gone();
-    }
-
-    /** Someone tidied the website's folder, or a security plugin did: visits would be lost without a word. */
-    private static function door_gone(): bool
-    {
-        return Store::get('door') === 'file' && !is_file(self::door_file());
+            || !in_array(Store::database(), (array)Store::get('databases'), true) || Store::outside() && !get_transient('tidesight_move');
     }
 
     public static function prepare(bool $wait = false): bool
@@ -104,6 +101,7 @@ final class Setup
         }
         $name = Store::get('name');
         self::names();
+        self::move();
         $problem = self::folder();
         if ($problem !== '') {
             set_transient('tidesight_error', ['at' => time(), 'text' => $problem], WEEK_IN_SECONDS);
@@ -113,12 +111,14 @@ final class Setup
         if (!self::property()) {
             return false;
         }
-        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place() || $name !== Store::get('name') || self::door_gone()) { // not for a new address alone
-            self::scripts();
+        if (Store::get('version') !== Store::version() || Store::get('place') !== self::place() || $name !== Store::get('name') || Store::get('at') !== Store::data()) { // not for a new address alone
             if (Store::get('version') === '' || Store::get('place') !== self::place()) { // activated again, or another host
                 Store::set(['refused' => false]);
             }
             self::door();
+        }
+        if (Store::tidy() || $name !== '' && $name !== Store::get('name')) { // the pages kept by a cache send their visits elsewhere
+            Caches::clear();
         }
         if (!wp_next_scheduled('tidesight_hourly')) {
             wp_schedule_event(time() + 300, 'hourly', 'tidesight_hourly');
@@ -130,39 +130,47 @@ final class Setup
         return true;
     }
 
-    /** The names of this website's file and private folder: made once, found again, and never those of another website. */
+    /** The names of this website's address for visits and of its private folder: made once, found again, and never those of another website. */
     private static function names(): void
     {
-        if (Store::get('dir') !== '' && Store::owner(Store::uploads() . '/' . Store::get('dir')) === 'other') { // a copy that shares the original's uploads
-            self::remove_door();
+        if (Store::theirs()) { // a copy that shares the original's uploads
             Store::set(['dir' => '', 'name' => '', 'at' => '', 'site' => '']);
-        }
-        if (Store::get('name') !== '' && is_file(self::door_file()) && !Store::own_door(self::door_file())) { // a copy, in the same network
-            Store::set(['name' => '']);
         }
         if (Store::get('dir') === '') {
             $newest = 0;
             $set = ['dir' => '.ht.' . bin2hex(random_bytes(16))];
-            foreach (@scandir(Store::uploads()) ?: [] as $d) { // the database was restored from before the plugin was installed
-                $file = Store::uploads() . '/' . $d . '/tidesight.toml';
-                if (preg_match('/^\.ht\.[0-9a-f]{32}$/D', $d) && is_file($file) && in_array(Store::owner(dirname($file)), ['this', 'nobody'], true) && filemtime($file) > $newest) {
+            foreach (Store::folders() as $folder) { // the database was restored from before the plugin was installed
+                $file = $folder . '/tidesight.toml';
+                if (is_file($file) && in_array(Store::owner($folder), ['this', 'nobody'], true) && filemtime($file) > $newest) {
                     $newest = filemtime($file);
-                    $set['dir'] = $d;
+                    $set = ['dir' => basename($folder), 'name' => Store::named($folder)];
                 }
             }
             Store::set($set);
-            foreach (glob(ABSPATH . 'site-data-*.php') ?: [] as $file) {
-                if (Store::own_door($file)) {
-                    Store::set(['name' => basename($file, '.php')]);
-                }
-            }
         }
-        while (Store::get('name') === '') {
-            $name = 'site-data-' . bin2hex(random_bytes(4));
-            if (!file_exists(ABSPATH . $name . '.php')) { // the sites of a network share the folder of these files
-                Store::set(['name' => $name]);
-            }
+        if (Store::get('name') === '') {
+            Store::set(['name' => 'site-data-' . bin2hex(random_bytes(4))]);
         }
+    }
+
+    /**
+     * Version 1.4.1 kept the private folder in the uploads folder itself. Until configure() has written a configuration for the
+     * new place, the collector asks browsers to send their visits again a minute later. Where it cannot be moved (Windows, with a file of it open),
+     * it goes on working where it is, and the next try is an hour later.
+     */
+    private static function move(): void
+    {
+        $old = Store::data();
+        $new = Store::folder() . '/' . Store::get('dir');
+        if ($old === $new || !is_dir($old)) {
+            return;
+        }
+        if (!wp_mkdir_p(Store::folder()) || !@rename($old, $new)) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- WP_Filesystem may ask for FTP access, and nobody is there to give it
+            set_transient('tidesight_move', 1, HOUR_IN_SECONDS);
+            return;
+        }
+        Stats::engine();
+        wp_delete_file($new . '/' . basename(Engine::json($old . '/tidesight.toml'))); // its name goes with the old place
     }
 
     /** The private folder, and what tells each web server to keep its files to itself. */
@@ -174,6 +182,9 @@ final class Setup
             return sprintf(__('Tidesight cannot create a folder in %s: give WordPress the right to write there, as for uploading images.', 'tidesight'), dirname($dir));
         }
         @chmod($dir, 0700);
+        if (!is_file(Store::folder() . '/index.php')) { // no list of what the folder holds
+            @file_put_contents(Store::folder() . '/index.php', "<?php\n");
+        }
         $files = [
             '.htaccess' => "# Tidesight's data: nobody may download them.\n<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n"
                 . "<IfModule !mod_authz_core.c>\nOrder deny,allow\nDeny from all\n</IfModule>\n<IfModule mod_rewrite.c>\nRewriteEngine On\nRewriteRule .* - [F,L]\n</IfModule>\n",
@@ -311,90 +322,7 @@ final class Setup
         return $name !== '' ? $name : 'UTC';
     }
 
-    /** The tracker's scripts, copied under a neutral name: lists of ad blockers name known analytics by their path. */
-    private static function scripts(): void
-    {
-        $from = dirname(TIDESIGHT_FILE) . '/tracker/build';
-        $to = Store::scripts();
-        if (!wp_mkdir_p($to . '/ts')) {
-            return; // the plugin's own folder does it (files())
-        }
-        foreach (array_merge(['ts.js'], array_map(function ($f) {
-            return 'ts/' . basename($f);
-        }, glob($from . '/ts/*.js') ?: [])) as $f) {
-            @copy($from . '/' . $f, $to . '/' . ($f === 'ts.js' ? 'main.js' : $f));
-        }
-        @copy(dirname(TIDESIGHT_FILE) . '/assets/events.js', $to . '/events.js');
-        @file_put_contents($to . '/index.php', "<?php\n");
-    }
-
     // -- where visits arrive -----------------------------------------------------------------------------------------
-
-    private static function door_file(): string
-    {
-        return Store::slashes(ABSPATH) . '/' . Store::get('name') . '.php';
-    }
-
-    /**
-     * The file that receives the visits, in the website's folder. It loads neither WordPress nor its plugins: a visit costs
-     * the server a few milliseconds. Where it cannot be written or run, WordPress itself answers, at the same speed as a page.
-     */
-    public static function door(): void
-    {
-        $rel = function (string $path): string {
-            $root = Store::slashes(ABSPATH) . '/';
-            $path = Store::slashes($path);
-            return strncmp($path, $root, strlen($root)) === 0 ? '__DIR__ . ' . var_export('/' . substr($path, strlen($root)), true) : var_export($path, true);
-        };
-        $text = "<?php\n// Receives this website's statistics. Made by the plugin Tidesight, which deletes it when it is deactivated.\n"
-            . "// https://github.com/tidesight-analytics/tidesight\n" . Store::whose() . "\n"
-            . '$tidesight = ' . $rel(dirname(TIDESIGHT_FILE) . '/hit.php') . ";\n"
-            . "if (!is_file(\$tidesight)) {\n    http_response_code(404);\n    exit;\n}\ndefine('TIDESIGHT_DOOR', true); // the plugin's files run for nobody but WordPress and this one\nrequire \$tidesight;\n"
-            . "\$r = explode('&', isset(\$_SERVER['QUERY_STRING']) ? \$_SERVER['QUERY_STRING'] : '', 2);\n"
-            . 'Tidesight\\WP\\hit(' . $rel(Store::data()) . ", strncmp(\$r[0], 'r=', 2) === 0 ? rawurldecode(substr(\$r[0], 2)) : '', isset(\$r[1]) ? \$r[1] : '', "
-            . "\$_SERVER['SCRIPT_NAME'] . '?r=');\n";
-        $before = Store::get('door');
-        if (Store::get('refused')) {
-            Store::set(['door' => 'route']);
-            return;
-        }
-        $file = self::door_file();
-        $ours = !is_file($file) || Store::own_door($file);
-        $written = $ours && (@file_get_contents($file) === $text || @file_put_contents($file, $text, LOCK_EX) === strlen($text));
-        Store::set(['door' => $written ? 'file' : 'route']);
-        if ($written && self::answers() === false) {
-            Store::set(['door' => 'route']);
-            if (self::answers() !== true) { // this site cannot call itself at all: that says nothing about visitors
-                Store::set(['door' => 'file']);
-            }
-        }
-        if (Store::get('door') === 'file' && !is_file($file)) { // something deletes it as soon as it is there
-            Store::set(['door' => 'route']);
-        }
-        if ($before === 'file' && Store::get('door') === 'route') { // the pages kept by a cache call a file that is gone
-            Caches::clear();
-        }
-    }
-
-    /**
-     * Once a day where WordPress answers visits itself: the small file is quicker, and what kept it from answering may have been
-     * only that the plugin's files were being replaced. Pages kept by a cache go on working, as WordPress still answers them.
-     */
-    public static function door_again(): void
-    {
-        if (Store::get('door') === 'route' && !Store::get('refused') && !get_transient('tidesight_door')) {
-            set_transient('tidesight_door', 1, DAY_IN_SECONDS);
-            self::door();
-        }
-    }
-
-    public static function remove_door(): void
-    {
-        $file = self::door_file();
-        if (Store::get('name') !== '' && is_file($file) && Store::own_door($file)) {
-            @unlink($file);
-        }
-    }
 
     /** Whether the address visits go to answers, asked from this server. null: it could not be asked. */
     public static function answers(): ?bool
@@ -408,24 +336,59 @@ final class Setup
             && is_array(json_decode(wp_remote_retrieve_body($r), true));
     }
 
-    /** What the tracker puts the endpoint's name after. $path: without the address, for the site's requests to itself. */
-    public static function api(bool $path = false): string
+    /**
+     * Who receives the visits: receive.php, which answers in a few milliseconds, if the uploads are where it looks and this server
+     * lets it run (some hosts and security plugins allow no PHP file there); otherwise WordPress.
+     */
+    public static function door(): void
     {
-        $url = Store::get('door') === 'file' ? site_url('/' . Store::get('name') . '.php') . '?r=' : home_url('/index.php') . '?' . Store::get('name') . '=';
-        return $path ? (string)preg_replace('#^[a-z]+://[^/]+#i', '', $url) : self::local($url);
+        $before = Store::get('door');
+        $usual = dirname(TIDESIGHT_FILE, 3) . '/uploads'; // as receive.php has it
+        $door = '';
+        foreach (Store::get('refused') ? [] : ['' => $usual, '.' . get_current_blog_id() => $usual . '/sites/' . get_current_blog_id()] as $blog => $uploads) {
+            if (Store::real(Store::data()) === Store::real($uploads . '/tidesight/' . Store::get('dir'))) {
+                $door = Store::get('name') . $blog;
+            }
+        }
+        Store::set(['door' => $door]);
+        if ($door !== '' && self::answers() === false) {
+            Store::set(['door' => '']);
+            if (self::answers() !== true) { // this site cannot call itself at all: that says nothing about visitors
+                Store::set(['door' => $door]);
+            }
+        }
+        if ($before !== '' && Store::get('door') === '') { // the pages kept by a cache call a file that does not answer
+            Caches::clear();
+        }
+    }
+
+    /** Once a day: a host starts to refuse such files, or stops; what kept it from answering may have been only that the plugin's files were being replaced. */
+    public static function door_again(): void
+    {
+        if (!get_transient('tidesight_door')) {
+            set_transient('tidesight_door', 1, DAY_IN_SECONDS);
+            self::door();
+        }
+    }
+
+    /**
+     * What the tracker puts the endpoint's name after: receive.php, or WordPress (Plugin::route()), without index.php, which some
+     * websites redirect.
+     */
+    public static function api(): string
+    {
+        return self::local(Store::get('door') !== '' ? plugins_url('receive.php', TIDESIGHT_FILE) . '?' . Store::get('door') . '=' : home_url('/') . '?' . Store::get('name') . '=');
     }
 
     /** The folder of the tracker's scripts. */
     public static function files(): string
     {
-        $up = wp_upload_dir(null, false);
-        $own = is_file(Store::scripts() . '/main.js') && wp_parse_url($up['baseurl'], PHP_URL_HOST) === wp_parse_url(home_url(), PHP_URL_HOST);
-        return self::local($own ? $up['baseurl'] . '/' . Store::get('name') : plugins_url('tracker/build', TIDESIGHT_FILE));
+        return self::local(plugins_url('tracker/build', TIDESIGHT_FILE));
     }
 
     public static function script(): string
     {
-        return self::files() . (is_file(Store::scripts() . '/main.js') && strpos(self::files(), Store::get('name')) !== false ? '/main.js' : '/ts.js');
+        return self::files() . '/ts.js';
     }
 
     /** Where Tidesight's public pages are, and the tag for other websites: WordPress answers there (Plugin::route()). */

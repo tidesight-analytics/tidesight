@@ -34,7 +34,7 @@ final class Page
     {
         $icon = 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><g fill="none" stroke="#a7aaad" stroke-width="1.7" stroke-linecap="round">'
             . '<path d="M2 11.5c2-1.8 4-1.8 6 0s4 1.8 6 0 3-1.6 4 0"/><path d="M3.5 15.5c1.7-1.4 3.4-1.4 5 0s3.4 1.4 5 0 2.4-1.2 3.4 0"/></g><circle cx="10" cy="5" r="2.6" fill="#a7aaad"/></svg>');
-        self::$hook = (string)add_menu_page(__('Statistics', 'tidesight'), 'Tidesight', 'tidesight_view', 'tidesight', [self::class, 'dashboard'], $icon, 3);
+        self::$hook = (string)add_menu_page(__('Statistics', 'tidesight'), 'Tidesight', 'tidesight_view', 'tidesight', [self::class, 'dashboard'], $icon);
         add_submenu_page('tidesight', __('Statistics', 'tidesight'), __('Statistics', 'tidesight'), 'tidesight_view', 'tidesight', [self::class, 'dashboard']);
         self::$form = (string)add_submenu_page('tidesight', __('Tidesight settings', 'tidesight'), __('Settings', 'tidesight'), 'tidesight_manage', 'tidesight-settings', [self::class, 'form']);
     }
@@ -69,8 +69,6 @@ final class Page
         if (!Stats::ready()) {
             Setup::prepare(true);
         }
-        remove_all_actions('admin_notices'); // the page is the dashboard, from edge to edge
-        remove_all_actions('all_admin_notices');
         wp_enqueue_style('tidesight-page', plugins_url('assets/page.css', TIDESIGHT_FILE), [], Store::version());
         wp_enqueue_script('tidesight-api', plugins_url('assets/api.js', TIDESIGHT_FILE), [], Store::version(), false);
         wp_add_inline_script('tidesight-api', self::around(), 'before');
@@ -136,11 +134,12 @@ final class Page
             self::reply(403, ['error' => __('This page is too old: reload it.', 'tidesight'), 'nonce' => true]);
         }
         $r = explode('?', self::unpack(sanitize_text_field(wp_unslash($_GET['r'] ?? ''))), 2);
-        $method = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' ? strtoupper(sanitize_key($_GET['m'] ?? 'POST')) : 'GET';
+        $method = Server::get('REQUEST_METHOD') === 'POST' ? strtoupper(sanitize_key($_GET['m'] ?? 'POST')) : 'GET';
         if (!preg_match('/^[a-z_]+$/D', $r[0]) || !in_array($method, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], true)) {
             self::reply(404, ['error' => 'unknown endpoint']);
         }
-        $body = $method === 'GET' ? '' : ($_FILES ? null : self::unpack(sanitize_text_field(wp_unslash($_POST['b'] ?? ''))));
+        $body = $method === 'GET' ? '' : ($_FILES // checked by Engine::ask(), with is_uploaded_file()
+            ? null : self::unpack(sanitize_text_field(wp_unslash($_POST['b'] ?? ''))));
         if ($r[0] === 'history' && $body && is_multisite()) { // said now rather than when the import calls it (Stats::send())
             $url = json_decode($body, true)['url'] ?? '';
             $url = is_string($url) && $url !== '' && strpos($url, '://') === false ? 'https://' . $url : $url;
@@ -186,7 +185,10 @@ final class Page
         exit;
     }
 
-    /** A page left open for more than a day asks for a new key; the browser's session with WordPress is what answers for it. */
+    /**
+     * A page left open for more than a day asks for a new nonce, as WordPress's own pages do (wp_ajax_rest_nonce()): it cannot send
+     * one, as its own has expired. The session and the capability answer for it, and nothing changes.
+     */
     public static function nonce(): void
     {
         nocache_headers();
@@ -201,8 +203,8 @@ final class Page
             self::reply(403, ['error' => __('Only administrators can do this.', 'tidesight')]);
         }
         switch (sanitize_key($_POST['do'] ?? '')) {
-            case 'route': // the browser found that the small file does not answer, and that WordPress does
-                Store::set(['door' => 'route', 'refused' => true]);
+            case 'route': // the browser found that receive.php does not answer, and that WordPress does
+                Store::set(['door' => '', 'refused' => true]);
                 self::reply(200, ['cleared' => Caches::clear()]);
                 break;
             case 'caches':

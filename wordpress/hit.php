@@ -1,8 +1,7 @@
 <?php
 /**
- * What the website's pages send, and the work that follows (visits and reports, once a minute at most). WordPress is not
- * loaded for it: this file is run by the small file the plugin puts in the website's folder (Setup::door()), or by the
- * plugin itself where that file cannot be.
+ * What the website's pages send, and the work that follows (visits and reports, once a minute at most). receive.php runs it
+ * without WordPress; where that cannot be, WordPress does, as soon as it has loaded the plugin (Plugin::route()).
  */
 
 namespace Tidesight\WP;
@@ -13,8 +12,9 @@ defined('TIDESIGHT_DOOR') || defined('ABSPATH') || exit;
 
 require_once __DIR__ . '/collector/requires.php';
 \Tidesight\require_php(true);
+require_once __DIR__ . '/includes/Server.php';
 
-function hit(string $data, string $what, string $query, string $self): void
+function hit(string $data, string $what, string $query): void
 {
     require_once __DIR__ . '/Engine.php';
     $config = $data . '/tidesight.toml';
@@ -43,8 +43,10 @@ function hit(string $data, string $what, string $query, string $self): void
         http_response_code(404);
         return;
     }
-    Engine::collect($json, $path, $query);
+    Engine::collect($json, $path, $query, Server::all());
     if ($path === '/collect') {
-        Engine::later($data, 'jobs', 60, $self . 'jobs', true, $work);
+        Engine::later($data, 'jobs', 60, defined('ABSPATH') ? [Stats::class, 'knock'] : function (): bool {
+            return false; // no WordPress to send a request with: this one does a little of the work, and nobody waits for it
+        }, true, $work);
     }
 }

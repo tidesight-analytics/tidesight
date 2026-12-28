@@ -30,10 +30,10 @@ final class Request
     /** @var string QUERY_STRING read as ISO-8859-1 (UTF-8 text) */
     public $query;
 
-    public static function fromGlobals()
+    /** @param array $s what the web server says, as in $_SERVER */
+    public static function from(array $s)
     {
         $r = new self();
-        $s = $_SERVER;
         $r->server = $s;
         $method = isset($s['REQUEST_METHOD']) ? (string) $s['REQUEST_METHOD'] : 'GET';
         $r->method = Util::upperLatin1(Util::latin1($method)); // environ["REQUEST_METHOD"].upper(), stored as text
@@ -147,7 +147,7 @@ final class Response
             }
         }
         if (!$head && !$empty && $body !== '') {
-            echo $body;
+            echo $body; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- a script, JSON or a GIF, of the type its header says
         }
     }
 }
@@ -986,7 +986,7 @@ final class Collector
 
     private static function ensureMemory($bytes)
     {
-        if (!function_exists('ini_get') || !function_exists('ini_set')) {
+        if (!function_exists('ini_get')) {
             return;
         }
         $limit = trim((string) ini_get('memory_limit'));
@@ -1003,7 +1003,7 @@ final class Collector
             $n *= 1024;
         }
         if ($n < $bytes) {
-            @ini_set('memory_limit', (string) $bytes);
+            Util::setting('memory_limit', (string) $bytes);
         }
     }
 
