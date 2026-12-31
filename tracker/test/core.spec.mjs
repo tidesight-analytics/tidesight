@@ -531,10 +531,9 @@ test('a visitor who leaves before a refused batch was sent again is counted, tho
   await page.route(/:8787\/config\.js/, async (r) => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace('"cookieless":false', '"cookieless":true') }); });
   await page.route(/:8787\/collect\?/, async (r) => { const form = await asForm(r); seen.push(form); return form ? r.continue() : refuse(r); });
   const mark = 'left-' + Date.now();
-  const refused = page.waitForEvent('requestfailed', (r) => r.url().includes('/collect?'));
   await page.goto('/index.html?site=core&utm_campaign=' + mark);
-  await refused;
-  await page.evaluate(() => 0); // the page has heard of it; it would try again two seconds later
+  await expect.poll(() => seen.length).toBeGreaterThan(0); // refused: some versions of Playwright call that failed, others finished
+  await sleep(300); // the page has heard of it; it would try again two seconds later
   await page.goto('/page2.html?site=none');
   await expect.poll(async () => (await getHits(request, { site: 'core' })).filter((h) => h.type === 'pageview' && h.url.includes(mark)).length).toBe(1);
   expect(seen[0]).toBe(false);
