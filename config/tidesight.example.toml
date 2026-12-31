@@ -116,10 +116,10 @@ context = true                           # screen, locale, preferences, hardware
 bot_signals = true                       # navigator.webdriver and headless hints
 adblock = false                          # ad-blocker detection
 fingerprint = true                       # device/browser signals + combined hash
-canvas_fingerprint = true
+canvas_fingerprint = false               # slow: about 0.3 s on a phone
 webgl_fingerprint = true
 audio_fingerprint = true
-font_fingerprint = false
+font_fingerprint = false                 # slower: 1.5 s on a phone
 clicks = true                            # every click: coordinates, selector, text, href
 outbound = true                          # outbound links (also when clicks = false)
 downloads = true                         # file downloads (also when clicks = false)

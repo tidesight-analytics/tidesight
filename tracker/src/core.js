@@ -5,7 +5,7 @@
 // Rule: nothing in here may ever throw into the host page.
 ((w, d) => {
   'use strict';
-  const VERSION = '1.4.1';
+  const VERSION = '1.4.2';
   // Markup on the host page can shadow globals and document properties (DOM clobbering: <a id="tidesight">,
   // <img name="currentScript">…). Nothing read from them is trusted unless it has the expected type.
   const prev = w.tidesight;
@@ -164,9 +164,11 @@
   const day = (t) => {
     try { return (dayFmt = dayFmt || new Intl.DateTimeFormat('en-CA', { timeZone: cfg.timezone })).format(t); } catch (e) { return new Date(t).toDateString(); }
   };
+  // Midnight falls on a quarter of an hour in every time zone: within the same one, Intl (slow, see zone) is not needed.
+  const sameDay = (a, b) => Math.floor(a / 9e5) === Math.floor(b / 9e5) || day(a) === day(b);
   const touch = (isPv) => { // returns true when this activity starts a new session
     const t = now(), s = (!bare() && readSes()) || ses;
-    const fresh = !s || t - s.last > cfg.session_timeout_min * 60000 || (cfg.split_session_at_midnight && day(s.last) !== day(t));
+    const fresh = !s || t - s.last > cfg.session_timeout_min * 60000 || (cfg.split_session_at_midnight && !sameDay(s.last, t));
     ses = fresh ? { id: granted + rid(16), start: t, sn: s ? s.sn + 1 : 1, pn: 0 } : s;
     if (fresh) granted = '';
     ses.last = t;
@@ -443,6 +445,13 @@
     if (q.length) { clearTimeout(rTimer); rTimer = setTimeout(safe(retry), 2000); }
   };
 
+  // The visitor's time zone. Intl's first call in a page loads the language data (25 ms on a computer, 100 on a
+  // phone, on the page's own thread): Temporal answers without it, and a plain 'en' format needs a fifth of it.
+  const zone = () => {
+    try { const z = w.Temporal.Now.timeZoneId(); if (typeof z === 'string') return z; } catch (e) { /* no Temporal yet */ }
+    try { return new Intl.DateTimeFormat('en').resolvedOptions().timeZone; } catch (e) { /* old browser */ }
+  };
+
   // ---- client context
   let uad, uadReady = Promise.resolve();
   const keepUad = () => { try { if (cfgLoaded && !bare() && uad && uad.fullVersionList) w.sessionStorage.setItem('ts_uad', JSON.stringify(uad)); } catch (e) { /* blocked */ } };
@@ -464,12 +473,10 @@
   const pick = (list, q) => list.find((v) => mm('(' + q + ': ' + v + ')'));
   const context = () => {
     const s = w.screen || {}, c = nav.connection || {};
-    let tz;
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* old browser */ }
     return {
       sw: s.width, sh: s.height, saw: s.availWidth, sah: s.availHeight, vw: w.innerWidth, vh: w.innerHeight,
       dpr: w.devicePixelRatio, cd: s.colorDepth, or: s.orientation && s.orientation.type,
-      lang: nav.language, langs: nav.languages && [].slice.call(nav.languages, 0, 10), tz, tzo: new Date().getTimezoneOffset(),
+      lang: nav.language, langs: nav.languages && [].slice.call(nav.languages, 0, 10), tz: zone(), tzo: new Date().getTimezoneOffset(),
       cs: pick(['dark', 'light'], 'prefers-color-scheme'), rm: mm('(prefers-reduced-motion: reduce)') ? 1 : 0,
       ct: pick(['more', 'less', 'custom'], 'prefers-contrast') || 'no-preference', fc: mm('(forced-colors: active)') ? 1 : 0,
       tp: nav.maxTouchPoints, touch: 'ontouchstart' in w ? 1 : 0, hc: nav.hardwareConcurrency, dm: nav.deviceMemory,
@@ -626,7 +633,7 @@
     if (w.fetch) up(form).catch(() => up(1)).catch(noop); // refused, by a firewall perhaps: once more, as a form
   };
   const api = {
-    v: VERSION, site: siteId, base, on, safe, log, rid, now, hash, gz, chunk, enabled, cut, scrub, excluded,
+    v: VERSION, site: siteId, base, on, safe, log, rid, now, hash, tz: zone, gz, chunk, enabled, cut, scrub, excluded,
     redact: (u, names, globs) => redactUrl(u, strs(names), strs(globs)),
     load: addScript, // a script from the collector (base + '/ts/…'), with the tracker's nonce
     cfg: () => cfg,

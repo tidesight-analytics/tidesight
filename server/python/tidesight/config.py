@@ -184,7 +184,7 @@ FEATURE_DEFAULTS: Dict[str, bool] = {
     "bot_signals": True,
     "adblock": False,
     "fingerprint": True,
-    "canvas_fingerprint": True,
+    "canvas_fingerprint": False,
     "webgl_fingerprint": True,
     "audio_fingerprint": True,
     "font_fingerprint": False,

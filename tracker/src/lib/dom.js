@@ -67,6 +67,26 @@ export function idle(fn, ms) {
   if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: ms || 2000 }); else setTimeout(fn, 1);
 }
 
+// Run fn at a quiet moment, for work that takes long enough to be felt: the page has loaded, no finger, key or
+// wheel for `still` ms, and the browser is idle. After `max` ms it runs all the same.
+export function quiet(api, fn, max, still) {
+  const w = window, d = document, now = Date.now, end = now() + (max || 5000), gap = still || 700;
+  const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'keydown', 'wheel', 'scroll'], o = { capture: true, passive: true };
+  let last = 0, down = 0;
+  const seen = api.safe((e) => { last = now(); if (/down$|start$/.test(e.type) && e.type !== 'keydown') down = 1; else if (/up$|end$/.test(e.type)) down = 0; });
+  types.forEach((t) => d.addEventListener(t, seen, o));
+  const go = () => { types.forEach((t) => d.removeEventListener(t, seen, o)); fn(); };
+  const calm = () => d.readyState === 'complete' && !down && now() - last >= gap;
+  const look = api.safe(() => {
+    if (now() >= end) return go();
+    if (!calm()) return setTimeout(look, 200);
+    const left = Math.max(1, end - now());
+    if (!w.requestIdleCallback) return go();
+    w.requestIdleCallback(api.safe((t) => { if (now() >= end || (calm() && !t.didTimeout)) go(); else look(); }), { timeout: left });
+  });
+  look();
+}
+
 // Document size [width, height] in CSS pixels.
 export function pageSize() {
   const d = document, e = d.documentElement, b = d.body || e;

@@ -53,7 +53,7 @@ const FEATURES = [
     ['dom_snapshots', 'Page snapshots', 'A DOM snapshot per page, so heatmaps show the page as visitors saw it.', 'dom_snapshots']] },
   { group: 'Identification', items: [
     ['fingerprint', 'Device fingerprint', 'A hash of stable browser traits: links visits when cookies are cleared, flags bots.'],
-    ['canvas_fingerprint', 'Canvas', 'Part of the fingerprint.'], ['webgl_fingerprint', 'WebGL', 'Part of the fingerprint.'],
+    ['canvas_fingerprint', 'Canvas', 'Part of the fingerprint. Slow: about 0.3 s on a phone.'], ['webgl_fingerprint', 'WebGL', 'Part of the fingerprint.'],
     ['audio_fingerprint', 'Audio', 'Part of the fingerprint.'], ['font_fingerprint', 'Fonts', 'Part of the fingerprint (slower).'],
     ['bot_signals', 'Bot signals', 'Signs of automation (webdriver, headless browsers).'],
     ['adblock', 'Ad blocker detection', 'Whether an ad blocker is active.']] },

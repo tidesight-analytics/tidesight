@@ -164,12 +164,12 @@ Sent when the page is hidden or left, on SPA route changes (for the previous pag
 
 #### `fp` (fingerprint)
 
-Sent when `features.fingerprint` or `features.bot_signals` is on. Computed in idle time after every full page load (not on SPA route changes), one component per idle period, and sent once per session and again whenever the result differs from the one last sent; the session and result last sent are remembered per tab in sessionStorage (`ts_fp`). Each component has its own switch; with `fingerprint` off and `bot_signals` on, the event carries only `bot`, `fv` and `ms`. Hashes are FNV-1a 32-bit in base 36. Fingerprints are evidence for identity stitching, never an identity on their own.
+Sent when `features.fingerprint` or `features.bot_signals` is on. Computed at a quiet moment after the first full page load of the session in a tab (the page has loaded, nobody is touching it, the browser is idle; at the latest after 10 s), one component per idle period, and sent once. A visitor who leaves before that sends `bot` and `x` only, without `h`. The session is remembered per tab in sessionStorage (`ts_fp`). Each component has its own switch; with `fingerprint` off and `bot_signals` on, the event carries only `bot`, `fv` and `ms`. Hashes are FNV-1a 32-bit in base 36. Fingerprints are evidence for identity stitching, never an identity on their own.
 
 | Field | Meaning |
 |---|---|
 | `h` | Combined hash of `c`, `gl`, `au`, `fo` and `x` (two 32-bit hashes, concatenated). |
-| `c` | Canvas hash (`canvas_fingerprint`): the data URL of a canvas with text and an emoji in two fonts, a gradient and overlapping arcs. |
+| `c` | Canvas hash (`canvas_fingerprint`, *off by default*): the data URL of a canvas with text and an emoji in two fonts, a gradient and overlapping arcs. |
 | `gl` | WebGL (`webgl_fingerprint`): `{v: vendor, r: renderer, h: hash}`. `v` and `r` are the unmasked values (`WEBGL_debug_renderer_info`) when the browser exposes them; `h` covers the `getParameter` limits and versions, shader precisions, supported extensions, context attributes and maximum anisotropy. |
 | `au` | Audio (`audio_fingerprint`): the sum of a window of samples of an oscillator rendered offline through a compressor (a float, kept at full precision). Omitted when rendering takes over 1 s. |
 | `fo` | Installed fonts (`font_fingerprint`, *off by default*): `{h: hash of the fonts found, n: how many}`, out of about 70 common fonts, detected by text width on a canvas against the generic fallbacks (no DOM changes). |

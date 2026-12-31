@@ -171,7 +171,7 @@ The tracker keeps its own pace too: it caps its events and uploads per page and 
 | `bot_signals` | on | | `long_tasks` | off |
 | `adblock` | off | | `errors` | on |
 | `fingerprint` | on | | `resource_errors` | on |
-| `canvas_fingerprint` | on | | `resize` | on |
+| `canvas_fingerprint` | off | | `resize` | on |
 | `webgl_fingerprint` | on | | `visibility` | on |
 | `audio_fingerprint` | on | | `copy_paste` | off |
 | `font_fingerprint` | off | | `text_selection` | off |

@@ -1,8 +1,9 @@
 // Device fingerprint (fingerprint, with canvas_, webgl_, audio_ and font_fingerprint) and automation signals
-// (bot_signals), sent as one `fp` event. Computed in idle time, one step per idle period, after every full page load;
-// sent once per session and again when the result changes (remembered per tab in sessionStorage, key ts_fp).
+// (bot_signals), sent as one `fp` event, once per session and tab (remembered in sessionStorage, key ts_fp). Computed at
+// a quiet moment (nobody is touching the page), one step per idle period. A visitor who leaves before that: what is
+// quick to read goes out, without a hash. Slow parts, off by default: fonts (1.5 s on a phone) and canvas (0.3 s).
 // Fingerprints are evidence for identity stitching, never an identity on their own.
-import { register, idle } from '../lib/dom.js';
+import { register, idle, quiet } from '../lib/dom.js';
 
 const FV = 1; // algorithm version: bump whenever a component's computation changes
 const AUTOMATION = ['__playwright__binding__', '__pwInitScripts', 'callPhantom', '_phantom', '__nightmare', 'domAutomation',
@@ -29,7 +30,9 @@ register('fp', (api) => {
   const w = window, d = document, n = w.navigator, P = w.performance;
   const H = (s) => api.hash(String(s)).toString(36), clock = () => (P && P.now ? P.now() : Date.now());
   const out = { fv: FV };
-  let ms = 0;
+  let ms = 0, sent = 0;
+  const seen = () => { try { const ss = api.tab(), k = ss && ss.getItem('ts_fp'); return !!k && k.indexOf(api.sid() + '.') === 0; } catch (e) { return false; } };
+  if (seen()) return;
 
   const bot = () => {
     // Globals automation tools define on window itself: a page element with that id (<a id="callPhantom">) is
@@ -49,7 +52,7 @@ register('fp', (api) => {
     const s = w.screen || {}, M = Math, f = new Float32Array(1), mm = (q) => { try { return w.matchMedia(q).matches; } catch (e) { return false; } };
     const list = (l, k) => H([].map.call(l || [], (p) => p[k]).join());
     let tz;
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* old browser */ }
+    try { tz = api.tz ? api.tz() : Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* old browser */ }
     f[0] = Infinity;
     f[0] -= f[0]; // NaN bit pattern: differs between CPU architectures
     return {
@@ -171,12 +174,20 @@ register('fp', (api) => {
   const finish = () => {
     if (fp) { const all = JSON.stringify([out.c, out.gl, out.au, out.fo, out.x]); out.h = H(all) + H('.' + all); }
     const key = api.sid() + '.' + H(JSON.stringify(out));
-    let ss = null;
-    try { ss = api.tab(); if (ss && ss.getItem('ts_fp') === key) return; } catch (e) { /* storage blocked */ }
+    if (seen()) return; // sent meanwhile, by the page this one was duplicated from
+    sent = 1;
     out.ms = Math.round(ms);
     api.send('fp', out);
-    try { if (ss) ss.setItem('ts_fp', key); } catch (e) { /* storage blocked */ }
+    try { api.tab().setItem('ts_fp', key); } catch (e) { /* storage blocked */ }
   };
+  // Leaving before the end: the quick parts, without the hash, which would be another device's.
+  const early = () => {
+    if (sent) return;
+    sent = 1;
+    api.send('fp', { fv: FV, bot: bots ? out.bot || bot() : undefined, x: fp ? out.x || misc() : undefined, ms: Math.round(ms) });
+  };
+  api.on('hide', early);
+  api.on('leave', early);
   const next = () => {
     const step = steps.shift();
     if (step) {
@@ -187,5 +198,5 @@ register('fp', (api) => {
     }
     if (fp && api.enabled('audio_fingerprint')) audio((v) => { out.au = v; finish(); }); else finish();
   };
-  idle(api.safe(next), 2000);
+  quiet(api, next, 10000);
 });

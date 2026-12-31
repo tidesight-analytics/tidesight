@@ -6,6 +6,8 @@
 // /chunk every 10 s, at 200 events or 500 KB, and ~1 s after a full snapshot; when the page is hidden or left the
 // rest goes out at once, uncompressed, in pieces of at most 48 KB: the first by sendBeacon, the others by fetch
 // (browsers allow ~64 KB of beacons in flight per page, and the core's own events must fit too).
+// Its start (a copy of the whole page) is one block of work that cannot be cut: it waits for a quiet moment, once the
+// page has loaded and nobody is touching it, at most START_WAIT. So does the full copy taken again every 5 minutes.
 // Recording stops after opts.replay.max_minutes, and on an excluded path (restarting, as a new recording, on the
 // next tracked page). Inputs are masked (all by default, passwords always), and so is the text of rich-text editors
 // (contenteditable, role=textbox) unless mask_all_inputs is off; .ts-mask text is masked, .ts-block elements are
@@ -16,11 +18,12 @@
 // chunk of kind "snapshot" holding [Meta, FullSnapshot] rrweb events. Taken with a short rrweb recording that stops
 // at once, or, while a replay is recording, from a full snapshot taken in that recording (rrweb cannot run two
 // recordings). Pages already snapshotted are remembered in sessionStorage (ts_snap).
-import { register, idle, listen } from '../lib/dom.js';
+import { register, listen, quiet } from '../lib/dom.js';
 import { chunker, excluded } from '../lib/chunk.js';
 import { scrubText } from '../lib/scrub.js';
 
 // Attributes holding URLs, redacted in full snapshots and mutations.
+const START_WAIT = 20000, AGAIN = 3e5;
 const URL_ATTRS = { href: 1, src: 1, action: 1, formaction: 1, poster: 1, data: 1, cite: 1, background: 1, ping: 1, longdesc: 1, 'xlink:href': 1 };
 // Inside a masked subtree (an editor, .ts-mask), what a visitor put there can also be in attributes: links they
 // pasted, image data, mentions. These are blanked; the elements themselves stay, for the layout.
@@ -41,7 +44,7 @@ register('replay', (api) => {
     maskTextSelector: o('mask_all_text', false) ? '*' : maskAll ? EDITORS : undefined,
     blockSelector: 'input[type=hidden]', // rrweb's input masking skips hidden fields (tokens): leave them out
     recordCanvas: !!o('record_canvas', false), sampling: { mousemove: 50, scroll: 150, input: 'last' },
-    slimDOMOptions: 'all', checkoutEveryNms: 3e5, errorHandler: (e) => { api.log(e); return true; }
+    slimDOMOptions: 'all', errorHandler: (e) => { api.log(e); return true; }
   });
 
   // rrweb: a UMD file setting the global rrwebRecord (the build makes it ignore AMD loaders on the page).
@@ -114,7 +117,7 @@ register('replay', (api) => {
   };
 
   const out = chunker(api, 'replay'), snaps = chunker(api, 'snapshot');
-  let rec = '', stop = null, seq = 0, buf = [], size = 0, timer = 0, due = 0, maxT = 0, ended = 0, grab = null, te;
+  let rec = '', stop = null, seq = 0, buf = [], size = 0, timer = 0, due = 0, maxT = 0, ended = 0, grab = null, te, again = 0, asked = 0;
   const tag = () => '&rec=' + rec;
 
   const flush = () => {
@@ -131,7 +134,7 @@ register('replay', (api) => {
     due = t;
     timer = setTimeout(api.safe(flush), ms);
   };
-  const halt = () => { const s = stop; stop = null; clearTimeout(maxT); if (s) s(); };
+  const halt = () => { const s = stop; stop = null; clearTimeout(maxT); clearTimeout(again); if (s) s(); };
   const end = () => { flush(); rec = ''; setTimeout(api.safe(halt), 0); }; // never stop rrweb from inside its emit
 
   function emit(e) {
@@ -146,16 +149,26 @@ register('replay', (api) => {
     else schedule(e.type === 2 ? 1000 : 10000); // the large full snapshot goes out soon, compressed
   }
 
+  const refresh = () => {
+    again = setTimeout(api.safe(() => quiet(api, api.safe(() => {
+      if (!stop) return;
+      R.record.takeFullSnapshot(true);
+      refresh();
+    }), 6e4)), AGAIN);
+  };
   const start = () => {
-    if (!rp || rec || ended || excluded(api)) return;
-    load(() => {
+    if (!rp || rec || ended || asked || excluded(api)) return;
+    asked = 1;
+    load(() => quiet(api, api.safe(() => {
+      asked = 0;
       if (rec || stop || excluded(api)) return;
       rec = api.rid(12);
       seq = 0;
       try { stop = R.record(config()) || null; } catch (e) { api.log(e); }
       if (!stop) { rec = ''; buf = []; size = 0; return; }
       maxT = setTimeout(api.safe(() => { ended = 1; end(); }), (+o('max_minutes', 30) || 30) * 6e4);
-    });
+      refresh();
+    }), START_WAIT));
   };
 
   // Unload: everything at once, uncompressed; beacons within a byte budget, fetch for the rest.
@@ -213,7 +226,7 @@ register('replay', (api) => {
   const wantSnap = () => {
     if (!sn) return;
     clearTimeout(snapT);
-    const later = () => { snapT = setTimeout(api.safe(() => idle(api.safe(snap), 3000)), 1500); };
+    const later = () => { snapT = setTimeout(api.safe(() => quiet(api, snap, START_WAIT)), 1500); };
     if (d.readyState === 'complete') later(); else listen(api, w, 'load', later, { once: true, passive: true });
   };
 

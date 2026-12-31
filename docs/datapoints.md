@@ -42,7 +42,7 @@ Everything Tidesight can record, where it comes from, and whether it is on by de
   - UA data, screen, time zone, languages, platform;
   - hardware;
   - installed-font probe *(off)*;
-  - canvas hash, WebGL vendor/renderer and parameter hash, audio hash.
+  - WebGL vendor/renderer and parameter hash, audio hash; canvas hash *(off: about 0.3 s of the page's own time on a phone)*.
 - **Cookieless daily hash** (computed at enrichment): a hash of a daily salt + site + IP + UA.
 
 ## Behaviour

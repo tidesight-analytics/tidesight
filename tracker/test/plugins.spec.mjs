@@ -17,14 +17,14 @@ async function open(page, request, url, ...plugins) {
 }
 
 test.describe('fingerprint', () => {
-  test('device fingerprint and automation signals, sent once per session and again when they change', async ({ page, request }) => {
+  test('device fingerprint and automation signals, sent once per session', async ({ page, request }) => {
     const { vid, pid } = await open(page, request, '/plugins.html?site=test');
     let hits = await waitForHits(request, { vid }, (h) => ofType(h, 'fp').length === 1);
     const fp = ofType(hits, 'fp')[0], d = fp.data;
     expect(fp.page_id).toBe(pid);
     expect(d.fv).toBe(1);
     expect(d.h).toMatch(/^[0-9a-z]{8,14}$/);
-    expect(d.c).toMatch(/^[0-9a-z]+$/);
+    expect(d.c).toBeUndefined(); // the canvas is off by default
     expect(d.gl).toMatchObject({ v: expect.any(String), r: expect.any(String), h: expect.stringMatching(/^[0-9a-z]+$/) });
     expect(d.gl.r.length).toBeGreaterThan(3);
     expect(typeof d.au).toBe('number');
@@ -33,23 +33,34 @@ test.describe('fingerprint', () => {
     expect(d.x).toMatchObject({ pf: expect.any(String), vnd: expect.any(String), tz: expect.any(String), lg: expect.any(String),
       pl: expect.any(String), mt: expect.any(String), mc: expect.any(String), ps: expect.any(String) });
     expect(d.x.sc).toEqual([expect.any(Number), expect.any(Number), expect.any(Number)]);
-    expect(d.x.cn).toBeUndefined(); // the canvas renders identically twice
     // Playwright drives Chromium with navigator.webdriver set.
     expect(d.bot).toMatchObject({ wd: 1, pl: expect.any(Number), lg: expect.any(Number), oz: 0, hl: expect.any(Number) });
     expect(d.bot.au || []).not.toContain('callPhantom'); // only an element with that id: no automation
     expect(d.ms).toBeGreaterThanOrEqual(0);
 
-    // Same session, same result: not sent again.
+    // Same session: not computed, nor sent, again.
     await page.reload();
     await waitForHits(request, { vid }, (h) => ofType(h, 'pageview').length === 2);
     await sleep(2500);
     expect(ofType(await getHits(request, { vid }), 'fp').length).toBe(1);
 
-    // When the result differs from the one reported (simulated here), it is sent again.
-    await page.evaluate(() => sessionStorage.setItem('ts_fp', sessionStorage.getItem('ts_fp').replace(/\.[^.]*$/, '.other')));
+    // Another session in the same tab (simulated here): again, and the fingerprint itself is stable.
+    await page.evaluate(() => sessionStorage.setItem('ts_fp', 'another.session'));
     await page.reload();
     hits = await waitForHits(request, { vid }, (h) => ofType(h, 'fp').length === 2);
-    expect(ofType(hits, 'fp')[1].data.h).toBe(d.h); // the fingerprint itself is stable
+    expect(ofType(hits, 'fp')[1].data.h).toBe(d.h);
+  });
+
+  test('a visitor who leaves while touching the page: the quick parts, without a hash', async ({ page, request }) => {
+    await page.addInitScript(() => setInterval(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })), 100));
+    const { vid } = await open(page, request, '/plugins.html?site=test', 'fp');
+    await sleep(800);
+    expect(ofType(await getHits(request, { vid }), 'fp').length).toBe(0); // it waits for a quiet moment
+    await hidePage(page);
+    const d = ofType(await waitForHits(request, { vid }, (h) => ofType(h, 'fp').length === 1), 'fp')[0].data;
+    expect(d.h).toBeUndefined();
+    expect(d.bot.wd).toBe(1);
+    expect(d.x.tz).toBeTruthy();
   });
 
   test('only automation signals when fingerprinting is off', async ({ page, request }) => {

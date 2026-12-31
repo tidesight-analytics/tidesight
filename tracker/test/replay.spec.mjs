@@ -182,6 +182,19 @@ test.describe('session replay', () => {
     expect(await page.evaluate(() => [typeof window.rrwebRecord, window.__amdDefined])).toEqual(['object', undefined]);
   });
 
+  test('the recording starts at a quiet moment, not under the visitor\'s fingers', async ({ page, request }) => {
+    await page.addInitScript(() => {
+      window.typing = setInterval(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })), 100);
+    });
+    await page.goto('/replay.html?site=replay');
+    const vid = await visitorId(page);
+    await page.waitForFunction(() => window.rrwebRecord);
+    await sleep(2500);
+    expect((await getChunks(request, vid)).filter((c) => c.kind === 'replay').length).toBe(0);
+    await page.evaluate(() => clearInterval(window.typing));
+    await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'replay'));
+  });
+
   test('a recording stops after max_minutes', async ({ page, request }) => {
     await page.clock.install(); // (its fake `performance` hides resource timing: wait for the first chunk instead)
     const { vid } = await open(page, request, '/replay.html?site=replay');
