@@ -164,7 +164,7 @@ Sent when the page is hidden or left, on SPA route changes (for the previous pag
 
 #### `fp` (fingerprint)
 
-Sent when `features.fingerprint` or `features.bot_signals` is on. Computed at a quiet moment after the first full page load of the session in a tab (the page has loaded, nobody is touching it, the browser is idle; at the latest after 10 s), one component per idle period, and sent once. A visitor who leaves before that sends `bot` and `x` only, without `h`. The session is remembered per tab in sessionStorage (`ts_fp`). Each component has its own switch; with `fingerprint` off and `bot_signals` on, the event carries only `bot`, `fv` and `ms`. Hashes are FNV-1a 32-bit in base 36. Fingerprints are evidence for identity stitching, never an identity on their own.
+Sent when `features.fingerprint` or `features.bot_signals` is on. Computed at a quiet moment after the first full page load of the session in a tab (the page has loaded, nobody is touching it, the page is not busy itself), one component per idle period, and sent once. A visitor who leaves before that sends `bot` and `x` only, without `h`. The session is remembered per tab in sessionStorage (`ts_fp`). Each component has its own switch; with `fingerprint` off and `bot_signals` on, the event carries only `bot`, `fv` and `ms`. Hashes are FNV-1a 32-bit in base 36. Fingerprints are evidence for identity stitching, never an identity on their own.
 
 | Field | Meaning |
 |---|---|

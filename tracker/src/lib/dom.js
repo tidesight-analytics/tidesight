@@ -67,22 +67,26 @@ export function idle(fn, ms) {
   if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: ms || 2000 }); else setTimeout(fn, 1);
 }
 
-// Run fn at a quiet moment, for work that takes long enough to be felt: the page has loaded, no finger, key or
-// wheel for `still` ms, and the browser is idle. After `max` ms it runs all the same.
+// Run fn at a quiet moment, for work that takes long enough to be felt: for `still` ms the page has been loaded, no
+// finger, key or wheel has touched it and it has not been busy itself (a page still building itself holds up the
+// timer below), and the browser is idle. After `max` ms (Infinity: never) it runs all the same.
 export function quiet(api, fn, max, still) {
   const w = window, d = document, now = Date.now, end = now() + (max || 5000), gap = still || 700;
   const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'keydown', 'wheel', 'scroll'], o = { capture: true, passive: true };
-  let last = 0, down = 0;
+  let last = now(), down = 0, tick = last;
   const seen = api.safe((e) => { last = now(); if (/down$|start$/.test(e.type) && e.type !== 'keydown') down = 1; else if (/up$|end$/.test(e.type)) down = 0; });
   types.forEach((t) => d.addEventListener(t, seen, o));
   const go = () => { types.forEach((t) => d.removeEventListener(t, seen, o)); fn(); };
-  const calm = () => d.readyState === 'complete' && !down && now() - last >= gap;
+  const calm = () => !down && now() - last >= gap;
   const look = api.safe(() => {
-    if (now() >= end) return go();
+    const t = now();
+    if (t >= end) return go();
+    if (d.readyState !== 'complete' || t - tick > 300) last = t;
+    tick = t;
     if (!calm()) return setTimeout(look, 200);
-    const left = Math.max(1, end - now());
+    const left = Math.max(1, Math.min(1e4, end - now()));
     if (!w.requestIdleCallback) return go();
-    w.requestIdleCallback(api.safe((t) => { if (now() >= end || (calm() && !t.didTimeout)) go(); else look(); }), { timeout: left });
+    w.requestIdleCallback(api.safe((t) => { if (now() >= end || (calm() && now() - tick < 300 && !t.didTimeout)) go(); else look(); }), { timeout: left });
   });
   look();
 }

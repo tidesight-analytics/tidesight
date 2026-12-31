@@ -7,7 +7,7 @@
 // rest goes out at once, uncompressed, in pieces of at most 48 KB: the first by sendBeacon, the others by fetch
 // (browsers allow ~64 KB of beacons in flight per page, and the core's own events must fit too).
 // Its start (a copy of the whole page) is one block of work that cannot be cut: it waits for a quiet moment, once the
-// page has loaded and nobody is touching it, at most START_WAIT. So does the full copy taken again every 5 minutes.
+// page has loaded, has stopped working and nobody is touching it: however long that takes. So does the full copy taken again every 5 minutes.
 // Recording stops after opts.replay.max_minutes, and on an excluded path (restarting, as a new recording, on the
 // next tracked page). Inputs are masked (all by default, passwords always), and so is the text of rich-text editors
 // (contenteditable, role=textbox) unless mask_all_inputs is off; .ts-mask text is masked, .ts-block elements are
@@ -23,7 +23,7 @@ import { chunker, excluded } from '../lib/chunk.js';
 import { scrubText } from '../lib/scrub.js';
 
 // Attributes holding URLs, redacted in full snapshots and mutations.
-const START_WAIT = 20000, AGAIN = 3e5;
+const START_WAIT = Infinity, AGAIN = 3e5;
 const URL_ATTRS = { href: 1, src: 1, action: 1, formaction: 1, poster: 1, data: 1, cite: 1, background: 1, ping: 1, longdesc: 1, 'xlink:href': 1 };
 // Inside a masked subtree (an editor, .ts-mask), what a visitor put there can also be in attributes: links they
 // pasted, image data, mentions. These are blanked; the elements themselves stay, for the layout.
@@ -154,7 +154,7 @@ register('replay', (api) => {
       if (!stop) return;
       R.record.takeFullSnapshot(true);
       refresh();
-    }), 6e4)), AGAIN);
+    }), START_WAIT, 1500)), AGAIN);
   };
   const start = () => {
     if (!rp || rec || ended || asked || excluded(api)) return;
@@ -168,7 +168,7 @@ register('replay', (api) => {
       if (!stop) { rec = ''; buf = []; size = 0; return; }
       maxT = setTimeout(api.safe(() => { ended = 1; end(); }), (+o('max_minutes', 30) || 30) * 6e4);
       refresh();
-    }), START_WAIT));
+    }), START_WAIT, 1500));
   };
 
   // Unload: everything at once, uncompressed; beacons within a byte budget, fetch for the rest.
@@ -226,7 +226,7 @@ register('replay', (api) => {
   const wantSnap = () => {
     if (!sn) return;
     clearTimeout(snapT);
-    const later = () => { snapT = setTimeout(api.safe(() => quiet(api, snap, START_WAIT)), 1500); };
+    const later = () => { snapT = setTimeout(api.safe(() => quiet(api, snap, START_WAIT, 1500)), 1500); };
     if (d.readyState === 'complete') later(); else listen(api, w, 'load', later, { once: true, passive: true });
   };
 

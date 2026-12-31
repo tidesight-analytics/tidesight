@@ -1,7 +1,8 @@
 // Device fingerprint (fingerprint, with canvas_, webgl_, audio_ and font_fingerprint) and automation signals
 // (bot_signals), sent as one `fp` event, once per session and tab (remembered in sessionStorage, key ts_fp). Computed at
 // a quiet moment (nobody is touching the page), one step per idle period. A visitor who leaves before that: what is
-// quick to read goes out, without a hash. Slow parts, off by default: fonts (1.5 s on a phone) and canvas (0.3 s).
+// quick to read goes out, without a hash. Slow parts, off by default: fonts (1.5 s on a phone) and canvas (0.3 s). WebGL
+// waits for the graphics card: 30 ms, but over 0.5 s was seen on a page that was keeping it busy.
 // Fingerprints are evidence for identity stitching, never an identity on their own.
 import { register, idle, quiet } from '../lib/dom.js';
 
@@ -198,5 +199,5 @@ register('fp', (api) => {
     }
     if (fp && api.enabled('audio_fingerprint')) audio((v) => { out.au = v; finish(); }); else finish();
   };
-  quiet(api, next, 10000);
+  quiet(api, next, Infinity);
 });
