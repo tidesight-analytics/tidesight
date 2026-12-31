@@ -69,11 +69,11 @@ export function idle(fn, ms) {
 
 // Run fn at a quiet moment, for work that takes long enough to be felt: for `still` ms the page has been loaded, no
 // finger, key or wheel has touched it and it has not been busy itself (a page still building itself holds up the
-// timer below), and the browser is idle. After `max` ms (Infinity: never) it runs all the same.
+// timer below), and the browser is idle, or has not been once in 4 s (a page that is always moving). After `max` ms (Infinity: never) it runs all the same.
 export function quiet(api, fn, max, still) {
   const w = window, d = document, now = Date.now, end = now() + (max || 5000), gap = still || 700;
   const types = ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'keydown', 'wheel', 'scroll'], o = { capture: true, passive: true };
-  let last = now(), down = 0, tick = last;
+  let last = now(), down = 0, tick = last, never = 0;
   const seen = api.safe((e) => { last = now(); if (/down$|start$/.test(e.type) && e.type !== 'keydown') down = 1; else if (/up$|end$/.test(e.type)) down = 0; });
   types.forEach((t) => d.addEventListener(t, seen, o));
   const go = () => { types.forEach((t) => d.removeEventListener(t, seen, o)); fn(); };
@@ -84,9 +84,9 @@ export function quiet(api, fn, max, still) {
     if (d.readyState !== 'complete' || t - tick > 300) last = t;
     tick = t;
     if (!calm()) return setTimeout(look, 200);
-    const left = Math.max(1, Math.min(1e4, end - now()));
+    const left = Math.max(1, Math.min(2000, end - now()));
     if (!w.requestIdleCallback) return go();
-    w.requestIdleCallback(api.safe((t) => { if (now() >= end || (calm() && now() - tick < 300 && !t.didTimeout)) go(); else look(); }), { timeout: left });
+    w.requestIdleCallback(api.safe((t) => { if (now() >= end || (calm() && (t.didTimeout ? ++never > 1 : now() - tick < 300))) go(); else { tick = now(); look(); } }), { timeout: left });
   });
   look();
 }
