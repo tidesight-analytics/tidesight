@@ -663,14 +663,22 @@
     return JSON.parse(j);
   };
   const str = cut;
+  const withIds = () => { // from now on with ids: what follows belongs to the visit so far (docs/protocol.md)
+    loadVisitor();
+    if (!readSes()) { ses = null; granted = pageSent ? 'c-' : ''; }
+    keep('ts_uid', uid);
+    enqueue({ t: 'consent' }, 1);
+  };
   const cmds = {
     _config: (c) => {
       if (!c || typeof c !== 'object') return;
+      const was = started && !silent && bare();
       cfg = merge(c);
       cfgLoaded = 1;
       if (cfg.form) form = 1;
       dayFmt = null;
       if (consent === '1' || !cfg.cookieless) { keep('ts_cfg_' + siteId, JSON.stringify({ at: now(), c })); keepUad(); } else forget();
+      if (was && !bare()) withIds(); // counted by leaveEarly(), and back
       if (started) loadPlugins(); else start();
     },
     _plugin: (n, fn) => {
@@ -698,12 +706,7 @@
       consent = to;
       if (to === '1' || !cfg.cookieless) { lsSet('ts_ok', to); try { if (ckDomain === null) ckDomain = findDomain(); ckWrite('ts_ok', to, cfg.cookie_days * 86400, ckDomain); } catch (e) { /* blocked */ } }
       if (was === bare()) return;
-      loadVisitor();
-      if (was) { // from now on with ids: what follows belongs to the visit so far (docs/protocol.md)
-        if (!readSes()) { ses = null; granted = pageSent ? 'c-' : ''; }
-        keep('ts_uid', uid);
-        enqueue({ t: 'consent' }, 1);
-      }
+      if (was) withIds(); else loadVisitor();
       loadPlugins();
     },
     ignore: (off) => {
@@ -730,7 +733,7 @@
   // Nothing may be sent: this browser opted out, asks not to be tracked, or shows the page in the dashboard's heatmap.
   const muted = () => optedOut || w.name === 'ts-heatmap' || (cfg.dnt && (nav.doNotTrack === '1' || w.doNotTrack === '1')) ||
     (cfg.gpc && nav.globalPrivacyControl === true) ? 1 : 0;
-  const start = () => {
+  const start = (leaves) => {
     if (started) return;
     clearTimeout(cfgTimer);
     started = 1;
@@ -758,10 +761,27 @@
       pending.splice(0).forEach(run);
     });
     if (auto) hookHistory();
-    if (held) listen(d, 'prerenderingchange', go, { once: true });
+    if (leaves) go();
+    else if (held) listen(d, 'prerenderingchange', go, { once: true });
     else Promise.race([uadReady, new Promise((r) => setTimeout(r, 100))]).then(go, go);
     loadPlugins();
     setTimeout(safe(retry), 1000);
+  };
+
+  // The page is left before its configuration came (a first visit waits for it, up to 3 seconds): the visit is counted
+  // now, with the last configuration this browser had, however old. Without one, nothing is known of the site's
+  // privacy settings: nothing is written in the browser (ids it already has are used: a cookieless site leaves none), and
+  // a browser that asks not to be tracked is not counted.
+  let last;
+  const leaveEarly = () => {
+    if (started || cfgLoaded || dget('prerendering') === true) return;
+    if (last) cfg = merge(last);
+    else {
+      if (nav.doNotTrack === '1' || w.doNotTrack === '1' || nav.globalPrivacyControl === true) return;
+      if (!ckGet('ts_vid') && !lsGet('ts_vid')) cfg = merge({ cookieless: 1 });
+    }
+    start(1);
+    flush(1);
   };
 
   const ts = function () { try { run(arguments); } catch (e) { log(e); } };
@@ -780,8 +800,11 @@
         cmds._config(cached.c);
         if (now() - cached.at > 3e5 && apiUrl) addScript(at('config.js'));
       } else {
+        last = cached && plain(cached.c) && cached.c;
         if (apiUrl) addScript(at('config.js'));
-        cfgTimer = setTimeout(safe(start), 3000);
+        cfgTimer = setTimeout(safe(() => start()), 3000);
+        listen(w, 'pagehide', leaveEarly);
+        listen(d, 'visibilitychange', () => { if (hidden()) leaveEarly(); });
       }
     })();
   }
