@@ -3,7 +3,7 @@ Contributors: mayerwin
 Tags: analytics, statistics, stats, privacy, heatmap
 Requires at least: 6.3
 Tested up to: 7.2
-Requires PHP: 8.2
+Requires PHP: 8.3
 Stable tag: 0.0.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
@@ -71,7 +71,7 @@ Visits of administrators and editors are not counted: to see one arrive, open yo
 
 = Will it work with my host? =
 
-It needs PHP 8.2 or later with SQLite, which nearly every host offers. Older versions of PHP get no more security fixes, and Tidesight does not install on them: choose a newer one in your host's control panel. It checks when you activate it, and tells you what is missing if anything is.
+It needs PHP 8.3 or later with SQLite, which nearly every host offers. Older versions of PHP get no more security fixes, and Tidesight does not install on them: choose a newer one in your host's control panel. It checks when you activate it, and tells you what is missing if anything is.
 
 = Does it slow my site down? =
 
@@ -137,6 +137,12 @@ All of it is public, at [github.com/tidesight-analytics/tidesight](https://githu
 4. The settings
 
 == Changelog ==
+
+= 1.4.3 =
+* Session replays no longer hold up the page: it is read a few milliseconds at a time. They start as soon as the page is there, on pages that never stop moving too.
+* The canvas check is off unless you switch it on, and the other checks wait for a quiet moment.
+* A visitor who leaves within the first seconds is counted.
+* A new installation needs PHP 8.3, because PHP 8.2 gets no more security fixes. One that is there already goes on.
 
 = 1.4.2 =
 * Everything the plugin writes is in wp-content/uploads/tidesight. The small file that receives the visits is in the plugin's own folder, no longer in the website's. An installation of 1.4.1 is moved by itself, with its statistics.

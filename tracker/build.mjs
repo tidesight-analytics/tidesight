@@ -51,19 +51,39 @@ write(join(out, 'ts.all.js'), await bundle({
 // The UMD wrapper is replaced by one that always sets the global rrwebRecord (the replay plugin's contract): with
 // the original, a page running an AMD loader (define.amd) would receive the module instead and the global would
 // stay unset. The source-map comment is dropped (the map is not deployed).
-const rrweb = join(root, 'node_modules', '@rrweb', 'record', 'dist', 'record.umd.min.cjs');
+//
+// It is built from the package's readable file, with one addition: the copy of the page is made in slices
+// (rrweb/slices.js says how). Each place it touches must be there exactly once, or the build stops.
+const rrweb = join(root, 'node_modules', '@rrweb', 'record', 'dist', 'record.umd.cjs');
 if (existsSync(rrweb)) {
   const pkg = JSON.parse(readFileSync(join(root, 'node_modules', '@rrweb', 'record', 'package.json'), 'utf8'));
-  const banner = `/*! @rrweb/record ${pkg.version} | MIT License | https://github.com/rrweb-io/rrweb (see rrweb-LICENSE.txt) */\n`;
+  const banner = `/*! @rrweb/record ${pkg.version} | MIT License | https://github.com/rrweb-io/rrweb (see rrweb-LICENSE.txt); changed by Tidesight: tracker/rrweb/slices.js */\n`;
   const umd = /^\(function \(g, f\) \{[\s\S]*?\}\(this, \(\) => \{/;
   let code = readFileSync(rrweb, 'utf8');
+  const edit = (from, to) => {
+    if (code.split(from).length !== 2) {
+      console.error('rrweb-record: not found once, update build.mjs: ' + from);
+      process.exit(1);
+    }
+    code = code.replace(from, () => to);
+  };
   if (!umd.test(code)) {
     console.error('rrweb-record: unexpected UMD wrapper, cannot make it set the global; update build.mjs');
     process.exit(1);
   }
   code = code.replace(umd, '(function (g, f) { g.rrwebRecord = f(); }(this, () => {')
     .replace(/\n\/\/# sourceMappingURL=\S+\s*$/, '\n');
-  write(join(out, 'ts', 'rrweb-record.js'), banner + code);
+  edit('function serializeNodeWithId(n, options) {', 'function serializeWhole(n, options) {');
+  edit('serializedNode.tagName === "iframe") {\n    onceIframeLoaded(', 'serializedNode.tagName === "iframe" && onIframeLoad) {\n    onceIframeLoaded(');
+  edit('=== "css")) {\n    onceStylesheetLoaded(', '=== "css") && onStylesheetLoad) {\n    onceStylesheetLoaded(');
+  edit('  mirror.reset();\n  const maskInputOptions', '  if (!slicer) mirror.reset();\n  const maskInputOptions');
+  edit('if (!newlyAddedElement) {\n    if (n.scrollLeft)', 'if (!newlyAddedElement && !(slicer && slicer.until)) {\n    if (n.scrollLeft)');
+  edit('const node = snapshot(document, {', 'const node = snapshotPrepared(document, {');
+  // No accessors to check for MutationObserver: rrweb takes that for a changed one and adds a frame to the page to
+  // get another, at each start.
+  edit('const isUntaintedAccessors = Boolean(\n    accessorNames &&', 'const isUntaintedAccessors = Boolean(\n    !accessorNames ||');
+  edit('record.mirror = mirror;\n', 'record.mirror = mirror;\n' + readFileSync(join(root, 'rrweb', 'slices.js'), 'utf8'));
+  write(join(out, 'ts', 'rrweb-record.js'), banner + (await transform(code, { ...common, legalComments: 'none' })).code);
   // The npm package ships no licence file; build/ts/rrweb-LICENSE.txt is committed (rrweb's LICENSE at the tag).
   const lic = join(root, 'node_modules', '@rrweb', 'record', 'LICENSE');
   if (existsSync(lic)) copyFileSync(lic, join(out, 'ts', 'rrweb-LICENSE.txt'));

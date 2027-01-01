@@ -182,17 +182,84 @@ test.describe('session replay', () => {
     expect(await page.evaluate(() => [typeof window.rrwebRecord, window.__amdDefined])).toEqual(['object', undefined]);
   });
 
-  test('the recording starts at a quiet moment, not under the visitor\'s fingers', async ({ page, request }) => {
+  test('the recording starts at once, on a busy page under the visitor\'s fingers too', async ({ page, request }) => {
     await page.addInitScript(() => {
-      window.typing = setInterval(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })), 100);
+      setInterval(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })), 100);
+      const spin = () => { const t = performance.now(); while (performance.now() - t < 12); requestAnimationFrame(spin); };
+      requestAnimationFrame(spin);
     });
     await page.goto('/replay.html?site=replay');
     const vid = await visitorId(page);
-    await page.waitForFunction(() => window.rrwebRecord);
-    await sleep(2500);
-    expect((await getChunks(request, vid)).filter((c) => c.kind === 'replay').length).toBe(0);
-    await page.evaluate(() => clearInterval(window.typing));
     await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'replay'));
+  });
+
+  test('the page is read in short slices, and a page that changes meanwhile comes out as in one block', async ({ page, request }) => {
+    await open(page, request, '/replay.html?site=none');
+    await page.addScriptTag({ path: 'build/ts/rrweb-record.js' });
+    const r = await page.evaluate(async () => {
+      let seed = 7;
+      const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+      const box = document.body.appendChild(document.createElement('div'));
+      const make = (depth) => {
+        const e = document.createElement(['div', 'p', 'a', 'input', 'textarea', 'style', 'section', 'audio', 'x-box', 'select'][rnd(10)]);
+        e.setAttribute('data-n', rnd(1000));
+        if (e.nodeName === 'STYLE') { e.textContent = '.a' + rnd(99) + '{color:red}'; return e; }
+        if (e.nodeName === 'SELECT') { e.innerHTML = '<option>a</option><option>b</option>'; return e; }
+        if (/INPUT|TEXTAREA|AUDIO/.test(e.nodeName)) return e;
+        if (e.nodeName === 'X-BOX' && rnd(2)) e.attachShadow({ mode: 'open' }).appendChild(make(depth + 1));
+        for (let i = rnd(5); i >= 0; i--) e.appendChild(depth < 4 && rnd(3) ? make(depth + 1) : document.createTextNode('t' + rnd(1000)));
+        return e;
+      };
+      for (let i = 0; i < 15; i++) box.appendChild(make(0));
+      const scroller = document.body.appendChild(document.createElement('div'));
+      scroller.style.cssText = 'height:50px;overflow:auto';
+      scroller.innerHTML = '<div style="height:900px"></div>';
+      scroller.scrollTop = 77;
+      const all = () => [...box.querySelectorAll('*')].flatMap((e) => (e.shadowRoot ? [e, ...e.shadowRoot.querySelectorAll('*')] : [e]));
+      const away = [];
+      const change = () => {
+        const l = all(), e = l[rnd(l.length)];
+        if (!e) return box.append(make(0));
+        switch (rnd(12)) {
+          case 0: e.setAttribute('data-c', rnd(1000)); break;
+          case 1: e.className = rnd(2) ? 'ts-mask' : rnd(2) ? 'ts-block' : 'x'; break;
+          case 2: if (e.parentNode) { away.push(e); e.remove(); } break;
+          case 3: if (away.length) { const b = away.pop(); b.setAttribute('data-away', rnd(1000)); if (b.firstChild) b.firstChild.textContent = 'away' + rnd(99); box.insertBefore(b, box.childNodes[rnd(box.childNodes.length)]); } break;
+          case 4: l.filter((x) => /INPUT|TEXTAREA/.test(x.nodeName)).slice(rnd(9)).slice(0, 1).forEach((x) => { x.value = 'typed' + rnd(1000); }); break;
+          case 5: l.filter((x) => x.nodeName === 'SELECT').slice(rnd(9)).slice(0, 1).forEach((x) => { x.selectedIndex = rnd(2); }); break;
+          case 6: l.filter((x) => x.sheet).slice(rnd(9)).slice(0, 1).forEach((x) => x.sheet.insertRule('.z' + rnd(99) + '{top:0}')); break;
+          case 7: l.filter((x) => x.nodeName === 'X-BOX' && !x.shadowRoot).slice(0, 1).forEach((x) => { x.attachShadow({ mode: 'open' }).append('shadow'); }); break;
+          case 8: for (const c of e.childNodes) if (c.nodeType === 3) { c.data = 'new' + rnd(1000); break; } break;
+          case 9: box.appendChild(e.cloneNode(true)); break;
+          default: box.insertBefore(make(1), box.childNodes[rnd(box.childNodes.length)]);
+        }
+      };
+      const R = window.rrwebRecord.record, out = { slices: [], equal: [], live: [] };
+      const opts = (evs) => ({ emit: (e) => evs.push(JSON.parse(JSON.stringify(e))), maskInputOptions: { password: true }, maskTextClass: 'ts-mask', blockClass: 'ts-block', slimDOMOptions: 'all', maskTextSelector: '[role=textbox]' });
+      const tree = (evs) => JSON.stringify(evs.filter((e) => e.type === 2).pop().data.node, (k, v) => (k === 'id' || k === 'rootId' ? undefined : v));
+      const ch = new MessageChannel(), wait = () => new Promise((f) => { ch.port1.onmessage = f; ch.port2.postMessage(0); });
+      const slow = async (o) => { let n = 1; while (!R.prepare(o, n < 400 ? 0 : 5)) { if (++n % 3 === 0 && n < 300) change(); await wait(); } change(); change(); scroller.scrollTop = 70 + n % 9; return n; };
+      for (let round = 0; round < 6; round++) {
+        const a = [], b = [];
+        out.slices.push(await slow(opts(a)));
+        R(opts(a))();
+        R(opts(b))(); // in one block
+        out.equal.push(tree(a) === tree(b) && tree(a).includes('"rr_scrollTop":' + scroller.scrollTop));
+      }
+      // while a recording runs: node ids stay the recording's own
+      const live = [], stop = R(opts(live));
+      await slow(opts(live));
+      const ids = () => JSON.stringify(live.filter((e) => e.type === 2).pop().data.node);
+      R.takeFullSnapshot(true);
+      const one = ids();
+      R.takeFullSnapshot(true);
+      out.live.push(one === ids());
+      stop();
+      return out;
+    });
+    expect(Math.min(...r.slices)).toBeGreaterThan(50);
+    expect(r.equal).toEqual([true, true, true, true, true, true]);
+    expect(r.live).toEqual([true]);
   });
 
   test('a recording stops after max_minutes', async ({ page, request }) => {

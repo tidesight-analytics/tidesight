@@ -16,7 +16,7 @@
  * found through the TIDESIGHT_CONFIG constant or environment variable, or a
  * tidesight.json next to the entry script. See README.md.
  *
- * Requirements: PHP 8.2 or later (64-bit), the SQLite3 extension (or PDO with pdo_sqlite),
+ * Requirements: PHP 8.3 or later (64-bit), the SQLite3 extension (or PDO with pdo_sqlite),
  * zlib, json, pcre. No Composer dependencies.
  */
 

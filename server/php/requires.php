@@ -8,12 +8,12 @@
  * read Tidesight's files.) A newer one than PHP_TESTED is taken as it comes: most new versions break nothing.
  *
  * A release needs the oldest PHP that the PHP project still supports that day (https://www.php.net/supported-versions.php):
- * 8.2 until 2026-12-31, then 8.3 until 2027-12-31. The builders check that the documentation says the same number.
+ * 8.3 until 2027-12-31, then 8.4 until 2028-12-31. The builders check that the documentation says the same number.
  */
 
 namespace Tidesight;
 
-const PHP_MIN = '8.2';
+const PHP_MIN = '8.3';
 const PHP_RUNS = '7.4';
 const PHP_TESTED = '8.6';
 

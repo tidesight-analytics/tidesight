@@ -55,6 +55,7 @@ tracker/
   src/plugins/*.js                # fp, clicks, scroll, forms, perf, errors, ux, mouse, replay, adblock
   src/lib/*.js                    # helpers bundled into plugins (selectors, chunk upload)
   build.mjs                       # esbuild → build/ (core budget 20 KB gzip, enforced)
+  rrweb/slices.js                 # our addition to the rrweb recorder: the page is copied in slices (build.mjs puts it in)
   build/                          # committed bundles, deployed as-is (incl. vendored rrweb recorder)
   test/                           # Playwright specs, fixture site, test config
   test/dashboard/                 # dashboard browser tests (playwright.dashboard.config.mjs, serve.py)
@@ -91,7 +92,7 @@ dashboard/
 
 ## Setup and commands
 
-Python 3.11+; Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 8.2 or later for what is in PHP (`server/php/requires.php`; an installation goes on with 7.4 or later, which the tests check).
+Python 3.11+; Node 18+ for the tracker build and browser tests (22.13+ for the Node connector); PHP 8.3 or later for what is in PHP (`server/php/requires.php`; an installation goes on with 7.4 or later, which the tests check).
 
 | Task | Command (from the repo root unless noted) |
 |---|---|

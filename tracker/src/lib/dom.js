@@ -67,6 +67,23 @@ export function idle(fn, ms) {
   if (w.requestIdleCallback) w.requestIdleCallback(fn, { timeout: ms || 2000 }); else setTimeout(fn, 1);
 }
 
+// Long work without holding up the page: step(ms) does about `ms` of it and answers true when all is done. Each step
+// runs when the browser is idle, or after 30 ms on a page that never is.
+export function slices(api, step) {
+  const w = window, next = () => { if (w.requestIdleCallback) w.requestIdleCallback(run, { timeout: 30 }); else setTimeout(run, 16); };
+  const run = api.safe((t) => { if (!step(t && !t.didTimeout ? Math.max(3, Math.min(8, t.timeRemaining() - 2)) : 4)) next(); });
+  next();
+}
+
+// Run fn just after the browser has drawn a frame: the page is laid out then, and measuring it costs nothing. Hidden
+// pages draw no frames: after 200 ms at the latest.
+export function afterFrame(api, fn) {
+  let done = 0;
+  const go = api.safe(() => { if (!done) { done = 1; fn(); } });
+  requestAnimationFrame(() => setTimeout(go, 0));
+  setTimeout(go, 200);
+}
+
 // Run fn at a quiet moment, for work that takes long enough to be felt: for `still` ms the page has been loaded, no
 // finger, key or wheel has touched it and it has not been busy itself (a page still building itself holds up the
 // timer below), and the browser is idle, or has not been once in 4 s (a page that is always moving). After `max` ms (Infinity: never) it runs all the same.

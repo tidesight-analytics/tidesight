@@ -49,7 +49,7 @@ Check: `wp tidesight status`, or Tools → Site Health. Visits of administrators
 
 ## B. A host with PHP
 
-PHP 8.2 or later with SQLite, which nearly every host offers. It does not install on an older PHP: choose the version in the host's control panel first.
+PHP 8.3 or later with SQLite, which nearly every host offers. It does not install on an older PHP: choose the version in the host's control panel first.
 
 1. Create a subdomain (`stats.example.com`) with an empty folder and HTTPS, or an empty folder of the website (`example.com/stats`).
 2. Unpack <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip> there: the file manager's Upload and Extract, FTP, or over SSH:
