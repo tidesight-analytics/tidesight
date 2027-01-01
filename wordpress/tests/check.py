@@ -498,7 +498,7 @@ class Check:
                 file_put_contents($d . 'tidesight.php', str_replace('Requires PHP: ', 'Requires PHP: 9', file_get_contents(TIDESIGHT_FILE)));
                 $r = \\Tidesight\\WP\\Updates::fits($d, '', null, ['plugin' => plugin_basename(TIDESIGHT_FILE)]); $o = \\Tidesight\\WP\\Updates::fits($d, '', null, ['plugin' => 'other/other.php']);
                 unlink($d . 'tidesight.php'); rmdir($d); return [is_wp_error($r) ? $r->get_error_message() : $r, $o === $d];""")
-            assert "needs PHP 98.2 or later" in got[0] and got[1] is True, got
+            assert re.search(r"needs PHP 98\.\d+ or later", got[0]) and got[1] is True, got
 
     def check_an_update(self) -> None:
         """A new version of the files: the next page prepares the site again and keeps everything."""

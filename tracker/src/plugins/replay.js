@@ -214,12 +214,13 @@ register('replay', (api) => {
     const go = () => {
       const t = Date.now();
       const prepare = (ms) => {
+        if (!R.record.prepare) return true; // the page put a function of its own around rrweb's
         try { return R.record.prepare(config(), ms) || Date.now() - t > LONGEST; } catch (e) { api.log(e); return true; } // rrweb then reads it in one block
       };
       const use = () => {
         if (!prepare(8)) return slices(api, step); // it changed a lot in the meantime
         api.safe(readers[0])();
-        R.record.unprepare();
+        if (R.record.unprepare) R.record.unprepare();
         readers.shift();
         if (readers.length) go();
       };

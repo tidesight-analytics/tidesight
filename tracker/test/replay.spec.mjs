@@ -315,6 +315,20 @@ test.describe('DOM snapshots', () => {
     rows = await waitForChunks(request, vid, (c) => c.filter((x) => x.kind === 'snapshot').length === 2);
   });
 
+  test('a page that wraps rrweb\'s record() gets its replay and its snapshot', async ({ page, request }) => {
+    await page.addInitScript(() => {
+      let r;
+      Object.defineProperty(window, 'rrwebRecord', { get: () => r, set: (v) => {
+        const record = (o) => v.record(o);
+        record.takeFullSnapshot = (c) => v.record.takeFullSnapshot(c);
+        record.addCustomEvent = (t, p) => v.record.addCustomEvent(t, p);
+        r = { record };
+      } });
+    });
+    const { vid } = await open(page, request, '/replay.html?site=replaysnap', 'replay');
+    await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'snapshot') && c.some((x) => x.kind === 'replay'));
+  });
+
   test('taken from the running recording when replay is on', async ({ page, request }) => {
     await captureChunks(page);
     const { vid, pid } = await open(page, request, '/replay.html?site=replaysnap', 'replay');
