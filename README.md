@@ -47,7 +47,7 @@ Or do it yourself:
 
 | You have | Do this |
 |---|---|
-| **A WordPress website** | Upload [tidesight-wordpress.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip) in Plugins → Add New → Upload Plugin, and activate it. No tag to paste, no account to create: the statistics are in wp-admin ([more](docs/wordpress.md)). |
+| **A WordPress website** | Install [Tidesight](https://wordpress.org/plugins/tidesight/) from WordPress's plugin directory and activate it. No tag to paste, no account to create: the statistics are in wp-admin ([more](docs/wordpress.md)). |
 | **A host with PHP** (nearly every one) | Unpack [tidesight-php.zip](https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-php.zip) in the folder of a subdomain such as `stats.example.com`, and open it ([more](docs/install-php.md)). |
 | **A shared host with Python and SSH** | `curl -L https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight.tar.gz \| tar xz && python3 app/install.py` in the subdomain's folder ([more](INSTALL.md#c-a-shared-host-with-python)). |
 | **A server of your own** | `docker run -d --name tidesight -p 127.0.0.1:8080:8080 -v tidesight:/data -e TIDESIGHT_URL=https://stats.example.com ghcr.io/tidesight-analytics/tidesight`, then `docker logs tidesight` for the link that creates your account. Without Docker: one Python program ([more](INSTALL.md#d-a-server-of-your-own)). |

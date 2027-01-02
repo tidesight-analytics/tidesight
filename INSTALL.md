@@ -12,7 +12,7 @@ Ask me for what you cannot find out yourself, such as how to reach my hosting.
 
 | The website, or its hosting | Way | What it takes |
 |---|---|---|
-| WordPress | [A. The plugin](#a-wordpress) | A zip to upload in wp-admin |
+| WordPress | [A. The plugin](#a-wordpress) | Two clicks in wp-admin |
 | Any host with PHP (cPanel, Plesk, hPanel, FTP…) | [B. The PHP edition](#b-a-host-with-php) | A zip to unpack in a folder |
 | A shared host with SSH, Python 3.11+ and Apache (Dreamhost…) | [C. The Python edition](#c-a-shared-host-with-python) | Two commands |
 | A server of one's own, a VPS, Docker | [D. One program or one container](#d-a-server-of-your-own) | One command, and HTTPS in front |
@@ -41,9 +41,10 @@ It should answer over HTTPS, on a subdomain of the website such as `stats.exampl
 
 ## A. WordPress
 
-1. Download <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip>.
-2. In wp-admin: Plugins → Add New → Upload Plugin → the zip → Install Now → Activate. With WP-CLI: `wp plugin install https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip --activate`
-3. Open **Tidesight** in the menu. There is no tag to paste and no account to create.
+1. In wp-admin: Plugins → Add New → search for "Tidesight" → Install Now → Activate. With WP-CLI: `wp plugin install tidesight --activate`. If the search does not show it, download the zip from [its page](https://wordpress.org/plugins/tidesight/) and use Upload Plugin there.
+2. Open **Tidesight** in the menu. There is no tag to paste and no account to create.
+
+The same plugin is a zip on GitHub too, with updates from there: <https://github.com/tidesight-analytics/tidesight/releases/latest/download/tidesight-wordpress.zip>, for Plugins → Add New → Upload Plugin.
 
 Check: `wp tidesight status`, or Tools → Site Health. Visits of administrators and editors do not count: look at the website signed out. More: [`docs/wordpress.md`](docs/wordpress.md).
 

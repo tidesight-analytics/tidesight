@@ -138,6 +138,13 @@ All of it is public, at [github.com/tidesight-analytics/tidesight](https://githu
 
 == Changelog ==
 
+= 1.6.0 =
+* A replay plays at once, however long the visit, with controls of its own: what happened is marked on its track, pauses can be skipped, and the visit's events beside it lead to their moment.
+* A recording has a size limit.
+
+= 1.5.0 =
+* A Storage page shows what each property takes on the disk, and deletes what is older than a day you choose: replays only, all recordings, or everything.
+
 = 1.4.3 =
 * Session replays no longer hold up the page: it is read a few milliseconds at a time. They start as soon as the page is there, on pages that never stop moving too.
 * The canvas check is off unless you switch it on, and the other checks wait for a quiet moment.
