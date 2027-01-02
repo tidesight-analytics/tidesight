@@ -5,7 +5,7 @@
 // Rule: nothing in here may ever throw into the host page.
 ((w, d) => {
   'use strict';
-  const VERSION = '1.4.3';
+  const VERSION = '1.6.0';
   // Markup on the host page can shadow globals and document properties (DOM clobbering: <a id="tidesight">,
   // <img name="currentScript">…). Nothing read from them is trusted unless it has the expected type.
   const prev = w.tidesight;

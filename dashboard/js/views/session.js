@@ -12,7 +12,7 @@ function kv(pairs) {
   return dl;
 }
 
-function describe(h) {
+export function describe(h) {
   const d = h.data || {};
   switch (h.type) {
     case 'pageview': return (d.title ? d.title + ' — ' : '') + (h.url || '').replace(/^https?:\/\/[^/]+/, '');

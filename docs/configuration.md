@@ -189,7 +189,7 @@ A table named after the feature, e.g. `[sites.example.replay]` or `replay.sample
 
 | Feature | Options (defaults) |
 |---|---|
-| `replay` | `sample_rate` 0.1, `mask_all_inputs` true (password fields are always masked; also masks the text of rich-text editors, `contenteditable` and `role="textbox"`, and the links, images and labels inside them), `mask_all_text` false (mask every text node: for pages whose code editors draw what visitors type outside inputs, e.g. Monaco, Ace, CodeMirror 5), `mask_text_class` "ts-mask", `block_class` "ts-block", `record_canvas` false, `max_minutes` 30 |
+| `replay` | `sample_rate` 0.1, `mask_all_inputs` true (password fields are always masked; also masks the text of rich-text editors, `contenteditable` and `role="textbox"`, and the links, images and labels inside them), `mask_all_text` false (mask every text node: for pages whose code editors draw what visitors type outside inputs, e.g. Monaco, Ace, CodeMirror 5), `mask_text_class` "ts-mask", `block_class` "ts-block", `record_canvas` false, `max_minutes` 30, `max_mb` 50 (megabytes of events per recording, before compression, which divides them by ten or more: a page that rebuilds large parts of itself at every click reaches it, and its recording stops there) |
 | `mouse_moves` | `sample_rate` 0.1, `interval_ms` 100, `max_points` 3000 (per page) |
 | `dom_snapshots` | `sample_rate` 0.01 |
 | `rage_clicks` | `count` 3, `window_ms` 1000, `radius_px` 30 |

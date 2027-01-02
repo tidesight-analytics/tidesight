@@ -87,7 +87,7 @@ server/php/  server/node/  server/worker/   # other connectors (same protocol an
 server/php-app/                   # what the PHP edition adds to the translated code: Engine.php (also WordPress's way in), the front page, trial.php (an update that fails)
 wordpress/                        # what only WordPress needs: activation, wp-admin, the tag, imports from other plugins; tests/; directory/: its page on wordpress.org
 dashboard/
-  index.html, app.css, js/        # static dashboard, ES modules, no build step (views/ one module per page)
+  index.html, app.css, js/        # static dashboard, ES modules, no build step (views/ one module per page; replay.js plays recordings)
   vendor/                         # committed: fonts, rrweb-player, world map (refresh: npm run vendor)
 ```
 

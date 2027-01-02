@@ -96,9 +96,8 @@ try {
     }
     await rows.nth(pick).click();
     await page.waitForTimeout(1500);
-    await page.locator('.rr-controller__btns button').first().click(); // play
-    await page.waitForTimeout(4200);
-    await page.locator('.rr-controller__btns button').first().click(); // pause, the pointer mid-way
+    await page.waitForTimeout(4200); // it plays by itself
+    await page.locator('.rp-play').click(); // pause, the pointer mid-way
     await page.waitForTimeout(400);
     await save(page, 'replay');
   });

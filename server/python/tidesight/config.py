@@ -223,6 +223,7 @@ FEATURE_OPTION_DEFAULTS: Dict[str, Dict[str, Any]] = {
         "block_class": "ts-block",
         "record_canvas": False,
         "max_minutes": 30,
+        "max_mb": 50,                # of events, before compression: a page that rebuilds itself all the time weighs as much in minutes
     },
     "mouse_moves": {"sample_rate": 0.1, "interval_ms": 100, "max_points": 3000},
     "dom_snapshots": {"sample_rate": 0.01},

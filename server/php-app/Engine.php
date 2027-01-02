@@ -141,6 +141,9 @@ final class Engine
                 $env[$k] = self::latin1($v);
             }
         }
+        if (strpos($path, '/api/') !== false) {
+            unset($env['HTTP_ACCEPT_ENCODING']);    // the host's PHP or web server may compress the answer: never twice
+        }
         $env = array_merge($env, [
             'REQUEST_METHOD' => $method, 'PATH_INFO' => self::latin1($path), 'QUERY_STRING' => self::latin1($query),
             'wsgi.version' => new P\PyTuple([1, 0]), 'wsgi.url_scheme' => self::https($server) ? 'https' : 'http',

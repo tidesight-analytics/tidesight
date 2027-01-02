@@ -49,6 +49,9 @@ MAX_DECODED_PER_CALL = 128 * 1024 * 1024
 # Decoded JSON objects and arrays per API call: memory follows their number, not the bytes (a megabyte of
 # `[{},{},…]` is a third of a million dicts). A long, busy replay holds a few hundred thousand.
 MAX_OBJECTS_PER_CALL = 600000
+MAX_REPLAY_CHUNKS = 20000  # of one visit's recordings
+REPLAY_PART_BYTES = 3 * 1024 * 1024  # a part of a recording ends with the chunk that reaches this, decoded
+REPLAY_PART_OBJECTS = 60000
 MAX_RAW_HIT = 65536  # raw hit payloads larger than this are not decoded for the session timeline
 PUBLIC_MIN_VISITORS = 3  # public rows and buckets with fewer visitors are hidden (no singling out)
 MAX_PATH_SESSIONS = 300000  # visits one paths report reads (beyond, it says it is truncated)
@@ -1336,24 +1339,60 @@ class Api:
         site_id, sid = key.split("/", 1)
         if site_id != params.get("site"):
             raise ApiError(400, "session does not belong to this site")
-        rows = self._chunks("SELECT payload, encoding, meta, page_id, seq, client_ts FROM chunks WHERE site_id = ? AND "
-                            "session_id = ? AND kind = 'replay' AND site_ok = 1 ORDER BY client_ts, id LIMIT 5000",
-                            (site_id, sid))
-        events: List[Any] = []
-        recs: Dict[Tuple[str, int], Any] = {}
-        budget = Budget()
+        rows = self._chunks("SELECT id, meta, page_id, seq, client_ts FROM chunks WHERE site_id = ? AND "
+                            "session_id = ? AND kind = 'replay' AND site_ok = 1 ORDER BY client_ts, id LIMIT ?",
+                            (site_id, sid, MAX_REPLAY_CHUNKS))
+        heads: List[Tuple[int, int]] = []
+        seen: Dict[Tuple[str, int], bool] = {}
         for r in rows:
             meta = _json_or(r["meta"], {})
             if not isinstance(meta, dict):
                 meta = {}
             k = (str(meta.get("rec") or r["page_id"] or ""), int(r["seq"] or 0))
-            if k in recs:
+            if k in seen:
                 continue  # a retried chunk
-            data = self._decode(r, budget)
-            recs[k] = True
-            events.extend(_rrweb_events(data))
+            seen[k] = True
+            heads.append((int(r["id"]), int(r["client_ts"] or 0)))
+        # With `chunk`, a part of the recording that begins with this chunk: a player starts with the first and asks for
+        # the others while it plays. Without, all of it, as far as one call may decode.
+        in_parts = params.get("chunk") is not None
+        at = 0
+        if in_parts:
+            try:
+                at = max(0, int(params["chunk"]))
+            except ValueError:
+                raise ApiError(400, "chunk must be a number")
+        budget = Budget()
+        whole, objects = budget.bytes, budget.objects
+        events: List[Any] = []
+        missing = False
+        conn = self._conn("replay.db") if at < len(heads) else None
+        try:
+            while conn is not None and at < len(heads):
+                row = conn.execute("SELECT payload, encoding FROM chunks WHERE id = ?", (heads[at][0],)).fetchone()
+                at += 1
+                if row is None:
+                    continue  # deleted meanwhile
+                events.extend(_rrweb_events(self._decode(row, budget)))
+                if budget.exhausted:
+                    missing = True
+                    if not in_parts:
+                        break
+                    budget.exhausted = False  # this chunk alone is left out
+                if in_parts and (whole - budget.bytes >= REPLAY_PART_BYTES or objects - budget.objects >= REPLAY_PART_OBJECTS):
+                    break
+        finally:
+            if conn is not None:
+                conn.close()
         events.sort(key=lambda e: e["timestamp"])
-        return {"session": key, "events": events, "chunks": len(recs), "truncated": budget.exhausted}
+        out = {"session": key, "events": events, "chunks": len(heads), "truncated": missing or len(rows) >= MAX_REPLAY_CHUNKS}
+        if in_parts:
+            out["bytes"] = whole - budget.bytes
+            out["next"] = at if at < len(heads) else None
+            out["started_at"] = heads[0][1] if heads else None
+            out["last_chunk_at"] = heads[-1][1] if heads else None
+            out["loaded_to"] = heads[at][1] if at < len(heads) else None
+        return out
 
     def ep_sessions(self, params: Dict[str, str], public: bool) -> Any:
         q = self.q(params, public)

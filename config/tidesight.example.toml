@@ -152,6 +152,7 @@ mask_text_class = "ts-mask"              # text inside these elements is masked
 block_class = "ts-block"                 # these elements are not recorded at all
 record_canvas = false
 max_minutes = 30
+max_mb = 50          # and after this much, before compression (a page that rebuilds itself all the time)
 
 [defaults.mouse_moves]
 sample_rate = 0.1

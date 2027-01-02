@@ -374,3 +374,47 @@ def test_throttle_stays_cheap_under_a_flood_of_identities():
     for _ in range(3):
         t.failed("attacker")
     assert t.blocked("attacker") and not t.blocked("c0")
+
+
+def test_a_replay_comes_in_parts(world, monkeypatch):  # noqa: F811
+    """A player starts with the first part of a long recording and asks for the next ones while it plays."""
+    from tidesight import api as api_mod
+    from tidesight.storage import REPLAY_MIGRATIONS, connect, migrate
+    pipeline.run(world)
+    rconn = connect(os.path.join(world.data_dir, "replay.db"))
+    migrate(rconn, REPLAY_MIGRATIONS)
+    text = "x" * 200
+    for i, seq in enumerate([0, 1, 1, 2, 3, 4]):  # seq 1 was sent twice
+        body = gzip.compress(json.dumps([{"type": 3, "timestamp": 1000 * i + k, "data": {"t": text}} for k in range(10)]).encode())
+        rconn.execute("INSERT INTO chunks(received_at, site_id, site_ok, kind, session_id, seq, client_ts, meta, encoding, payload) "
+                      "VALUES (1, 'example', 1, 'replay', 'long', ?, ?, ?, 'gzip', ?)", (seq, 1000 * i, json.dumps({"rec": "r1"}), body))
+    rconn.execute("UPDATE chunks SET payload = ? WHERE session_id = 'long' AND seq = 3", (b"not gzip at all",))
+    rconn.close()
+    monkeypatch.setattr(api_mod, "REPLAY_PART_BYTES", 4000)
+    ask = {"site": "example", "session": "example/long"}
+    got, at, parts = [], 0, 0
+    while at is not None:
+        part = Api(world).call("replay", dict(ask, chunk=str(at)))
+        assert part["chunks"] == 5 and part["started_at"] == 0 and part["last_chunk_at"] == 5000
+        assert part["next"] is None or part["next"] > at
+        assert (part["loaded_to"] is None) == (part["next"] is None)
+        got += part["events"]
+        at, parts = part["next"], parts + 1
+    assert parts == 2 and len(got) == 40  # chunks 0 and 1, then 2 to 4; the one that cannot be read is left out
+    assert [e["timestamp"] for e in got] == [e["timestamp"] for e in Api(world).call("replay", ask)["events"]]
+    assert Api(world).call("replay", dict(ask, chunk="99"))["events"] == []
+    with pytest.raises(ApiError):
+        Api(world).call("replay", dict(ask, chunk="x"))
+
+
+def test_a_replay_travels_compressed_to_a_browser_that_says_so(world):  # noqa: F811
+    from tidesight.wsgi import _json
+    sent = {}
+    def start(status, headers):  # noqa: E306
+        sent.update(dict(headers))
+    big = {"events": ["x" * 30000]}
+    body = b"".join(_json(start, "200 OK", big, packed=True))
+    assert sent["Content-Encoding"] == "gzip" and sent["Content-Length"] == str(len(body)) and len(body) < 1000
+    assert json.loads(gzip.decompress(body).decode()) == big
+    sent.clear()
+    assert json.loads(b"".join(_json(start, "200 OK", big)).decode()) == big and "Content-Encoding" not in sent

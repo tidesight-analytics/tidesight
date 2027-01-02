@@ -80,12 +80,17 @@ def _finite(obj: Any) -> Any:
     return obj
 
 
-def _json(start_response: StartResponse, status: str, obj: Any, extra: Optional[List[Tuple[str, str]]] = None) -> List[bytes]:
+def _json(start_response: StartResponse, status: str, obj: Any, extra: Optional[List[Tuple[str, str]]] = None,
+          packed: bool = False) -> List[bytes]:
     try:
         text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str, allow_nan=False)
     except ValueError:  # a non-finite number from raw data
         text = json.dumps(_finite(obj), ensure_ascii=False, separators=(",", ":"), default=str, allow_nan=False)
     body = text.encode("utf-8")
+    if packed and len(body) > 20000:
+        import gzip
+        body = gzip.compress(body, 4)
+        extra = (extra or []) + [("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding")]
     return _respond(start_response, status, [("Content-Type", "application/json; charset=utf-8"),
                                              ("Cache-Control", "no-store")] + SECURITY_HEADERS + (extra or []), body)
 
@@ -987,7 +992,9 @@ class App:
             return _json(start_response, "500 Internal Server Error", {"error": "internal error"})
         if fmt:
             return self.report_file(cfg, start_response, endpoint, params, data, fmt)
-        return _json(start_response, "200 OK", data)
+        # A recording is megabytes of text that web servers leave as it is: it travels compressed.
+        packed = endpoint == "replay" and "gzip" in environ.get("HTTP_ACCEPT_ENCODING", "")
+        return _json(start_response, "200 OK", data, packed=packed)
 
     def report_file(self, cfg: Config, start_response: StartResponse, endpoint: str, params: Dict[str, str],
                     data: Dict[str, Any], fmt: str) -> Iterable[bytes]:

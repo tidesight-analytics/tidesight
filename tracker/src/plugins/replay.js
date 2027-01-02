@@ -9,7 +9,7 @@
 // Only the page's own thread can read the page, so the copy of the whole page a recording starts with is read, redacted
 // and written a few milliseconds at a time (read(), pump()), from the moment the page's HTML is there. So is the full
 // copy taken again every 5 minutes, and the DOM snapshot.
-// Recording stops after opts.replay.max_minutes, and on an excluded path (restarting, as a new recording, on the
+// Recording stops after opts.replay.max_minutes or max_mb (of events, before compression), and on an excluded path (restarting, as a new recording, on the
 // next tracked page). Inputs are masked (all by default, passwords always), and so is the text of rich-text editors
 // (contenteditable, role=textbox) unless mask_all_inputs is off; .ts-mask text is masked, .ts-block elements are
 // blocked. URLs in the recorded page (links, images, form actions…) get the same redaction as every URL the
@@ -141,7 +141,7 @@ register('replay', (api) => {
   };
 
   const out = chunker(api, 'replay'), snaps = chunker(api, 'snapshot');
-  let rec = '', stop = null, seq = 0, buf = [], size = 0, timer = 0, due = 0, maxT = 0, ended = 0, grab = null, te, again = 0, asked = 0;
+  let rec = '', stop = null, seq = 0, all = 0, buf = [], size = 0, timer = 0, due = 0, maxT = 0, ended = 0, grab = null, te, again = 0, asked = 0;
   const tag = () => '&rec=' + rec;
 
   const flush = () => {
@@ -201,6 +201,7 @@ register('replay', (api) => {
   const keep = (e, s) => {
     buf.push([e.timestamp, s]);
     size += s.length;
+    if ((all += s.length) > (+o('max_mb', 50) || 50) * 1e6 && !ended) { ended = 1; setTimeout(api.safe(end), 0); } // not from inside pump()
     if (buf.length >= 200 || size >= 5e5) flush();
     else schedule(e.type === 2 ? 1000 : 10000); // the large full snapshot goes out soon, compressed
   };
@@ -244,7 +245,7 @@ register('replay', (api) => {
       asked = 0;
       if (rec || stop || excluded(api)) return;
       rec = api.rid(12);
-      seq = 0;
+      seq = all = 0;
       try { stop = R.record(config()) || null; } catch (e) { api.log(e); }
       if (!stop) { rec = ''; buf = []; size = 0; return; }
       maxT = setTimeout(api.safe(() => { ended = 1; end(); }), (+o('max_minutes', 30) || 30) * 6e4);

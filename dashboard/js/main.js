@@ -260,7 +260,7 @@ function renderHead(ctx, meta) {
 function renderBar(ctx, meta) {
   const bar = document.getElementById('filters');
   bar.replaceChildren();
-  const kind = meta.bar || 'full';
+  const kind = ctx.view === 'replays' && ctx.params.get('session') ? 'none' : meta.bar || 'full'; // one recording has no period
   if (kind === 'none' || !ctx.site) { bar.hidden = true; return; }
   bar.hidden = false;
   if (kind === 'live') {

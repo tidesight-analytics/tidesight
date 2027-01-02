@@ -262,6 +262,29 @@ test.describe('session replay', () => {
     expect(r.live).toEqual([true]);
   });
 
+  test('a recording stops after max_mb: a page that rebuilds itself all the time', async ({ page, request }) => {
+    await page.route('**/config.js?**', async (route) => {
+      const r = await route.fetch(), body = (await r.text()).replace(/"max_mb":\s*50/, '"max_mb":1');
+      expect(body).toContain('"max_mb":1');
+      await route.fulfill({ response: r, body });
+    });
+    const { vid } = await open(page, request, '/replay.html?site=replay');
+    await waitForChunks(request, vid, (c) => c.some((x) => x.kind === 'replay'));
+    const rebuild = (n) => page.evaluate(async (times) => {
+      const box = document.body.appendChild(document.createElement('div'));
+      for (let i = 0; i < times; i++) { box.innerHTML = '<p>' + ('<b>' + 'word '.repeat(20) + '</b>').repeat(700) + '</p>'; await new Promise((r) => { setTimeout(r, 20); }); }
+    }, n);
+    await rebuild(15);
+    await sleep(500);
+    const size = async () => (await getChunks(request, vid)).filter((c) => c.kind === 'replay').length;
+    const before = await size();
+    expect(before).toBeGreaterThan(1);
+    await rebuild(15); // nothing more is recorded
+    await hidePage(page);
+    await sleep(500);
+    expect(await size()).toBe(before);
+  });
+
   test('a recording stops after max_minutes', async ({ page, request }) => {
     await page.clock.install(); // (its fake `performance` hides resource timing: wait for the first chunk instead)
     const { vid } = await open(page, request, '/replay.html?site=replay');
