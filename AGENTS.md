@@ -69,6 +69,7 @@ server/python/
   tidesight/wsgi.py, auth.py, webdb.py    # web app (dashboard + share pages + collector), sign-in sessions, web.db
   tidesight/admin.py, properties.py       # properties, people, segments, annotations (properties.json is stdlib-only: config loads it)
   tidesight/jobs.py, maintenance.py    # cron CLI: enrich, rollup, backup, privacy-clean, archive, export…
+  tidesight/space.py                   # disk space per property, deleting old history
   tidesight/states.py             # what Tidesight is doing, in one place: the `state` of `jobs.py status` and the API
   tidesight/fcgi.py               # standard-library FastCGI server (mod_fcgid), CGI fallback, code-change restart
   tidesight/users.py              # people (users.json: hashes, roles), the first account's setup code

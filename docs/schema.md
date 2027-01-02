@@ -7,7 +7,7 @@ Tidesight keeps four SQLite files in `server.data_dir`. Their schemas are create
 | `events.db` | collector, `load-spool` | Raw requests and hits: the source of truth. | `EVENTS_MIGRATIONS` in `server/python/tidesight/storage.py` |
 | `replay.db` | collector, `load-spool` | Heavy chunks: session replay, mouse movement, DOM snapshots. | `REPLAY_MIGRATIONS` in `storage.py` |
 | `derived.db` | `jobs.py enrich` / `rollup` | Everything computed. Disposable: delete it and run `jobs.py enrich --rebuild`. | `DERIVED_MIGRATIONS` in `server/python/tidesight/enrich/db.py` |
-| `web.db` | the dashboard | Sign-in sessions, the sign-in throttle, segments, annotations, the purge queue. Deleting it signs everyone out and forgets segments and notes. | `MIGRATIONS` in `server/python/tidesight/webdb.py` |
+| `web.db` | the dashboard | Sign-in sessions, the sign-in throttle, segments, annotations, the purge queue, the old history to delete. Deleting it signs everyone out and forgets segments and notes. | `MIGRATIONS` in `server/python/tidesight/webdb.py` |
 
 Conventions: timestamps are UTC milliseconds (integers); JSON is stored as text; booleans are 0/1 integers.
 
@@ -149,6 +149,7 @@ The dashboard's own state, apart from the analytics data (only the Python app re
 | `password_links(token_hash, user, kind, created_by, created_at, expires)` | *(migration 4)* One-time links to choose a password: `invite` or `reset`. Only the SHA-256 of the token; one link per user (a new one replaces it); deleted when used. |
 | `sign_ins(user, at)` | *(migration 4)* Each user's last sign-in, shown on the Users page. |
 | `sso_nonces(jti_hash, expires)` | *(migration 5)* SHA-256 hashes of spent `POST /dashboard/sso` token nonces (`jti`) until their expiry, so each signed SSO token is single-use; expired rows are pruned on insert. |
+| `prunes(id, site_id, what, before, requested_by, requested_at, started_at, finished_at, rows, bytes)` | *(migration 6)* Old history an admin asked to delete: what `site_id` received before `before` (Unix milliseconds), `what` being `replays`, `recordings` or `all`. `rows` and `bytes` grow as `jobs.py cron` goes; kept once finished, as a record. |
 
 The search engine accounts connected in the dashboard are in `data_dir/search-engines.json` (`{"format": "tidesight-search-engines/1", "engines": {"google": {client_email, private_key, private_key_id, project_id, added_at, added_by}, "bing": {api_key, added_at, added_by}}}`, mode 600, written atomically under a lock).
 

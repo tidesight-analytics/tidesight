@@ -140,6 +140,8 @@ class Admin:
             ("GET", "search_engine_sites"): self.search_engine_sites,
             ("GET", "history"): self.get_history, ("POST", "history"): self.create_history,
             ("DELETE", "history"): self.delete_history,
+            ("GET", "space"): self.get_space, ("POST", "space"): self.measure_space,
+            ("POST", "prunes"): self.create_prunes, ("DELETE", "prune"): self.withdraw_prune,
         }.get((method, endpoint))
         if route is None:
             raise ApiError(405 if method != "GET" else 404, "unknown endpoint or method")
@@ -480,6 +482,62 @@ class Admin:
         if not history.delete_job(self.cfg, site.id, job_id):
             raise ApiError(404, "unknown import")
         return {"deleted": job_id, "jobs": history.jobs(self.cfg, site.id)}
+
+    # -- disk space (space.py): what each property takes, and deleting old history ---------------------------------
+
+    def _require_space_admin(self) -> None:
+        if not self.is_admin:
+            raise ApiError(403, "only admins may see and free disk space")
+
+    def get_space(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
+        """The last measure (nothing is read anew) and the deletions asked for."""
+        from . import space
+        self._require_space_admin()
+        return dict(space.report(self.cfg), prunes=self.web.prunes())
+
+    def measure_space(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
+        """Some seconds of measuring: the page asks again until `state` is done."""
+        from . import space
+        self._require_space_admin()
+        try:
+            return dict(space.measure(self.cfg, max_seconds=2.0, restart=bool(body.get("restart"))), prunes=self.web.prunes())
+        except (sqlite3.Error, OSError) as exc:
+            raise ApiError(503, "the disk space could not be measured (%s): try again" % exc)
+
+    def create_prunes(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
+        from . import space
+        self._require_space_admin()
+        sites, what, before = body.get("sites"), body.get("what"), body.get("before")
+        if not isinstance(sites, list) or not sites or not all(isinstance(s, str) and s for s in sites):
+            raise ApiError(400, "sites: a list of property ids")
+        if what not in space.KINDS:
+            raise ApiError(400, "what: one of %s" % ", ".join(sorted(space.KINDS)))
+        if not isinstance(before, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", before):
+            raise ApiError(400, "before is a day, YYYY-MM-DD")
+        try:
+            start = space.day_start(before)
+        except ValueError:
+            raise ApiError(400, "before is a day, YYYY-MM-DD")
+        if start > _now_ms():
+            raise ApiError(400, "before: today at the latest")
+        # Properties, and ids measured that are none (a deleted property whose data was kept)
+        known = set(self.cfg.sites) | {p["id"] for p in space.report(self.cfg).get("properties", [])}
+        for site_id in sites:
+            if site_id not in known:
+                raise ApiError(404, "unknown property %r" % site_id[:100])
+        self.web.add_prunes(sorted(set(sites)), str(what), start, self.user)
+        return {"prunes": self.web.prunes()}
+
+    def withdraw_prune(self, params: Dict[str, str], body: Dict[str, Any]) -> Any:
+        """Forget a deletion that waits, or stop one that has begun (what it deleted stays deleted)."""
+        self._require_space_admin()
+        try:
+            prune_id = int(params.get("id", ""))
+        except ValueError:
+            raise ApiError(400, "id is a number")
+        if not self.web.withdraw_prune(prune_id):
+            raise ApiError(404, "no such deletion is waiting")
+        return {"prunes": self.web.prunes()}
 
     # -- properties: reading ------------------------------------------------------------
 

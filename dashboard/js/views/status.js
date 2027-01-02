@@ -2,7 +2,7 @@
 import { HOST, send } from '../api.js';
 import { card, el, icon, table } from '../charts.js';
 import * as fmt from '../fmt.js';
-import { state } from '../state.js';
+import { hrefFor, state } from '../state.js';
 import { confirm, poll, redraw, redrawAfter, toast, toggle } from '../ui.js';
 
 export async function render(root, ctx) {
@@ -18,6 +18,7 @@ async function content(root, ctx, again, refresh, retry) {
   const files = card({ title: 'Storage', span: 6 });
   table(files.body, [{ key: 'name', label: 'Database' }, { key: 'mb', label: 'Size', num: true, format: (v) => v + ' MB' }],
     Object.entries(st.files || {}).map(([name, mb]) => ({ name, mb })), { sortKey: null, empty: 'No database files yet.' });
+  if (state.me && state.me.admin) files.body.appendChild(el('p', {}, el('a', { class: 'btn small', href: hrefFor('space', {}) }, icon('chart'), el('span', { text: 'By property, and delete old history' }))));
   const runs = st.state && st.state.runtime;
   files.body.appendChild(el('p', { class: 'note', text: 'Storage mode: ' + st.storage_mode + ' · Tidesight ' + st.version + (runs ? ' · ' + runs.name + ' ' + runs.version : '') }));
   if (runs && runs.state === 'new') {
@@ -73,7 +74,7 @@ async function content(root, ctx, again, refresh, retry) {
 // The scheduled jobs (jobs.py cron): how the last run went, and each of its jobs. The names are those of the command's
 // output; the last ones are housekeeping, listed when they fail.
 const JOBS = {
-  load_spool: 'Visits kept in files', enrich: 'Reports', purged: 'Data of deleted properties', web_check: 'Website folder check',
+  load_spool: 'Visits kept in files', enrich: 'Reports', purged: 'Data of deleted properties', pruned: 'Deleting old history', web_check: 'Website folder check',
   search_engines: 'Search engine figures', history: 'History imports', geo_update: 'Location databases',
   update_available: 'New version check', update: 'Installing updates', resolved_config: 'Configuration for other connectors',
   update_settled: 'Permissions of the updated code'

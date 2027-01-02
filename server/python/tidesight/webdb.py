@@ -90,6 +90,21 @@ MIGRATIONS = [
         )""",
         "CREATE INDEX IF NOT EXISTS sso_nonces_expires ON sso_nonces(expires)",
     ]),
+    (6, [
+        # Old history to delete (space.py): what a property received before a time. Kept once done, as a record.
+        """CREATE TABLE IF NOT EXISTS prunes (
+            id           INTEGER PRIMARY KEY,
+            site_id      TEXT NOT NULL,
+            what         TEXT NOT NULL,
+            before       INTEGER NOT NULL,
+            requested_by TEXT,
+            requested_at INTEGER NOT NULL,
+            started_at   INTEGER,
+            finished_at  INTEGER,
+            rows         INTEGER NOT NULL DEFAULT 0,
+            bytes        INTEGER NOT NULL DEFAULT 0
+        )""",
+    ]),
 ]
 
 
@@ -494,9 +509,53 @@ class WebDB:
         finally:
             conn.close()
 
+    # -- old history to delete (space.py; carried out by `jobs.py cron`) ---------------------------
+
+    def add_prunes(self, site_ids: List[str], what: str, before: int, user: Optional[str]) -> None:
+        """One request per property; one that waits already for the same is not added twice."""
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for site_id in site_ids:
+                if conn.execute("SELECT 1 FROM prunes WHERE site_id = ? AND what = ? AND before = ? AND finished_at IS NULL",
+                                (site_id, what, before)).fetchone() is None:
+                    conn.execute("INSERT INTO prunes(site_id, what, before, requested_by, requested_at) VALUES (?, ?, ?, ?, ?)",
+                                 (site_id, what, before, user, _now()))
+            conn.execute("COMMIT")
+        finally:
+            conn.close()
+
+    def prunes(self, waiting: bool = False, limit: int = 50) -> List[Dict[str, Any]]:
+        """Those waiting (or begun), oldest first; else every one, the last asked for first."""
+        conn = self._conn()
+        try:
+            if waiting:
+                rows = conn.execute("SELECT * FROM prunes WHERE finished_at IS NULL ORDER BY id").fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM prunes ORDER BY finished_at IS NOT NULL, id DESC LIMIT ?", (limit,)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def prune_progress(self, prune_id: int, rows: int, size: int, done: bool) -> None:
+        conn = self._conn()
+        try:
+            conn.execute("UPDATE prunes SET rows = rows + ?, bytes = bytes + ?, started_at = COALESCE(started_at, ?), finished_at = ? "
+                         "WHERE id = ?", (rows, size, _now(), _now() if done else None, prune_id))
+        finally:
+            conn.close()
+
+    def withdraw_prune(self, prune_id: int) -> bool:
+        conn = self._conn()
+        try:
+            return conn.execute("DELETE FROM prunes WHERE id = ? AND finished_at IS NULL", (prune_id,)).rowcount > 0
+        finally:
+            conn.close()
+
     def delete_site(self, site_id: str) -> None:
         conn = self._conn()
         try:
+            conn.execute("DELETE FROM prunes WHERE site_id = ?", (site_id,))
             conn.execute("DELETE FROM annotations WHERE site_id = ?", (site_id,))
             conn.execute("DELETE FROM segments WHERE site_id = ?", (site_id,))
         finally:

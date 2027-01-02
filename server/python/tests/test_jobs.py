@@ -84,7 +84,7 @@ def test_a_run_that_goes_well(made):
     assert "failed" not in out and "enrich" in out
     now = states.cron(cfg)
     assert now["state"] == "ok" and now["started_at"] <= now["finished_at"]
-    assert set(now["steps"]) == {"enrich", "purged", "web_check", "search_engines", "history", "update_settled", "update"}
+    assert set(now["steps"]) == {"enrich", "purged", "pruned", "web_check", "search_engines", "history", "update_settled", "update"}
     assert step(cfg, "enrich")["state"] == "ok" and step(cfg, "enrich")["error"] is None
 
 
@@ -252,7 +252,7 @@ def test_status_says_what_is_going_on(made, monkeypatch, capsys):
     assert told.pop("runtime")["name"] in ("Python", "PHP")
     assert told == {
         "access": "ready", "cron": {"state": "never", "started_by": "schedule", "started_at": None, "finished_at": None, "steps": {}},
-        "derived": {"state": "empty"}, "deletions": [], "update": "idle"}
+        "derived": {"state": "empty"}, "deletions": [], "prunes": [], "update": "idle"}
     assert not os.path.exists(os.path.join(cfg.data_dir, "web.db"))  # asking creates nothing
     WebDB(cfg.data_dir).add_purge("old", "owner")
     monkeypatch.setattr(history, "run", fail(OSError("cannot open /home/someone/data/history.db")))

@@ -6,17 +6,18 @@ import { hint } from '../dom.js';
 import { editForm } from '../form.js';
 import * as fmt from '../fmt.js';
 import { redrawHead, refreshSites } from '../main.js';
-import { go, hrefFor, route } from '../state.js';
+import { go, hrefFor, route, state } from '../state.js';
 import { confirm, copyText, field, poll, segmented, tagInput, toast, toggle } from '../ui.js';
 import { recordedNote } from '../widgets.js';
 import { historyImports } from './property-history.js';
 import { searchEngines } from './property-search.js';
 import { address, refusals, statusOf, validDomain, zoneSelect } from './properties.js';
+import { storageTab } from './space.js';
 
 const TABS = [
   { key: 'general', label: 'General' }, { key: 'tracking', label: 'Tracking code' }, { key: 'goals', label: 'Goals' },
   { key: 'search', label: 'Search engines' }, { key: 'history', label: 'Import history' }, { key: 'collection', label: 'Data collection' }, { key: 'privacy', label: 'Privacy' }, { key: 'sharing', label: 'Sharing' },
-  { key: 'danger', label: 'Delete' },
+  { key: 'storage', label: 'Storage' }, { key: 'danger', label: 'Delete' },
 ];
 
 // What each switch records (docs/datapoints.md has the details).
@@ -70,7 +71,8 @@ export async function render(root, ctx) {
     if (e.status === 404) { if (ctx.current()) go('properties'); return; }
     throw e;
   }
-  const tab = TABS.some((t) => t.key === ctx.params.get('tab')) ? ctx.params.get('tab') : 'general';
+  const admin = !!(state.me && state.me.admin);
+  const tab = TABS.some((t) => t.key === ctx.params.get('tab') && (t.key !== 'storage' || admin)) ? ctx.params.get('tab') : 'general';
   const head = card({ title: '', span: 12, className: 'prop-settings-head' });
   head.head.remove();
   const st = statusOf(p);
@@ -88,7 +90,7 @@ export async function render(root, ctx) {
   }
   const tabs = el('div', { class: 'tabs big', role: 'tablist' });
   for (const t of TABS) {
-    if (t.key === 'danger' && !p.managed) continue;
+    if ((t.key === 'danger' && !p.managed) || (t.key === 'storage' && !admin)) continue;
     const a = el('a', { role: 'tab', 'aria-selected': String(t.key === tab), href: hrefFor('property', { site: p.id, tab: t.key }), text: t.label });
     tabs.appendChild(a);
   }
@@ -101,7 +103,7 @@ export async function render(root, ctx) {
       await refreshSites().catch(() => {}); // saved: the names in the menu can wait
     },
     redraw: () => { if (ctx.current()) ctx.go('property', { site: p.id, tab }, true); else redrawHead(); } });
-  const view = { general, tracking, goals, search: searchEngines, history: historyImports, collection, privacy, sharing, danger }[tab];
+  const view = { general, tracking, goals, search: searchEngines, history: historyImports, collection, privacy, sharing, storage: storageTab, danger }[tab];
   await view(root, ctx, p, { disabled, form });
 }
 

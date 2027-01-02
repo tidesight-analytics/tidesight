@@ -10,6 +10,8 @@
     python -m tidesight.jobs --config … archive --before 2025-01-01 [--apply]
     python -m tidesight.jobs --config … export --site ID --what sessions --from … --to … [--format csv]
     python -m tidesight.jobs --config … purge-site ID [--apply]
+    python -m tidesight.jobs --config … space
+    python -m tidesight.jobs --config … prune (--site ID | --all) --before DAY [--what replays|recordings|all] [--apply]
     python -m tidesight.jobs --config … vacuum
     python -m tidesight.jobs --config … status
     python -m tidesight.jobs --config … user set NAME [--role viewer] | user link NAME | user remove NAME | user list
@@ -132,6 +134,7 @@ def cmd_cron(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     _step(cfg, out, "load_spool", _cron_spool, cfg)
     _step(cfg, out, "enrich", _cron_enrich, cfg, args.max_seconds)
     _step(cfg, out, "purged", _cron_purge, cfg)
+    _step(cfg, out, "pruned", _cron_prune, cfg, min(20.0, max(5.0, args.max_seconds * 0.4)))
     cfg = _current(cfg)  # nothing below brings back rows of a property deleted since cron started
     _step(cfg, out, "resolved_config", _cron_resolved_config, cfg)
     if cfg.dashboard["users"]:  # a setup code made by a process that had not seen the first user yet
@@ -166,6 +169,12 @@ def _cron_purge(cfg: Config) -> Any:
     done = purge_queued(cfg)
     errors = ["%s: %s" % (sid, r) for sid, r in done.items() if isinstance(r, str) and r.startswith("postponed")]
     return dict(done, errors=errors) if errors else done
+
+
+def _cron_prune(cfg: Config, max_seconds: float) -> Any:
+    """Old history the dashboard asked to delete."""
+    from .space import prune_queued
+    return prune_queued(cfg, max_seconds)
 
 
 def _cron_resolved_config(cfg: Config) -> Any:
@@ -516,6 +525,42 @@ def cmd_config_json(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     return {}
 
 
+def cmd_space(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    """Disk space per property, in MB, the largest first."""
+    from . import space
+    doc = space.measure(cfg, max_seconds=86400, restart=True)
+    mb = [{k: (round(v / 1e6, 2) if k in ("visits", "reports", "replays", "trails", "total") else v)
+           for k, v in p.items() if k not in ("months", "label")} for p in doc.get("properties", [])]
+    return {"mb": mb, "shared_mb": {k: round(v / 1e6, 2) for k, v in (doc.get("shared") or {}).items()}}
+
+
+def cmd_prune(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
+    from . import space, states
+    from .enrich.db import JobLock
+    if bool(args.site) == bool(args.all):
+        raise SystemExit("Name the properties (--site ID, several times if need be), or --all")
+    try:
+        before = space.day_start(args.before)
+    except ValueError:
+        raise SystemExit("--before is a day, YYYY-MM-DD")
+    sites = sorted(cfg.sites) if args.all else args.site
+    if args.apply and states.derived(cfg)["state"] == "rebuilding":
+        raise SystemExit("The reports are being recomputed: try again once jobs.py status says so no more")
+    lock = JobLock(cfg.data_dir)
+    if args.apply and not lock.acquire():
+        raise SystemExit("Another job is running: try again in a moment")
+    try:
+        out: Dict[str, Any] = {"pruned": [space.prune(cfg, s, args.what, before, apply=args.apply) for s in sites]}
+        if args.apply:
+            out["shrunk"] = space.shrink(cfg)
+        else:
+            out["note"] = "dry run: re-run with --apply to delete"
+    finally:
+        if args.apply:
+            lock.release()
+    return out
+
+
 def cmd_purge_site(cfg: Config, args: argparse.Namespace) -> Dict[str, Any]:
     from .maintenance import purge_site
     if args.apply and cfg.site(args.site) is not None:
@@ -853,6 +898,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", default="csv", choices=["csv", "json", "jsonl"])
     p.add_argument("--out", default="-", help="output file (default stdout)")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("space", help="disk space per property")
+    p.set_defaults(func=cmd_space)
+
+    p = sub.add_parser("prune", help="delete what properties received before a day (dry run unless --apply)")
+    p.add_argument("--site", action="append", help="a property id; may be repeated")
+    p.add_argument("--all", action="store_true", help="every property")
+    p.add_argument("--what", choices=["replays", "recordings", "all"], default="replays",
+                   help="session replays (default); recordings: with mouse trails and page snapshots; all: visits and reports too")
+    p.add_argument("--before", required=True, help="YYYY-MM-DD (UTC)")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(func=cmd_prune)
 
     p = sub.add_parser("purge-site", help="delete every row stored for a site (dry run unless --apply)")
     p.add_argument("site")

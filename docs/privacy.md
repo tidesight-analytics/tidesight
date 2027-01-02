@@ -55,6 +55,30 @@ Run the retention step from cron to enforce a window continuously:
 0 5 * * * cd ~/stats.example.com/app/server/python && python3 -m tidesight.jobs -q --config ~/stats.example.com/tidesight.toml privacy-clean --retention --apply --no-backup
 ```
 
+## Disk space
+
+**Status → By property, and delete old history** opens the Storage page (admins only): what each property takes on the disk, as visits (what was received), reports (its share of `derived.db`), replays and other recordings (mouse trails, page snapshots). A property's own settings have a **Storage** tab with the same, month by month. Nothing is measured until **Measure** is clicked: it reads every stored row once, two seconds at a time, and the result is kept (`data_dir/space.json`) for the next visit to the page. A database cannot say what one property takes in it, so its rows are weighed and the size of the file is shared out by weight: the figures are estimates that add up to the files.
+
+The same two places delete what is older than a day, for one property or for several at once:
+
+| Choice | What goes | What stays |
+|---|---|---|
+| **Replays** | Session replays | Visits, reports, heatmaps, mouse trails |
+| **All recordings** | Replays, mouse trails, page snapshots | Visits and reports |
+| **Everything** | The above, and the visits with their reports | Figures imported from other tools, search engine figures |
+
+The day starts at 00:00 UTC. A deletion waits for the next scheduled jobs (`jobs.py cron`) and can be cancelled until then; a long one goes on over several runs, and stopping it keeps what it has not reached. After **Everything**, the reports are rebuilt from what remains, daily figures of the deleted days included. Databases that are left a twentieth empty or more are made smaller, where the disk has room for the copy this takes. Yearly archives are covered; backups made before keep the visits until they rotate out.
+
+On the server, `--all` is every property, and nothing is deleted without `--apply`:
+
+```sh
+python3 -m tidesight.jobs --config ~/stats.example.com/tidesight.toml space
+python3 -m tidesight.jobs --config ~/stats.example.com/tidesight.toml prune --all --before 2026-10-01 --what replays            # what would go
+python3 -m tidesight.jobs --config ~/stats.example.com/tidesight.toml prune --site blog --before 2026-10-01 --what all --apply  # do it
+```
+
+To delete by age continuously, use the `[retention]` windows above.
+
 ## What is never stored
 
 - Values typed, copied, pasted or selected by visitors (forms, clipboard, selection: only lengths and timings).

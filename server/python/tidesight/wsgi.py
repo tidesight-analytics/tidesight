@@ -51,7 +51,7 @@ SECURITY_HEADERS = [("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "
                     ("Referrer-Policy", "same-origin"), ("X-Robots-Tag", "noindex, nofollow")]
 COOKIE = "ts_login"
 WRITE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
-ADMIN_READS = ("properties", "property", "users", "update", "search_engines", "search_engine_sites", "history")
+ADMIN_READS = ("properties", "property", "users", "update", "search_engines", "search_engine_sites", "history", "space")
 REPORT_EXPORTS = ("breakdown", "overview", "goals")
 _COOKIE_PATH = re.compile(r"/[A-Za-z0-9._~%/-]*")  # with fullmatch
 # What the dashboard folder serves (package.json, node_modules and the like are not for anyone).

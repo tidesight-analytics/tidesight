@@ -144,6 +144,14 @@ def deletions(cfg: Config) -> List[Dict[str, Any]]:
     return [{"site_id": p["site_id"], "requested_at": p["requested_at"]} for p in WebDB(cfg.data_dir).purges()]
 
 
+def prunes(cfg: Config) -> List[Dict[str, Any]]:
+    """Old history waiting to be deleted (space.py); `started_at` once some of it is."""
+    from .webdb import WebDB
+    if not os.path.exists(os.path.join(cfg.data_dir, "web.db")):
+        return []
+    return [{k: p[k] for k in ("site_id", "what", "before", "requested_at", "started_at")} for p in WebDB(cfg.data_dir).prunes(waiting=True)]
+
+
 # ---------------------------------------------------------------------------
 
 def _part(name: str, reader: Callable[..., Any], *args: Any) -> Any:
@@ -160,4 +168,5 @@ def read(cfg: Config, errors: bool = True) -> Dict[str, Any]:
     from . import runtime, updates
     return {"runtime": runtime.state(), "access": cfg.access, "cron": _part("cron", cron, cfg, errors),
             "derived": _part("derived", derived, cfg), "deletions": _part("deletions", deletions, cfg),
+            "prunes": _part("prunes", prunes, cfg),
             "update": _part("update", updates.phase, cfg)}
